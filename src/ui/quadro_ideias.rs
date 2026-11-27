@@ -1001,12 +1001,14 @@ impl Janela {
         if self.quadro.is_some() {
             self.fechar_quadro(window, cx);
         } else {
+            self.time = None;
             self.abrir_quadro(None, window, cx);
         }
     }
 
     /// "Ideias deste chat", no menu de uma conversa: só as dela, e a nova já nasce dela.
     pub(super) fn abrir_quadro_de_ideias_do_chat(&mut self, chat: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.time = None;
         self.abrir_quadro(Some(chat), window, cx);
     }
 
@@ -1034,7 +1036,7 @@ impl Janela {
 
     /// Volta às conversas (o ×, o Esc, Ctrl+I de novo, o item Conversas, ou um chat aberto).
     pub(super) fn fechar_quadro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quadro.take().is_none() {
+        if !(self.quadro.take().is_some() | self.time.take().is_some()) {
             return;
         }
         self.voltou_do_quadro_em = Some(std::time::Instant::now());

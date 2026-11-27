@@ -495,6 +495,9 @@ pub struct Chat {
     /// Conta do Codex (id em `contas_codex`); `None` segue a configuração (`Config.conta_codex`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conta_codex: Option<String>,
+    /// O bot dono deste chat (id em `crate::bots`): as instruções dele vão no prompt de sistema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     /// O título de antes do gerado, para o "Voltar ao título de antes" (some ao renomear).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titulo_antes: Option<String>,
@@ -587,6 +590,7 @@ impl Chat {
             esforco: None,
             conta: None,
             conta_codex: None,
+            bot: None,
             titulo_antes: None,
             titulo_desfeito: false,
             economia: false,

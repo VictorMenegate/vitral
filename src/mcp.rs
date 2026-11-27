@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -216,7 +216,7 @@ pub fn cortar_resposta(texto: String) -> String {
     cortado
 }
 
-const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats.";
+const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats e com o time de bots do usuário.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
@@ -266,6 +266,33 @@ fn definicao(nome: &str) -> Option<Value> {
             }),
             &["titulo", "pedido"],
         ),
+        "listar_bots" => ferramenta(
+            "listar_bots",
+            "Lista o time que o usuário montou no Vitral: os bots (nome, agente, se está livre e o que cada um faz) e os \
+             canais (nome e quem participa).",
+            json!({}),
+            &[],
+        ),
+        "pedir_ao_bot" => ferramenta(
+            "pedir_ao_bot",
+            "Passa um pedido a um bot do time (o nome de listar_bots). Ele trabalha no chat dele, e a resposta final \
+             dele chega para você como uma mensagem nova. Use quando a tarefa é do papel de outro bot.",
+            json!({
+                "bot": { "type": "string", "description": "nome do bot" },
+                "pedido": { "type": "string", "description": "o pedido completo, com todo o contexto (o bot não vê esta conversa)" },
+            }),
+            &["bot", "pedido"],
+        ),
+        "falar_no_canal" => ferramenta(
+            "falar_no_canal",
+            "Escreve num canal do time, à vista do usuário e dos bots dele. Quem for citado com @nome recebe a fala. \
+             (Quando o pedido veio de um canal, a sua resposta final já vai para lá sozinha: não use isto para responder.)",
+            json!({
+                "canal": { "type": "string", "description": "nome do canal" },
+                "texto": texto_obrigatorio(),
+            }),
+            &["canal", "texto"],
+        ),
         _ => return None,
     })
 }
@@ -284,7 +311,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

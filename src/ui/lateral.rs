@@ -1193,12 +1193,15 @@ impl Janela {
             }
         };
         let no_quadro = self.quadro.is_some();
-        let ponto = ((!conversas || no_quadro) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
+        let no_time = self.time.is_some();
+        // O fluxo que espera a sua aprovação acende o ponto do item Bots.
+        let ponto_do_time = (motor.fluxos_esperando() > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
+        let ponto = ((!conversas || no_quadro || no_time) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
         let atalho = (!ctx.aperto.estreita).then(|| div().flex_none().text_size(r(11.)).text_color(Cores::tenue_da_lista()).child("Ctrl I"));
         let _ = cx;
         // O marcador do escolhido desliza entre Conversas e Ideias (o `.marcador` do protótipo):
         // itens de 32 com 2 de vão.
-        let escolhido = if no_quadro { Some(1) } else if conversas { Some(0) } else { None };
+        let escolhido = if no_time { Some(2) } else if no_quadro { Some(1) } else if conversas { Some(0) } else { None };
         v_flex()
             .relative()
             .flex_none()
@@ -1206,7 +1209,7 @@ impl Janela {
             .gap(esp::E2)
             .mb(esp::E4)
             .child(super::movimento::marcador("marcador-da-lista", escolhido, 0., 34., 32., Cores::selecao_da_lista(), raio::controle()))
-            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro).children(ponto).on_click({
+            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro && !no_time).children(ponto).on_click({
                 let trocar = trocar(AbaLateral::Conversas);
                 let janela = ctx.janela.clone();
                 move |ev: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1221,6 +1224,13 @@ impl Janela {
                     .children(atalho)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(super::AbrirQuadroDeIdeias), cx)),
             )
+            // O time: os bots, os canais e os fluxos (dono, 27/11/2026: "um tipo o OpenBot").
+            .child(linha("lista-time", Lucide::Bot, tr!("Bots"), no_time).children(ponto_do_time).on_click({
+                let janela = ctx.janela.clone();
+                move |_, window: &mut Window, cx: &mut App| {
+                    let _ = janela.update(cx, |this, cx| this.abrir_time(window, cx));
+                }
+            }))
     }
 
     /// Busca (↓ entra na lista, Esc limpa e depois volta à caixa) e o + de nova conversa.

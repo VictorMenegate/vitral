@@ -1,0 +1,402 @@
+//! O time: os bots, os canais e os fluxos (`time.json`, na pasta de dados). Dono, 27/11/2026:
+//! "quero fazer um tipo o OpenBot" (openbot.run, um time de agentes no computador), "faz tudo sem
+//! ser o app de celular", "pede permissão com opção". Daqui sai só o que é dado e conta pura; quem
+//! cria chat, entrega mensagem e anda com um fluxo é o motor (`motor/bots.rs`).
+//!
+//! - **Bot:** um agente com nome, instruções, pasta, agente e modelo próprios, e um modelo reserva
+//!   para quando o plano bate o limite. Cada bot tem UM chat dele, criado na primeira conversa. Por
+//!   padrão pede permissão como qualquer chat; `solto` o deixa rodar sem perguntar.
+//! - **Canal:** uma conversa em que você escreve e os bots do canal respondem (os citados com
+//!   `@nome`, ou todos). A resposta de cada um volta para o canal.
+//! - **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o resultado da anterior. Uma
+//!   etapa pode esperar a sua aprovação antes de começar, e o fluxo pode ter hora marcada.
+//!
+//! Em 13/11/2026 o dono cortou do Vitral o Mestre, as rotinas e os ajudantes por não usar. Isto
+//! aqui volta a parte disso por pedido dele; a diferença é que nada roda sozinho sem ele ter
+//! montado (nenhum bot nasce de fábrica, nenhum fluxo tem hora sem ele ligar).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::modelo::Agente;
+
+/// O modelo para onde o bot passa quando o plano do agente dele bate o limite.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reserva {
+    #[serde(default)]
+    pub agente: Agente,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modelo: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bot {
+    pub id: String,
+    pub nome: String,
+    /// O que ele é e como trabalha: vai no prompt de sistema do chat dele.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub instrucoes: String,
+    /// A pasta em que ele mexe; sem pasta, uma vazia só dele.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pasta: Option<PathBuf>,
+    #[serde(default)]
+    pub agente: Agente,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modelo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserva: Option<Reserva>,
+    /// Roda sem pedir permissão (dono: "pede permissão com opção"). Desligado, pede como um chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solto: bool,
+    /// O chat dele (criado na primeira conversa).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// Campos de uma versão mais nova: voltam para o arquivo como vieram.
+    #[serde(flatten)]
+    pub resto: Map<String, Value>,
+}
+
+/// Uma fala num canal. `de` vazio é você; senão, o nome de quem falou.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fala {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub de: String,
+    pub texto: String,
+    #[serde(default)]
+    pub quando: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Canal {
+    pub id: String,
+    pub nome: String,
+    /// Os bots do canal (ids).
+    #[serde(default)]
+    pub bots: Vec<String>,
+    #[serde(default)]
+    pub falas: Vec<Fala>,
+    #[serde(flatten)]
+    pub resto: Map<String, Value>,
+}
+
+/// Quantas falas um canal guarda: as mais velhas saem.
+pub const FALAS_NO_CANAL: usize = 400;
+/// Quantas falas de antes vão junto do pedido a um bot, para ele saber do que se fala.
+pub const FALAS_DE_CONTEXTO: usize = 8;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Etapa {
+    /// O bot que faz (id).
+    #[serde(default)]
+    pub bot: String,
+    #[serde(default)]
+    pub pedido: String,
+    /// Espera você aprovar antes de começar esta etapa.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aprovar: bool,
+}
+
+/// A hora marcada de um fluxo, no fuso do computador. Sem dias, todo dia.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Horario {
+    pub hora: u8,
+    pub minuto: u8,
+    /// 0 é segunda, 6 é domingo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dias: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoDaCorrida {
+    /// A etapa está com o bot.
+    #[default]
+    Rodando,
+    /// A etapa espera você aprovar para começar.
+    EsperandoVoce,
+    Feita,
+    Falhou(String),
+    Parada,
+}
+
+/// Uma passada do fluxo: em que etapa está e o que cada etapa já devolveu.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Corrida {
+    pub etapa: usize,
+    #[serde(default)]
+    pub estado: EstadoDaCorrida,
+    #[serde(default)]
+    pub saidas: Vec<String>,
+    #[serde(default)]
+    pub comecou_em: u64,
+}
+
+impl Corrida {
+    /// Ainda anda (com o bot ou esperando você).
+    pub fn viva(&self) -> bool {
+        matches!(self.estado, EstadoDaCorrida::Rodando | EstadoDaCorrida::EsperandoVoce)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fluxo {
+    pub id: String,
+    pub nome: String,
+    #[serde(default)]
+    pub etapas: Vec<Etapa>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horario: Option<Horario>,
+    /// A hora marcada vale (desligado, o fluxo só roda pelo "Rodar agora").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub com_hora: bool,
+    /// O dia (ano e dia do ano, local) da última passada pela hora marcada: uma por dia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dia_da_ultima: Option<(i32, u32)>,
+    /// A passada em curso, ou a última.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrida: Option<Corrida>,
+    #[serde(flatten)]
+    pub resto: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Time {
+    #[serde(default)]
+    pub bots: Vec<Bot>,
+    #[serde(default)]
+    pub canais: Vec<Canal>,
+    #[serde(default)]
+    pub fluxos: Vec<Fluxo>,
+    #[serde(flatten)]
+    pub resto: Map<String, Value>,
+}
+
+/// O nome como se compara: sem acento, sem espaço nem pontuação, em minúscula ("Revisão de PR" e
+/// "@revisao-de-pr" são o mesmo).
+pub fn chave_do_nome(nome: &str) -> String {
+    nome.chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => Some('a'),
+            'é' | 'è' | 'ê' | 'ë' => Some('e'),
+            'í' | 'ì' | 'î' | 'ï' => Some('i'),
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => Some('o'),
+            'ú' | 'ù' | 'û' | 'ü' => Some('u'),
+            'ç' => Some('c'),
+            c if c.is_alphanumeric() => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Time {
+    pub fn bot(&self, id: &str) -> Option<&Bot> {
+        self.bots.iter().find(|b| b.id == id)
+    }
+
+    /// O bot que o texto cita: o id, ou o nome (com ou sem "@", sem ligar para acento e caixa).
+    pub fn achar_bot(&self, texto: &str) -> Option<&Bot> {
+        let limpo = texto.trim().trim_start_matches('@');
+        let limpo = limpo.strip_prefix("bot ").unwrap_or(limpo).trim().trim_matches('"');
+        let chave = chave_do_nome(limpo);
+        self.bots.iter().find(|b| b.id == limpo).or_else(|| self.bots.iter().find(|b| !chave.is_empty() && chave_do_nome(&b.nome) == chave))
+    }
+
+    pub fn canal(&self, id: &str) -> Option<&Canal> {
+        self.canais.iter().find(|c| c.id == id)
+    }
+
+    /// O canal que o texto cita: o id ou o nome (com ou sem "#").
+    pub fn achar_canal(&self, texto: &str) -> Option<&Canal> {
+        let limpo = texto.trim().trim_start_matches('#');
+        let limpo = limpo.strip_prefix("canal ").unwrap_or(limpo).trim().trim_matches('"');
+        let chave = chave_do_nome(limpo);
+        self.canais.iter().find(|c| c.id == limpo).or_else(|| self.canais.iter().find(|c| !chave.is_empty() && chave_do_nome(&c.nome) == chave))
+    }
+
+    pub fn fluxo(&self, id: &str) -> Option<&Fluxo> {
+        self.fluxos.iter().find(|f| f.id == id)
+    }
+
+    /// Um nome que ainda não existe entre os bots: "Bot", "Bot 2", "Bot 3"…
+    pub fn nome_livre(&self, base: &str, usados: &[&str]) -> String {
+        let ocupado = |nome: &str| usados.iter().any(|u| chave_do_nome(u) == chave_do_nome(nome));
+        if !ocupado(base) {
+            return base.to_string();
+        }
+        (2..).map(|n| format!("{base} {n}")).find(|nome| !ocupado(nome)).unwrap_or_else(|| base.to_string())
+    }
+}
+
+/// Os bots de `do_canal` que o texto cita com "@nome", na ordem em que aparecem e sem repetir. O
+/// nome vale colado ("@revisor") ou com as palavras juntas por hífen ("@revisor-de-pr").
+pub fn citados<'a>(texto: &str, do_canal: &[&'a Bot]) -> Vec<&'a Bot> {
+    let mut achados: Vec<&Bot> = Vec::new();
+    for pedaco in texto.split('@').skip(1) {
+        let palavra: String = pedaco.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).collect();
+        let chave = chave_do_nome(&palavra);
+        if chave.is_empty() {
+            continue;
+        }
+        if let Some(bot) = do_canal.iter().find(|b| chave_do_nome(&b.nome) == chave)
+            && !achados.iter().any(|a| a.id == bot.id)
+        {
+            achados.push(bot);
+        }
+    }
+    achados
+}
+
+/// O que vai ao bot quando alguém fala no canal: as últimas falas, para ele saber do que se
+/// trata, e a fala nova.
+pub fn pedido_do_canal(canal: &Canal, quem: &str, texto: &str) -> String {
+    let antes: Vec<String> = canal
+        .falas
+        .iter()
+        .rev()
+        .take(FALAS_DE_CONTEXTO)
+        .rev()
+        .map(|f| format!("{}: {}", if f.de.is_empty() { "usuário" } else { &f.de }, uma_linha(&f.texto, 400)))
+        .collect();
+    let mut pedido = String::new();
+    if !antes.is_empty() {
+        pedido.push_str("As últimas falas do canal:\n");
+        pedido.push_str(&antes.join("\n"));
+        pedido.push_str("\n\n");
+    }
+    pedido.push_str(&format!("Fala nova de {quem}:\n{texto}\n\n"));
+    pedido.push_str("A sua resposta final deste turno vai para o canal, à vista de todos: responda curto e direto.");
+    pedido
+}
+
+/// O texto numa linha só, com no máximo `limite` letras.
+pub fn uma_linha(texto: &str, limite: usize) -> String {
+    let linha = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+    if linha.chars().count() <= limite {
+        return linha;
+    }
+    let mut cortada: String = linha.chars().take(limite).collect();
+    cortada.push('…');
+    cortada
+}
+
+/// O que vai ao bot numa etapa de fluxo: o pedido dela e, da segunda em diante, o que a etapa
+/// anterior devolveu.
+pub fn pedido_da_etapa(fluxo: &Fluxo, etapa: usize, saida_anterior: Option<&str>) -> String {
+    let pedido = fluxo.etapas.get(etapa).map(|e| e.pedido.trim()).unwrap_or_default();
+    let mut texto = format!("Etapa {} de {} do fluxo \"{}\".\n\n{pedido}", etapa + 1, fluxo.etapas.len(), fluxo.nome);
+    if let Some(saida) = saida_anterior.map(str::trim).filter(|s| !s.is_empty()) {
+        texto.push_str("\n\nO que a etapa anterior devolveu:\n");
+        texto.push_str(saida);
+    }
+    texto.push_str("\n\nA sua resposta final deste turno é o resultado da etapa: ela segue para a etapa seguinte.");
+    texto
+}
+
+impl Horario {
+    /// A hora chegou: hoje é um dia do horário, já passou da hora marcada, e o fluxo ainda não
+    /// rodou hoje por ela. `dia_da_semana` é 0 na segunda; `minutos` são os do dia (hora × 60 +
+    /// minuto), no fuso local.
+    pub fn chegou(&self, dia_da_semana: u8, minutos: u32, rodou_hoje: bool) -> bool {
+        !rodou_hoje && (self.dias.is_empty() || self.dias.contains(&dia_da_semana)) && minutos >= u32::from(self.hora) * 60 + u32::from(self.minuto)
+    }
+
+    /// "08:30" (ou `None` se o texto não é uma hora).
+    pub fn ler(texto: &str) -> Option<(u8, u8)> {
+        let (hora, minuto) = texto.trim().split_once([':', 'h', 'H']).unwrap_or((texto.trim(), "0"));
+        let (hora, minuto): (u8, u8) = (hora.trim().parse().ok()?, if minuto.trim().is_empty() { 0 } else { minuto.trim().parse().ok()? });
+        (hora < 24 && minuto < 60).then_some((hora, minuto))
+    }
+
+    pub fn escrito(&self) -> String {
+        format!("{:02}:{:02}", self.hora, self.minuto)
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn bot(id: &str, nome: &str) -> Bot {
+        Bot { id: id.into(), nome: nome.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn o_bot_se_acha_pelo_id_ou_pelo_nome_sem_ligar_para_acento() {
+        let time = Time { bots: vec![bot("a1", "Revisão de PR"), bot("b2", "Testador")], ..Default::default() };
+        assert_eq!(time.achar_bot("a1").map(|b| b.id.as_str()), Some("a1"));
+        assert_eq!(time.achar_bot("@revisao-de-pr").map(|b| b.id.as_str()), Some("a1"));
+        assert_eq!(time.achar_bot("bot \"Testador\"").map(|b| b.id.as_str()), Some("b2"));
+        assert_eq!(time.achar_bot("TESTADOR").map(|b| b.id.as_str()), Some("b2"));
+        assert!(time.achar_bot("ninguém").is_none());
+        assert!(time.achar_bot("").is_none());
+        assert_eq!(time.nome_livre("Bot", &["Bot", "bot 2"]), "Bot 3");
+        assert_eq!(time.nome_livre("Bot", &[]), "Bot");
+    }
+
+    #[test]
+    fn os_citados_saem_na_ordem_e_sem_repetir() {
+        let (a, b, c) = (bot("a", "Revisor"), bot("b", "Testador de tela"), bot("c", "Fora"));
+        let do_canal = [&a, &b];
+        let nomes = |texto: &str| citados(texto, &do_canal).iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+        assert_eq!(nomes("@testador-de-tela olha isso, e você também @Revisor. De novo @revisor."), ["b", "a"]);
+        // Quem não é do canal não entra, nem o e-mail de alguém.
+        assert!(citados("@fora e fulano@exemplo.com", &do_canal).is_empty());
+        let _ = c;
+        assert!(nomes("sem citar ninguém").is_empty());
+    }
+
+    #[test]
+    fn o_pedido_do_canal_leva_as_ultimas_falas() {
+        let mut canal = Canal { id: "c".into(), nome: "Geral".into(), ..Default::default() };
+        assert!(pedido_do_canal(&canal, "usuário", "Oi").starts_with("Fala nova de usuário:\nOi"));
+        canal.falas = (0..12).map(|n| Fala { de: if n % 2 == 0 { String::new() } else { "Revisor".into() }, texto: format!("fala {n}"), quando: n }).collect();
+        let pedido = pedido_do_canal(&canal, "usuário", "E agora?");
+        assert!(!pedido.contains("fala 3\n") && pedido.contains("usuário: fala 4\n") && pedido.contains("Revisor: fala 11\n"), "{pedido}");
+        assert!(pedido.contains("Fala nova de usuário:\nE agora?"));
+        assert_eq!(uma_linha("a\n  b   c", 10), "a b c");
+        assert_eq!(uma_linha("abcdef", 3), "abc…");
+    }
+
+    #[test]
+    fn a_etapa_recebe_o_que_a_anterior_devolveu() {
+        let fluxo = Fluxo {
+            nome: "Relatório".into(),
+            etapas: vec![Etapa { bot: "a".into(), pedido: "Levanta os números.".into(), aprovar: false }, Etapa { bot: "b".into(), pedido: "Escreve o resumo.".into(), aprovar: true }],
+            ..Default::default()
+        };
+        let primeira = pedido_da_etapa(&fluxo, 0, None);
+        assert!(primeira.starts_with("Etapa 1 de 2 do fluxo \"Relatório\".\n\nLevanta os números.") && !primeira.contains("etapa anterior devolveu"));
+        let segunda = pedido_da_etapa(&fluxo, 1, Some("Vendas: 120."));
+        assert!(segunda.contains("Escreve o resumo.") && segunda.contains("O que a etapa anterior devolveu:\nVendas: 120."));
+    }
+
+    #[test]
+    fn a_hora_marcada_vale_uma_vez_por_dia_nos_dias_dela() {
+        let diario = Horario { hora: 8, minuto: 30, dias: vec![] };
+        assert!(!diario.chegou(2, 8 * 60 + 29, false));
+        assert!(diario.chegou(2, 8 * 60 + 30, false));
+        assert!(diario.chegou(6, 23 * 60, false));
+        assert!(!diario.chegou(2, 9 * 60, true));
+        let uteis = Horario { hora: 8, minuto: 0, dias: vec![0, 1, 2, 3, 4] };
+        assert!(uteis.chegou(4, 600, false) && !uteis.chegou(5, 600, false));
+        assert_eq!(Horario::ler("8:30"), Some((8, 30)));
+        assert_eq!(Horario::ler(" 17h "), Some((17, 0)));
+        assert_eq!(Horario::ler("9"), Some((9, 0)));
+        assert_eq!(Horario::ler("24:00"), None);
+        assert_eq!(Horario::ler("oito"), None);
+        assert_eq!(diario.escrito(), "08:30");
+    }
+
+    #[test]
+    fn o_arquivo_guarda_o_que_nao_conhece() {
+        let lido: Time = serde_json::from_str(r#"{"bots":[{"id":"a","nome":"Revisor","do_futuro":1}],"novo":true}"#).unwrap();
+        assert_eq!(lido.bots[0].nome, "Revisor");
+        let volta = serde_json::to_string(&lido).unwrap();
+        assert!(volta.contains("\"do_futuro\":1") && volta.contains("\"novo\":true"), "{volta}");
+        assert!(Corrida { estado: EstadoDaCorrida::EsperandoVoce, ..Default::default() }.viva());
+        assert!(!Corrida { estado: EstadoDaCorrida::Feita, ..Default::default() }.viva());
+    }
+}

@@ -17,6 +17,7 @@ mod titulo;
 mod dados;
 mod diagnostico;
 mod git;
+mod bots;
 mod ideias;
 mod imagens_recebidas;
 mod importar;

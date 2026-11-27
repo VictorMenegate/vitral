@@ -52,6 +52,7 @@ mod painel_arquivo;
 mod paleta;
 mod pergunta;
 mod previa_markdown;
+mod bots;
 mod quadro_ideias;
 mod ramo;
 pub(crate) mod paineis;
@@ -824,6 +825,8 @@ pub struct Janela {
     direita_nova: bool,
     /// As Ideias abertas no lugar das conversas (`quadro_ideias`).
     quadro: Option<Entity<quadro_ideias::QuadroDeIdeias>>,
+    /// O time (os bots, os canais e os fluxos) aberto no lugar das conversas (`bots`).
+    time: Option<Entity<bots::TelaDoTime>>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -1099,6 +1102,7 @@ impl Janela {
             vista_da_direita,
             direita_nova: false,
             quadro: None,
+            time: None,
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,
@@ -2483,7 +2487,7 @@ impl Janela {
             self.acertar_perguntas(perguntas, window, cx);
         }
         // Com as Ideias no lugar das conversas, a fileira é uma peça só, sem a direita.
-        let (pecas, direita) = if self.quadro.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
+        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
         self.orcamento = orcamento_da_janela(window, pecas, self.lista, direita);
         // A lista saindo ou voltando (ver `Recolhe`).
         let passo = self.recolhe.passo(if self.orcamento.lista { 1. } else { 0. }, cx.background_executor().now());
@@ -2844,7 +2848,8 @@ impl Janela {
         self.normalizar_maximizado();
         let ids: Vec<u64> = self.paineis.iter().map(|p| p.id).collect();
         let visiveis = paineis::paineis_a_mostrar(&ids, self.maximizado);
-        let quadro = self.quadro.clone();
+        // As Ideias ou o time: um dos dois no lugar das conversas.
+        let quadro: Option<AnyView> = self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from));
         let n = if quadro.is_some() { 1 } else { visiveis.len().max(1) };
         // A lista saindo ou voltando (ver `Recolhe`).
         let o = self.orcamento;

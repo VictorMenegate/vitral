@@ -67,6 +67,34 @@ pub fn com_instrucoes(prompt: String, instrucoes: &str) -> String {
     format!("{prompt}\n\n{CABECALHO_DAS_INSTRUCOES}\n{instrucoes}")
 }
 
+/// O que o chat de um bot recebe a mais no prompt de sistema: quem ele é, as instruções que o
+/// dono escreveu para ele, os colegas e como o trabalho chega e sai.
+pub fn do_bot(nome: &str, instrucoes: &str, colegas: &str) -> String {
+    let mut texto = format!("Neste chat você é o bot \"{nome}\", do time que o usuário montou no Vitral.");
+    let instrucoes = instrucoes.trim();
+    if !instrucoes.is_empty() {
+        texto.push_str("\n\nAs suas instruções, escritas pelo usuário:\n");
+        texto.push_str(instrucoes);
+    }
+    if !colegas.is_empty() {
+        texto.push_str("\n\nOs outros bots do time:\n");
+        texto.push_str(colegas);
+        texto.push_str("\nPara passar a um deles o que é do papel dele, use pedir_ao_bot: a resposta volta como uma mensagem [de: resposta de …].");
+    }
+    texto.push_str(
+        "\n\nComo o trabalho chega: [de: pedido de …] é um pedido de outro chat, e a sua resposta final volta sozinha para \
+quem pediu; [de: canal …] é uma fala num canal, e a sua resposta final vai para o canal; [de: fluxo …] é uma etapa \
+de um fluxo, e a sua resposta final é o resultado da etapa. Nos três casos, não mande a resposta por outra \
+ferramenta: termine o turno com ela.",
+    );
+    texto
+}
+
+/// O que os outros chats recebem quando há um time: que ele existe e como pedir a um bot.
+pub fn do_time(bots: &str) -> String {
+    format!("O usuário montou um time de bots no Vitral:\n{bots}\nSe ele pedir, pedir_ao_bot passa um pedido a um deles (a resposta volta como uma mensagem [de: resposta de …]).")
+}
+
 /// "Nenhuma", ou o começo do texto entre aspas e o tamanho: o que a linha das Configurações diz.
 pub fn resumo_das_instrucoes(instrucoes: &str) -> String {
     let texto = instrucoes.trim();

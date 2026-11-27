@@ -18,6 +18,7 @@ use smol::channel::{Sender, unbounded};
 mod importacao;
 mod conversas;
 mod ideias;
+mod bots;
 mod agendadas;
 pub mod gasto;
 mod memoria;
@@ -286,6 +287,10 @@ pub struct Motor {
     quadro_sujo: bool,
     /// O Linear do quadro (a chave, o time e o que está a caminho).
     linear: ideias::EstadoDoLinear,
+    /// O time: os bots, os canais e os fluxos (`time.json`; ver `motor/bots.rs`).
+    time: crate::bots::Time,
+    /// O time mudou: vai para o disco na próxima passada de `gravar_sujos`.
+    time_sujo: bool,
     /// Pedidos de abertura (`vitral <pasta>`, `--nova`, os de outra abertura pelo socket) que a
     /// janela ainda não atendeu.
     pub aberturas: Vec<crate::instancia::Abertura>,
@@ -625,6 +630,7 @@ impl Motor {
                 let volta = motor.update(cx, |m, cx| {
                     m.rotina_uso(cx);
                     m.entregar_agendadas(cx);
+                    m.fluxos_da_hora(cx);
                 });
                 if volta.is_err() {
                     break;
@@ -697,6 +703,14 @@ impl Motor {
             }
         };
         quadro.acertar_ordens();
+        // O time. Ilegível, o arquivo fica copiado ao lado e o time começa vazio.
+        let time = match dados.ler_time() {
+            Ok(time) => time,
+            Err(erro) => {
+                avisos_ao_abrir.push(format!("Não deu para ler os bots ({erro:#})."));
+                Default::default()
+            }
+        };
         let linear = ideias::EstadoDoLinear::da_config(&dados.config);
         let gastos = gasto::Livro::ler(&dados.pasta_gastos(), agora());
         let mut motor = Self {
@@ -706,6 +720,8 @@ impl Motor {
             quadro,
             quadro_sujo: false,
             linear,
+            time,
+            time_sujo: false,
             dados,
             config,
             chats,
@@ -2772,6 +2788,11 @@ impl Motor {
         let mcp_da_equipe = crate::memoria_equipe::arquivo_do_mcp(&self.dados.cache, &self.dados.config, &self.config.memoria_da_equipe);
         // As instruções de quem usa (Configurações > Agentes) somam ao que o Vitral manda.
         let mut prompt_sistema = prompts::com_instrucoes(prompts::do_chat(&chat.cwd, onde, mcp_da_equipe.is_some()), &self.config.instrucoes);
+        // O time: quem o chat é (se for o de um bot) e os bots que existem.
+        if let Some(do_time) = self.prompt_do_time(chat) {
+            prompt_sistema.push_str("\n\n");
+            prompt_sistema.push_str(&do_time);
+        }
         // Com a interface em outra língua, o agente responde nela (os pedidos do Vitral seguem em
         // português).
         let pedido_da_lingua = crate::i18n::lingua().pedido_ao_agente();
@@ -3119,8 +3140,10 @@ impl Motor {
     }
 
     pub fn permissao_de(&self, chat: &Chat) -> String {
+        // O modo escolhido no chat vale; sem ele, o bot solto roda sem perguntar.
         chat.permissao
             .clone()
+            .or_else(|| self.permissao_do_bot(chat))
             .unwrap_or_else(|| self.config.permissao.clone())
     }
 
@@ -4540,6 +4563,10 @@ impl Motor {
                 if erro && self.trocar_conta_codex_no_limite(chat_id, &texto, cx) {
                     return;
                 }
+                // Sem outra conta: o bot com modelo reserva passa para ele e repete o turno.
+                if erro && self.passar_para_a_reserva(chat_id, &texto, cx) {
+                    return;
+                }
                 // O turno deu certo nesta conta: o login dela está valendo.
                 if !erro && let Some(conta) = self.conta_do_turno.get(chat_id).cloned() {
                     self.marcar_sem_login(&conta, false);
@@ -4831,6 +4858,8 @@ impl Motor {
         // O registro de ocorrências.
         let tipo = if erro { "falhou" } else { "terminou" };
         self.registrar(tipo, &chat.id, &chat.id, &linha_do_fim(&chat.titulo, &texto, erro));
+        // O time: a resposta vai para o canal, o fluxo ou o chat que a pediu.
+        self.fim_de_turno_do_time(chat_id, erro, &texto, cx);
         // Mensagens que chegaram durante o turno viram o próximo (as notas esperam uma de verdade).
         if self.na_fila(chat_id) > 0
             && let Some(fila) = self.tirar_prontas(chat_id)
@@ -4907,6 +4936,14 @@ impl Motor {
             return;
         }
         let chamada = match self.ferramenta_de_conversa(&chat, chamada, cx) {
+            Ok(()) => {
+                self.salvar();
+                cx.notify();
+                return;
+            }
+            Err(chamada) => chamada,
+        };
+        let chamada = match self.ferramenta_do_time(&chat, chamada, cx) {
             Ok(()) => {
                 self.salvar();
                 cx.notify();
@@ -5044,6 +5081,9 @@ impl Motor {
         if std::mem::take(&mut self.quadro_sujo) {
             self.salvar_quadro();
         }
+        if std::mem::take(&mut self.time_sujo) {
+            self.salvar_time();
+        }
         // A hora da saída (grava o estado).
         self.visto_em = agora();
         self.salvar();
@@ -5179,6 +5219,9 @@ impl Motor {
         }
         if std::mem::take(&mut self.quadro_sujo) {
             self.salvar_quadro();
+        }
+        if std::mem::take(&mut self.time_sujo) {
+            self.salvar_time();
         }
         match (self.dados.falha_de_gravacao(), self.falha_gravacao.is_some()) {
             (Some(erro), false) => {
