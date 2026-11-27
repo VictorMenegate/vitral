@@ -2567,46 +2567,30 @@ por pasta e, em cada chat, a frase, o tempo, a pendência e os arquivos).
   dias, do começo do dia de seis dias atrás até agora. O resumo é montado ao abrir e ao trocar de
   período, não a cada quadro.
 
-## Tarefas (Ctrl+I)
+## Ideias (Ctrl+I)
 
-Todos os chats e as ideias num quadro só, no jeito do Better Paseo, o plugin do Paseo que põe os
-agentes num quadro (`src/ideias.rs`, `src/motor/ideias.rs` e `src/ui/quadro_ideias.rs`; dono,
-26/11/2026: "faz o quadro de ideias ser tipo esse better paseo, pode trocar o nome também, e faz
-ele abrir no lugar dos chats e ainda ter como salvar as ideias"). Era o Quadro de ideias, num
-diálogo. Abre pelo Ctrl+I (de novo, volta às conversas), pelo item **Tarefas** da lista, embaixo
-de Conversas e Arquivos, e por **Ideias deste chat** no menu de uma conversa (o botão direito na
-lista ou no cabeçalho, ou Shift+F10), que mostra só as ideias dela e o cartão dela.
+O quadro das ideias que você anota para não esquecer (`src/ideias.rs`, `src/motor/ideias.rs` e
+`src/ui/quadro_ideias.rs`). Só ideias: entre 26 e 27/11/2026 ele se chamou Tarefas e trazia
+também todos os chats, em raias pelo estado deles, no jeito do Better Paseo; o dono achou que
+assim não servia ("faz o tarefas ser só de ideias de novo, tava meio inútil antes") e os chats
+saíram. Abre pelo Ctrl+I (de novo, volta às conversas), pelo item **Ideias** da lista, embaixo de
+Conversas, e por **Ideias deste chat** no menu de uma conversa (o botão direito na lista ou no
+cabeçalho, ou Shift+F10), que mostra só as ideias dela.
 
 O quadro ocupa o lugar das conversas e da direita, num cartão só; a lista fica. O ×, o Esc (o
 primeiro limpa a busca), o item **Conversas** e abrir qualquer conversa voltam a elas. Em cima, o
-nome, como está o Linear (com o ⟳ e a tomada) e o fechar; embaixo, os filtros: o agente (Todos,
-Claude, Codex, Gemini, só os que têm chat), a pasta, a origem das ideias (com o Linear ligado) e a
-busca, que procura no título, na pasta, no modelo e no primeiro pedido dos chats, e no título, no
-pedido e no porquê das ideias.
+nome, como está o Linear (com o ⟳ e a tomada) e o fechar; embaixo, os filtros: a pasta, a origem
+das ideias (com o Linear ligado) e a busca, que procura no título, no pedido e no porquê.
 
-São cinco raias, que dividem a largura e rolam de lado abaixo de 180 cada:
+São quatro colunas, que dividem a largura e rolam de lado abaixo de 200 cada: **Ideias**,
+**Próximas**, **Fazendo** e **Feitas**. Só você anota: nenhum chat põe ideia no quadro sozinho
+(dono, 18/11/2026: "essas ideias é pra ser coisas do futuro que vou colocando pra não esquecer").
+O campo do alto da primeira coluna anota com o Enter; a ideia entra na pasta do filtro, na do chat
+à vista (sem chat, na pasta de trabalho), ou, no quadro de um chat, já dele. O cartão se arrasta
+de uma coluna para outra (ou pelo botão direito, **Mover para**), e ao abrir o chat de uma ideia
+ela passa para Fazendo.
 
-- **Ideias:** o kanban das ideias. Só você anota: nenhum chat põe ideia no quadro sozinho (dono,
-  18/11/2026: "essas ideias é pra ser coisas do futuro que vou colocando pra não esquecer"). O
-  campo do alto anota com o Enter; a ideia entra na pasta do filtro, na do chat à vista (sem chat,
-  na pasta de trabalho), ou, no quadro de um chat, já dele. As Próximas vêm primeiro, com o selo.
-- **Esperando você:** os chats com pedido de permissão, plano, pergunta, erro ou parada. A
-  permissão se responde no cartão (**Negar** e **Permitir**; um comando perigoso ou comprido leva à
-  conversa, como no aviso).
-- **Trabalhando:** os chats com turno andando, com o que fazem agora ("Leu admin.py") e quantos
-  subagentes trabalham; a ideia em Fazendo sem chat também fica aqui.
-- **Para ver:** as respostas que você ainda não viu.
-- **Feitas:** os chats parados das últimas duas semanas, até 30 (**Mostrar mais** traz o resto; com
-  busca ou pasta, vêm todos), e as ideias feitas sem chat.
-
-O cartão de um chat não se arrasta: a raia sai do estado dele. Ele mostra o estado, a marca do
-agente e a pasta, o título, o que pede ou faz (ou a primeira linha da última resposta), os selos
-(o modelo, "Ideia" quando uma ideia virou ele, os subagentes, Fixada) e há quanto tempo mexeu. Com
-o ponteiro, **Parar** (trabalhando) ou **Arquivar**; o clique abre a conversa; o botão direito
-tem abrir, parar, fixar e arquivar. A ideia que virou chat (Fazendo ou Feita, com o chat vivo)
-aparece só no cartão do chat.
-
-- **Cartão de ideia:** o cinza dos cartões sobre o preto da raia, um degrau mais claro com o
+- **Cartão de ideia:** o cinza dos cartões sobre o preto da coluna, um degrau mais claro com o
   ponteiro, sem borda. O título (até 2 linhas), o porquê ou o começo do pedido (2 linhas) e uma
   linha de fatos, cortada na borda sem reticências: o chat da ideia com o estado dele (ou a
   pasta), o código da issue e o responsável. Com o ponteiro em cima, o botão de mandar.
@@ -2615,7 +2599,7 @@ aparece só no cartão do chat.
   dela, sem cortar o turno que estiver rodando, e abre a conversa; sem chat, **Abrir chat** cria
   um na pasta do cartão, com o pedido como primeira mensagem, e liga o cartão a ele. Nos dois
   casos o cartão vai para Fazendo. O botão direito de um cartão com chat tem os dois.
-- **Arrastar:** o cartão de ideia vai para Ideias, Trabalhando (Fazendo) ou Feitas; solto em cima
+- **Arrastar:** o cartão vai para qualquer uma das quatro colunas; solto em cima
   de outro, entra logo antes dele (a ordem de uma coluna é a `ordem` de cada cartão, crescente).
 - **Clique:** abre a edição, com a seta de voltar: título, **Pedido para o chat** (vazio, vai o
   título), **Chat**, **Pasta** (só para o chat novo), **Coluna**, **Apagar** (com Desfazer no

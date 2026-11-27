@@ -428,5 +428,9 @@
  "Limpar a conversa (/clear)": "Clear the conversation (/clear)",
  "IA": "AI",
  "Apagar…": "Delete…",
- "Contexto do chat aberto: {usados} de {janela}": "Context of the open chat: {usados} of {janela}"
+ "Contexto do chat aberto: {usados} de {janela}": "Context of the open chat: {usados} of {janela}",
+ "Arraste para cá o que vem a seguir.": "Drag here what comes next.",
+ "Ao abrir o chat de uma ideia, ela vem para cá.": "When you open the chat of an idea, it comes here.",
+ "Arraste para cá o que ficou pronto.": "Drag here what is done.",
+ "Ver todas as ideias": "Show all ideas"
 }

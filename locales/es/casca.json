@@ -428,5 +428,9 @@
  "Limpar a conversa (/clear)": "Borrar la conversación (/clear)",
  "IA": "IA",
  "Apagar…": "Eliminar…",
- "Contexto do chat aberto: {usados} de {janela}": "Contexto del chat abierto: {usados} de {janela}"
+ "Contexto do chat aberto: {usados} de {janela}": "Contexto del chat abierto: {usados} de {janela}",
+ "Arraste para cá o que vem a seguir.": "Arrastra aquí lo que viene después.",
+ "Ao abrir o chat de uma ideia, ela vem para cá.": "Al abrir el chat de una idea, viene aquí.",
+ "Arraste para cá o que ficou pronto.": "Arrastra aquí lo que quedó listo.",
+ "Ver todas as ideias": "Ver todas las ideas"
 }

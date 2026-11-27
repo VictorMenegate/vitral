@@ -115,20 +115,22 @@ fn carregar() -> Result<OfflineRecognizer, String> {
     OfflineRecognizer::create(&config).ok_or_else(|| "O modelo de voz não carregou.".to_string())
 }
 
-/// O texto do que foi falado. Bloqueia (segundos): chamar fora da thread da janela.
+/// O texto do que foi falado, de uma vez (os testes; a janela transcreve pelo `AoVivo`).
+#[cfg(test)]
 pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     transcrever_trecho(&gravado.amostras, gravado.taxa)
 }
 
+#[cfg(test)]
 fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
-    decodificar(amostras, taxa).map(|o| o.texto)
+    let [_, texto, _] = repartir(&decodificar(amostras, taxa)?.fichas, [0., f32::MAX]);
+    Ok(texto)
 }
 
-/// O que o modelo entendeu de um trecho: o texto e os pedaços dele (as fichas), cada um com o
-/// instante em que começa, em segundos desde o começo do trecho.
+/// O que o modelo entendeu de um trecho: os pedaços do texto (as fichas), cada um com o instante
+/// em que começa, em segundos desde o começo do trecho.
 #[derive(Default)]
 struct Entendido {
-    texto: String,
     fichas: Vec<(f32, String)>,
 }
 
@@ -157,7 +159,7 @@ fn decodificar(amostras: &[f32], taxa: u32) -> Result<Entendido, String> {
     };
     let tempos = resultado.timestamps.unwrap_or_default();
     let fichas = resultado.tokens.into_iter().enumerate().map(|(i, ficha)| (tempos.get(i).copied().unwrap_or(0.), ficha)).collect();
-    Ok(Entendido { texto: arrumar(&resultado.text), fichas })
+    Ok(Entendido { fichas })
 }
 
 /// A transcrição enquanto a pessoa fala (dono, 27/11/2026: "tem como ir aparecendo enquanto tô
@@ -726,7 +728,7 @@ mod testes {
         let onda = sherpa_onnx::Wave::read(&caminho).expect("o WAV");
         let (amostras, taxa) = (onda.samples().to_vec(), onda.sample_rate() as u32);
         let inteiro = decodificar(&amostras, taxa).unwrap();
-        println!("inteiro: {:?}", inteiro.texto);
+        println!("inteiro: {:?}", repartir(&inteiro.fichas, [0., f32::MAX])[1]);
         println!("fichas: {:?}", inteiro.fichas);
         for segundos in [1.0f32, 1.5, 2.0, 3.0] {
             let passo = (segundos * taxa as f32) as usize;

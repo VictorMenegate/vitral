@@ -585,7 +585,7 @@ pub struct Janela {
     /// Onde a linha do chat escolhido estava no último desenho da lista (do topo do conteúdo),
     /// para o marcador que desliza atrás das linhas; e o topo do conteúdo, que a linha usa na
     /// conta. `None` quando a linha não foi desenhada.
-    /// Quando as Tarefas fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
+    /// Quando as Ideias fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
     voltou_do_quadro_em: Option<std::time::Instant>,
     marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     topo_da_lista: std::rc::Rc<std::cell::Cell<f32>>,
@@ -822,7 +822,7 @@ pub struct Janela {
     vista_da_direita: Entity<vista_mensagens::VistaDaDireita>,
     /// O painel da direita acabou de abrir ou trocar (o fade dele, dentro da vista em cache).
     direita_nova: bool,
-    /// As Tarefas abertas no lugar das conversas (`quadro_ideias`).
+    /// As Ideias abertas no lugar das conversas (`quadro_ideias`).
     quadro: Option<Entity<quadro_ideias::QuadroDeIdeias>>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
@@ -2482,7 +2482,7 @@ impl Janela {
         if !perguntas.is_empty() || !self.perguntas.is_empty() {
             self.acertar_perguntas(perguntas, window, cx);
         }
-        // Com as Tarefas no lugar das conversas, a fileira é uma peça só, sem a direita.
+        // Com as Ideias no lugar das conversas, a fileira é uma peça só, sem a direita.
         let (pecas, direita) = if self.quadro.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
         self.orcamento = orcamento_da_janela(window, pecas, self.lista, direita);
         // A lista saindo ou voltando (ver `Recolhe`).
@@ -2860,7 +2860,7 @@ impl Janela {
         let maximizado = self.maximizado.filter(|_| self.paineis.len() > 1);
         // Com um arquivo aberto à direita, a largura dela é a do arquivo (guardada à parte).
         let com_arquivo = painel && matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_));
-        // As Tarefas mudam quantas peças há: a chave muda com elas, e as larguras recomeçam.
+        // As Ideias mudam quantas peças há: a chave muda com elas, e as larguras recomeçam.
         let pecas = if quadro.is_some() { usize::MAX } else { n };
         let chave = (pecas, painel, lista, (o.escala * 100.).round() as u32, o.util.round() as u32, maximizado, com_arquivo);
         if self.chave_partes != Some(chave) {
@@ -2897,7 +2897,7 @@ impl Janela {
             format!("partes-{n}-{painel}-{lista}-{}", espremidas.map_or(-1, |k| k as i64))
         };
         let mut grupo = h_resizable(SharedString::from(id_do_grupo)).with_state(&self.estado_partes);
-        // Com as Tarefas, as larguras das conversas não estão à vista: nada se grava. Com a lista
+        // Com as Ideias, as larguras das conversas não estão à vista: nada se grava. Com a lista
         // andando, as larguras são as do caminho, não as suas.
         if quadro.is_none() && fase == FaseDoRecolhe::Parado {
             grupo = grupo.on_resize(move |estado, _, cx| {
@@ -2963,7 +2963,7 @@ impl Janela {
         // de sem a lista).
         let (folga_esquerda, folga_embaixo) = if lista { (0., 0.) } else { (1., 1.) };
         if let Some(quadro) = quadro {
-            // As Tarefas no lugar das conversas e da direita, num cartão só, como a fileira.
+            // As Ideias no lugar das conversas e da direita, num cartão só, como a fileira.
             let cartao = div()
                 .size_full()
                 .rounded(crate::tema::raio_da_peca())
