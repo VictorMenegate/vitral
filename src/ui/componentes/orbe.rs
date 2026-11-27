@@ -1,19 +1,22 @@
-//! A esfera da voz: o que aparece no meio da conversa enquanto o microfone ouve. É uma esfera de
-//! partículas (dono, 27/11/2026: "faz uma esfera de partículas, e sem essa parte em volta, e faz
-//! ele se mexer com o som"; e depois, no mesmo dia: "tá meio feio ainda"): pontos de luz
-//! espalhados numa bola que gira devagar, em três tons do destaque, somando brilho onde se
-//! cruzam. Com o som a bola incha e ondula como um líquido, clareia, e uma parte dos pontos
-//! (cada um ligado a uma faixa do espectro) se solta da superfície e voa para fora.
+//! A esfera da voz: o que aparece no meio da conversa enquanto o microfone ouve. É uma bola
+//! escura com pontos de luz na superfície, em fileiras regulares (a espiral de Fibonacci), que
+//! gira devagar. Com a voz ela cresce um pouco e a superfície ondula em gomos largos e lisos (os
+//! graves e os médios); as cristas das ondas clareiam, e os agudos passam como um cintilar que
+//! corre pelos pontos.
 //!
-//! A primeira versão tinha pontos chapados numa espiral regular, por cima de uma bola escura: lia
-//! como uma grade suja. Agora os pontos saem da espiral, cada um tem o seu tamanho, a luz deles
-//! se soma (um halo em volta de cada um) e o escuro de trás é só uma penumbra larga, sem beira.
+//! Chegou aqui em três rodadas com o dono, todas em 27/11/2026. "Faz uma esfera de partículas, e
+//! sem essa parte em volta, e faz ele se mexer com o som": saíram o miolo com barras e a chapa
+//! escura. "Tá meio feio ainda": a segunda versão tirou os pontos da grade, deu halo e três tons
+//! a eles e soltou uma parte para fora com o espectro. "Tá meio feia a esfera agora": pontos
+//! fora do lugar e voando liam como sujeira, e o texto da conversa aparecia entre eles. O que
+//! ficou: a grade certinha, uma cor só (mais clara no alto e nas cristas), a ondulação lisa no
+//! lugar dos pontos soltos, e a bola escura por trás, do tamanho da esfera (não uma chapa em
+//! volta), com um fio de luz na beira.
 //!
 //! Como o resto que anima aqui (`malha.rs`, os anéis), o desenho é UMA imagem feita na CPU por
 //! quadro, e quem a pede é uma vista própria, por cima da conversa: a batida avisa só ela.
 
-use std::f32::consts::PI;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui_kit::*;
 
@@ -21,16 +24,16 @@ use super::malha::tom_do_destaque;
 use crate::voz::{BANDAS, Som};
 
 /// Quantos pontos na esfera.
-pub const PARTICULAS: usize = 2400;
+pub const PARTICULAS: usize = 2000;
 /// O teto do lado da imagem, em pontos do aparelho: acima disso ela é esticada.
 const LADO_MAXIMO: u32 = 440;
 /// Quantas imagens por segundo: a esfera é refeita na CPU (uns 4 ms cada no notebook do dono),
 /// e a 30 ela já lê como contínua.
 const QUADROS_POR_SEGUNDO: f64 = 30.;
-/// O raio da esfera em repouso, em fração da metade do lado: o resto é folga para os voos.
-const RAIO: f32 = 0.50;
-/// O quanto o ponto mais solto voa além da superfície, com a faixa dele no máximo.
-const VOO: f32 = 0.45;
+/// O raio da esfera em repouso, em fração da metade do lado: o resto é folga para as ondas.
+const RAIO: f32 = 0.56;
+/// Até onde vai a bola escura de trás, em raios: um pouco além da esfera, sumindo aos poucos.
+const ALCANCE: f32 = 1.30;
 
 /// O que muda de um quadro para o outro.
 #[derive(Clone, Copy)]
@@ -43,90 +46,57 @@ pub struct QuadroDoOrbe {
     pub bandas: [f32; BANDAS],
 }
 
-/// As cores: os três tons dos pontos e a da penumbra de trás.
+/// As cores: a dos pontos embaixo, a dos pontos no alto e a da bola de trás.
 #[derive(Clone, Copy)]
 pub struct CoresDoOrbe {
     pub ponto: [f32; 3],
-    pub fria: [f32; 3],
-    pub quente: [f32; 3],
-    pub penumbra: [f32; 3],
+    pub claro: [f32; 3],
+    pub fundo: [f32; 3],
 }
 
-/// Um número de 0 a 1 que é sempre o mesmo para o ponto `i` e o `sal`.
-fn acaso(i: usize, sal: u32) -> f32 {
-    let mut x = (i as u32).wrapping_mul(0x9E37_79B9) ^ sal.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7FEB_352D);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846C_A68B);
-    x ^= x >> 16;
-    (x >> 8) as f32 / (1u32 << 24) as f32
-}
-
-/// O ponto `i` de `n` na esfera de raio 1: espalhados por igual (a espiral de Fibonacci) e cada
-/// um tirado um pouco do lugar, para a espiral não aparecer como uma grade. O y vai de 1 (o
-/// alto) a -1.
+/// O ponto `i` de `n` na esfera de raio 1, espalhados por igual (a espiral de Fibonacci): o y vai
+/// de 1 (o alto) a -1.
 pub fn ponto_da_esfera(i: usize, n: usize) -> [f32; 3] {
     const AUREO: f32 = 2.399_963_2; // π(3 − √5)
     let y = 1. - 2. * (i as f32 + 0.5) / n as f32;
     let raio = (1. - y * y).max(0.).sqrt();
     let giro = i as f32 * AUREO;
-    // A folga é a distância entre vizinhos.
-    let folga = (4. * PI / n as f32).sqrt();
-    let p = [raio * giro.cos() + (acaso(i, 1) - 0.5) * folga, y + (acaso(i, 2) - 0.5) * folga, raio * giro.sin() + (acaso(i, 3) - 0.5) * folga];
-    let tamanho = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-6);
-    p.map(|c| c / tamanho)
-}
-
-/// O que um ponto tem de seu, igual em todos os quadros.
-pub struct Particula {
-    /// Onde ele fica na esfera de raio 1.
-    pub p: [f32; 3],
-    /// A faixa do espectro dele: sorteada, com mais pontos nos graves (onde a voz mora).
-    pub banda: usize,
-    /// O quanto ele se solta da superfície, de 0 a 1: poucos voam longe, a maioria só levanta.
-    solto: f32,
-    /// O ritmo e o começo do cintilar dele.
-    ritmo: f32,
-    comeco: f32,
-    /// O tamanho dele perto dos outros.
-    porte: f32,
+    [raio * giro.cos(), y, raio * giro.sin()]
 }
 
 /// Os pontos da esfera, feitos uma vez.
-pub fn particulas() -> &'static [Particula] {
-    static PONTOS: OnceLock<Vec<Particula>> = OnceLock::new();
-    PONTOS.get_or_init(|| {
-        (0..PARTICULAS)
-            .map(|i| Particula {
-                p: ponto_da_esfera(i, PARTICULAS),
-                banda: ((acaso(i, 4).powi(2) * BANDAS as f32) as usize).min(BANDAS - 1),
-                solto: acaso(i, 5).powi(3),
-                ritmo: 1.3 + 2.2 * acaso(i, 6),
-                comeco: acaso(i, 7) * 2. * PI,
-                porte: 0.75 + 0.6 * acaso(i, 8),
-            })
-            .collect()
-    })
+fn pontos() -> &'static [[f32; 3]] {
+    static PONTOS: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
+    PONTOS.get_or_init(|| (0..PARTICULAS).map(|i| ponto_da_esfera(i, PARTICULAS)).collect())
 }
 
-/// A ondulação da superfície em `p` no instante `t`, de -1 a 1: senos cruzados, que não se
-/// repetem à vista e custam quase nada.
-fn onda(p: [f32; 3], t: f32) -> f32 {
-    let a = (p[0] * 2.1 + p[1] * 1.3 + t * 0.9).sin();
-    let b = (p[1] * 2.6 - p[2] * 1.7 - t * 0.7).sin();
-    let c = (p[2] * 2.3 + p[0] * 1.9 + t * 1.1).sin();
-    let d = ((p[0] - p[1] + p[2]) * 4.3 + t * 1.6).sin();
-    (a + b + c) / 3. * 0.8 + d * 0.2
+/// O espectro em três: os graves, os médios e os agudos (as faixas se sobrepõem, para a passagem
+/// de um a outro ser lisa).
+pub fn grupos(bandas: &[f32; BANDAS]) -> [f32; 3] {
+    let media = |de: usize, ate: usize| bandas[de..ate].iter().map(|b| b.clamp(0., 1.)).sum::<f32>() / (ate - de) as f32;
+    [media(0, BANDAS / 3), media(BANDAS / 6, BANDAS * 2 / 3), media(BANDAS / 2, BANDAS)]
 }
 
-/// Quanto o ponto sai da superfície, em fração do raio, e quanto disso é voo: a ondulação (um
-/// respiro em silêncio, larga com o volume) e o voo dos pontos soltos, na medida da faixa de
-/// cada um.
-pub fn salto(ponto: &Particula, quadro: &QuadroDoOrbe) -> (f32, f32) {
+/// As ondas da superfície: quantos gomos, para onde correm, a que velocidade e a altura (em
+/// fração do raio) com o grupo dela no máximo. Poucas e largas: a bola ondula, não amassa. Com
+/// menos de três gomos a onda empurrava a bola inteira para um lado, para fora da bola escura.
+const ONDAS: [(f32, [f32; 3], f32, f32); 3] = [(3.4, [0.8, 0.5, 0.3], 0.9, 0.11), (4.6, [-0.4, 0.7, 0.6], -1.15, 0.085), (6.2, [0.3, -0.6, 0.75], 1.45, 0.06)];
+
+/// Quanto o ponto `p` sai da superfície, em fração do raio: um respiro em silêncio e, com a voz,
+/// uma onda por grupo do espectro.
+pub fn salto(p: [f32; 3], quadro: &QuadroDoOrbe, grupos: &[f32; 3]) -> f32 {
+    let t = quadro.fase as f32;
     let volume = quadro.volume.clamp(0., 1.);
-    let voo = quadro.bandas[ponto.banda].clamp(0., 1.) * (0.3 + 0.7 * volume) * VOO * ponto.solto;
-    (onda(ponto.p, quadro.fase as f32) * (0.022 + 0.13 * volume) + 0.05 * volume + voo, voo)
+    let mut d = 0.012 * (p[0] * 2.1 + p[1] * 1.7 + t * 0.8).sin();
+    for ((gomos, para, velocidade, altura), grupo) in ONDAS.iter().zip(grupos) {
+        d += altura * grupo * (gomos * (p[0] * para[0] + p[1] * para[1] + p[2] * para[2]) + t * velocidade).sin();
+    }
+    d * (0.35 + 0.65 * volume) + 0.035 * volume
+}
+
+/// O cintilar dos agudos em `p`, de 0 a 1: uma onda fina que corre pela superfície.
+fn cintilar(p: [f32; 3], quadro: &QuadroDoOrbe, agudos: f32) -> f32 {
+    agudos * quadro.volume.clamp(0., 1.) * (0.5 + 0.5 * (14. * (p[0] * 0.2 - p[1] * 0.8 - p[2] * 0.55) - quadro.fase as f32 * 3.1).sin())
 }
 
 /// A luz dos pontos somada em cada ponto da imagem (a cor já vezes o peso) e o peso.
@@ -134,38 +104,41 @@ fn acender(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> (Vec<[f32
     let meio = lado as f32 / 2.;
     let t = quadro.fase as f32;
     let volume = quadro.volume.clamp(0., 1.);
-    let raio = meio * RAIO * (1. + 0.06 * volume);
+    let raio = meio * RAIO * (1. + 0.05 * volume);
+    let do_espectro = grupos(&quadro.bandas);
     // A bola gira no eixo de pé e balança devagar para a frente e para trás.
     let (seno, cosseno) = (t * 0.28).sin_cos();
-    let (seno_tomba, cosseno_tomba) = (0.34 + 0.10 * (t * 0.23).sin()).sin_cos();
+    let (seno_tomba, cosseno_tomba) = (0.38 + 0.08 * (t * 0.23).sin()).sin_cos();
     let mut luz = vec![[0f32; 3]; lado * lado];
     let mut peso = vec![0f32; lado * lado];
     let escala = lado as f32 / 320.;
-    for ponto in particulas() {
-        let p = ponto.p;
-        let (pulo, voo) = salto(ponto, quadro);
-        let r = (1. + pulo) * raio;
+    for p in pontos() {
+        let p = *p;
+        let pulo = salto(p, quadro, &do_espectro);
         let (x, z) = (p[0] * cosseno + p[2] * seno, -p[0] * seno + p[2] * cosseno);
         let (y, z) = (p[1] * cosseno_tomba - z * seno_tomba, p[1] * seno_tomba + z * cosseno_tomba);
-        let (x, y) = (meio + x * r, meio - y * r);
-        // De 0 (atrás) a 1 (na frente): os de trás menores e mais apagados.
+        // O que está na frente fica um pouco maior (a perspectiva).
+        let perto = 1. / (1. - z * 0.16);
+        let r = (1. + pulo) * raio * perto;
+        let (x, y_na_tela) = (meio + x * r, meio - y * r);
+        // De 0 (atrás) a 1 (na frente): os de trás menores e bem mais apagados.
         let frente = (z + 1.) / 2.;
-        let solto = (voo / VOO * 2.5).min(1.);
-        // Cada ponto cintila no seu tempo.
-        let cintila = 0.82 + 0.18 * (t * ponto.ritmo + ponto.comeco).sin();
-        let brilho = (0.16 + 0.84 * frente * frente.sqrt()) * (0.80 + 0.35 * volume + 0.5 * solto) * cintila;
-        let tamanho = escala * (0.50 + 0.70 * frente) * ponto.porte * (1. + 0.5 * solto);
-        // O tom anda pela superfície: frio de um lado, quente do outro, mais claro quando voa.
-        let tom = onda([p[2], p[0], p[1]], t * 0.6 + 4.);
-        let base = if tom < 0. { mistura(cores.ponto, cores.fria, -tom) } else { mistura(cores.ponto, cores.quente, tom) };
-        let cor = mistura(base, [1., 1., 1.], (0.12 * frente + 0.55 * solto + 0.15 * volume).min(0.85));
-        // O miolo do ponto e o halo em volta dele.
-        let halo = tamanho * 2.4 + 1.;
+        let crista = (pulo / 0.16).clamp(0., 1.);
+        let cintilo = cintilar(p, quadro, do_espectro[2]);
+        let brilho = (0.10 + 0.90 * frente * frente * frente.sqrt().sqrt()) * (0.85 + 0.3 * crista + 0.15 * volume + 0.5 * cintilo);
+        let tamanho = escala * (0.42 + 0.80 * frente) * perto * (1. + 0.25 * crista + 0.35 * cintilo);
+        // Mais claro no alto, e branco nas cristas e onde cintila.
+        let cor = mistura(mistura(cores.ponto, cores.claro, 0.5 + 0.5 * y), [1., 1., 1.], 0.08 * frente + 0.45 * crista + 0.35 * cintilo);
+        // O miolo do ponto e um halo curto em volta dele.
+        let halo = tamanho * 2.2 + 1.;
         let (por_halo, borda) = (1. / (halo * halo), (tamanho + 0.5) * (tamanho + 0.5));
         let (x0, x1) = ((x - halo).floor().max(0.) as usize, ((x + halo).ceil().max(0.) as usize).min(lado));
-        let (y0, y1) = ((y - halo).floor().max(0.) as usize, ((y + halo).ceil().max(0.) as usize).min(lado));
+        let (y0, y1) = ((y_na_tela - halo).floor().max(0.) as usize, ((y_na_tela + halo).ceil().max(0.) as usize).min(lado));
+        if x0 >= x1 {
+            continue;
+        }
         for linha in y0..y1 {
-            let dy = linha as f32 + 0.5 - y;
+            let dy = linha as f32 + 0.5 - y_na_tela;
             let de = linha * lado;
             for (coluna, (soma, w_total)) in luz[de + x0..de + x1].iter_mut().zip(&mut peso[de + x0..de + x1]).enumerate() {
                 let dx = (x0 + coluna) as f32 + 0.5 - x;
@@ -175,7 +148,7 @@ fn acender(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> (Vec<[f32
                     continue;
                 }
                 let miolo = if d2 < borda { (tamanho - d2.sqrt() + 0.5).min(1.) } else { 0. };
-                let w = brilho * (miolo + 0.30 * q * q);
+                let w = brilho * (miolo + 0.22 * q * q);
                 *w_total += w;
                 soma[0] += cor[0] * w;
                 soma[1] += cor[1] * w;
@@ -191,22 +164,22 @@ pub fn pintar_orbe(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> V
     let (luz, peso) = acender(lado, quadro, cores);
     let meio = lado as f32 / 2.;
     let volume = quadro.volume.clamp(0., 1.);
-    // O que depende só da distância ao centro, numa tabela pelo quadrado dela: o clarão fraco do
-    // miolo, que cresce com a voz, e a penumbra de trás, larga e sem beira, só para os pontos
-    // não se perderem no texto.
+    let raio = meio * RAIO * (1. + 0.05 * volume);
+    // O que depende só da distância ao centro, numa tabela pelo quadrado dela: a bola escura de
+    // trás (cheia até a beira da esfera, sumindo um pouco além) e o fio de luz na beira, que
+    // some com a voz (a beira ondula e o fio, que é um círculo, sobraria fora dela).
     const DEGRAUS: usize = 1024;
-    const ALCANCE: f32 = 1.75;
-    let limite = (meio * RAIO * ALCANCE).powi(2);
+    let limite = (raio * ALCANCE).powi(2);
     let tabela: Vec<(f32, f32)> = (0..=DEGRAUS)
         .map(|i| {
             let longe = (i as f32 / DEGRAUS as f32).sqrt() * ALCANCE;
-            ((0.05 + 0.13 * volume) * suave(1. - longe / 1.05).powi(2), 0.46 * suave(1. - longe / ALCANCE))
+            (0.07 * suave(1. - (longe - 1.).abs() / 0.10) * (1. - volume).powi(2), 0.94 * suave((ALCANCE - longe) / 0.34))
         })
         .collect();
     let canal = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
     let mut bgra = vec![0u8; lado * lado * 4];
     let por_limite = DEGRAUS as f32 / limite;
-    let escuro = [canal(cores.penumbra[2]), canal(cores.penumbra[1]), canal(cores.penumbra[0])];
+    let escuro = [canal(cores.fundo[2]), canal(cores.fundo[1]), canal(cores.fundo[0])];
     for linha in 0..lado {
         let dy = linha as f32 + 0.5 - meio;
         let de = linha * lado;
@@ -214,10 +187,10 @@ pub fn pintar_orbe(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> V
         for (coluna, ((soma, w), saida)) in luz[de..de + lado].iter().zip(&peso[de..de + lado]).zip(saidas).enumerate() {
             let dx = coluna as f32 + 0.5 - meio;
             let d2 = dx * dx + dy * dy;
-            let (clarao, sombra) = if d2 < limite { tabela[(d2 * por_limite) as usize] } else { (0., 0.) };
-            let w = w + clarao;
+            let (aro, sombra) = if d2 < limite { tabela[(d2 * por_limite) as usize] } else { (0., 0.) };
+            let w = w + aro;
             if w <= 0. {
-                // Sem luz: só a penumbra (ou nada, fora dela).
+                // Sem luz: só a bola escura (ou nada, fora dela).
                 if sombra > 0. {
                     saida.copy_from_slice(&[escuro[0], escuro[1], escuro[2], canal(sombra)]);
                 }
@@ -225,15 +198,15 @@ pub fn pintar_orbe(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> V
             }
             let por_w = 1. / w;
             // Onde muita luz se soma, ela clareia.
-            let clareia = ((w - 1.1) * 0.30).clamp(0., 0.55);
-            // 1 − e^(−1,7w), pela fração que anda junto dela e custa uma divisão.
-            let x = 1.7 * w;
+            let clareia = ((w - 1.2) * 0.30).clamp(0., 0.5);
+            // 1 − e^(−1,9w), pela fração que anda junto dela e custa uma divisão.
+            let x = 1.9 * w;
             let a = 1. - 1. / (1. + x + 0.5 * x * x + x * x * x / 6.);
             let fundo = sombra * (1. - a);
             let por_total = 1. / (a + fundo).max(1e-6);
             let cor = [0, 1, 2].map(|c| {
-                let dos_pontos = (soma[c] + cores.ponto[c] * clarao) * por_w;
-                ((dos_pontos + (1. - dos_pontos) * clareia) * a + cores.penumbra[c] * fundo) * por_total
+                let dos_pontos = (soma[c] + cores.ponto[c] * aro) * por_w;
+                ((dos_pontos + (1. - dos_pontos) * clareia) * a + cores.fundo[c] * fundo) * por_total
             });
             saida.copy_from_slice(&[canal(cor[2]), canal(cor[1]), canal(cor[0]), canal(a + fundo)]);
         }
@@ -253,6 +226,17 @@ fn mistura(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * t)
 }
 
+/// O som de um quadro para o seguinte sem tranco: o que o microfone mede pula de um instante
+/// para o outro, e a esfera tremia junto. Sobe depressa (a sílaba aparece na hora) e desce
+/// devagar. `dt` é o tempo desde o quadro de antes, em segundos.
+pub fn amaciar(antes: f32, agora: f32, dt: f32) -> f32 {
+    let ritmo = if agora > antes { 0.05 } else { 0.22 };
+    antes + (agora - antes) * (1. - (-dt.max(0.) / ritmo).exp())
+}
+
+/// O som amaciado do último quadro da esfera (uma fala por vez na janela).
+static ANTES: Mutex<Option<QuadroDoOrbe>> = Mutex::new(None);
+
 /// A esfera enchendo a caixa onde está (quadrada), lendo o microfone a cada desenho. `fase` é o
 /// relógio. Não pega clique.
 pub fn orbe_da_voz(som: Arc<Som>, fase: f64) -> impl IntoElement {
@@ -266,16 +250,25 @@ pub fn orbe_da_voz(som: Arc<Som>, fase: f64) -> impl IntoElement {
             let pontos = ((lado * window.scale_factor().max(0.5)).round() as u32).clamp(8, LADO_MAXIMO);
             // A fase em degraus: entre um e outro, a imagem guardada.
             let fase = (fase * QUADROS_POR_SEGUNDO).floor() / QUADROS_POR_SEGUNDO;
-            let quadro = QuadroDoOrbe { fase, volume: som.volume(), bandas: som.bandas() };
+            let quadro = {
+                let mut antes = ANTES.lock().unwrap_or_else(|e| e.into_inner());
+                // Uma fala nova (o relógio voltou) começa do silêncio.
+                let de = antes.filter(|a| (0. ..0.5).contains(&(fase - a.fase))).unwrap_or(QuadroDoOrbe { fase, volume: 0., bandas: [0.; BANDAS] });
+                let dt = (fase - de.fase) as f32;
+                let (agora, mut bandas) = (som.bandas(), de.bandas);
+                bandas.iter_mut().zip(agora).for_each(|(b, nova)| *b = amaciar(*b, nova, dt));
+                let quadro = QuadroDoOrbe { fase, volume: amaciar(de.volume, som.volume(), dt), bandas };
+                *antes = Some(quadro);
+                quadro
+            };
             let de = |cor: Hsla| {
                 let c = Rgba::from(cor);
                 [c.r, c.g, c.b]
             };
-            // Os três tons: o destaque do tema, um vizinho frio (para o ciano) e um quente (para
-            // o violeta), os dois mais claros.
+            // Os pontos no destaque do tema, e no alto um vizinho dele mais claro e mais frio.
             let destaque = crate::tema::Cores::destaque();
-            let vizinho = |giro: f32| Hsla { h: (destaque.h + giro).rem_euclid(1.), l: (destaque.l + 0.10).min(0.78), ..destaque };
-            let cores = CoresDoOrbe { ponto: de(destaque), fria: de(vizinho(-0.09)), quente: de(vizinho(0.11)), penumbra: de(crate::tema::Cores::preto()) };
+            let claro = Hsla { h: (destaque.h - 0.05).rem_euclid(1.), l: (destaque.l + 0.14).min(0.80), ..destaque };
+            let cores = CoresDoOrbe { ponto: de(destaque), claro: de(claro), fundo: de(crate::tema::Cores::preto()) };
             // Uma imagem por quadro: a fase entra no estado, e a de antes sai do atlas.
             super::metal::pintar_imagem_guardada(limites, (pontos, pontos, 0x0b0e), (fase.to_bits(), None, tom_do_destaque().chave()), window, cx, || {
                 pintar_orbe(pontos as usize, &quadro, &cores)
@@ -288,22 +281,22 @@ pub fn orbe_da_voz(som: Arc<Som>, fase: f64) -> impl IntoElement {
 #[cfg(test)]
 mod testes {
     // Sem `use super::*`: o `gpui_kit::*` de lá traz um `test` que toma o lugar do `#[test]`.
-    use super::{BANDAS, CoresDoOrbe, PARTICULAS, QuadroDoOrbe, acender, particulas, pintar_orbe, ponto_da_esfera, salto};
+    use super::{BANDAS, CoresDoOrbe, PARTICULAS, QuadroDoOrbe, acender, amaciar, grupos, pintar_orbe, ponto_da_esfera, pontos, salto};
 
     fn cores() -> CoresDoOrbe {
-        CoresDoOrbe { ponto: [0.19, 0.44, 1.0], fria: [0.3, 0.75, 1.0], quente: [0.55, 0.45, 1.0], penumbra: [0.02, 0.02, 0.03] }
+        CoresDoOrbe { ponto: [0.19, 0.44, 1.0], claro: [0.42, 0.72, 1.0], fundo: [0.02, 0.02, 0.03] }
     }
 
     fn quadro(volume: f32, nivel: f32) -> QuadroDoOrbe {
         QuadroDoOrbe { fase: 1.5, volume, bandas: [nivel; BANDAS] }
     }
 
-    /// A distância do centro até o ponto de luz mais longe (os claros, não a penumbra).
+    /// A distância do centro até o ponto de luz mais longe (os claros, não a bola escura).
     fn alcance(bgra: &[u8], lado: usize) -> f32 {
         let meio = lado as f32 / 2.;
         let mut longe = 0f32;
         for (i, p) in bgra.chunks(4).enumerate() {
-            if p[3] > 110 && p[0] > 150 {
+            if p[3] > 110 && p[0] > 170 {
                 let (dx, dy) = ((i % lado) as f32 - meio, (i / lado) as f32 - meio);
                 longe = longe.max((dx * dx + dy * dy).sqrt());
             }
@@ -320,32 +313,53 @@ mod testes {
         assert!((fracao(&|p| p[1] > 0.) - 0.5).abs() < 0.03);
         assert!((fracao(&|p| p[2] > 0.) - 0.5).abs() < 0.03);
         assert!((fracao(&|p| p[0] > 0.) - 0.5).abs() < 0.03);
-        // Toda faixa tem pontos, e os graves têm mais que os agudos.
-        let mut por_faixa = [0usize; BANDAS];
-        particulas().iter().for_each(|p| por_faixa[p.banda] += 1);
-        assert!(por_faixa.iter().all(|n| *n > 0), "{por_faixa:?}");
-        assert!(por_faixa[..BANDAS / 4].iter().sum::<usize>() > por_faixa[BANDAS * 3 / 4..].iter().sum::<usize>() * 2);
     }
 
     #[test]
-    fn a_esfera_incha_e_os_pontos_voam_com_o_som() {
+    fn a_esfera_cresce_e_ondula_com_o_som() {
         let lado = 240;
         let (calada, falando) = (pintar_orbe(lado, &quadro(0., 0.), &cores()), pintar_orbe(lado, &quadro(1., 1.), &cores()));
         assert_eq!(calada.len(), lado * lado * 4);
-        // Em silêncio os pontos ficam no raio de repouso (60 de 120); com o som, bem além.
+        // Em silêncio os pontos ficam no raio de repouso (67 de 120); com o som, além dele.
         let (parada, alta) = (alcance(&calada, lado), alcance(&falando, lado));
-        assert!((54. ..68.).contains(&parada), "parada {parada}");
-        assert!(alta > parada + 18., "alta {alta}, parada {parada}");
+        assert!((62. ..73.).contains(&parada), "parada {parada}");
+        assert!(alta > parada + 8., "alta {alta}, parada {parada}");
         // Nada sai da imagem nem com o som no máximo, e o canto fica transparente.
-        assert!(alta < 118., "alta {alta}");
+        assert!(alta < 112., "alta {alta}");
         assert_eq!(calada[3], 0);
         assert_eq!(falando[3], 0);
-        // Em silêncio ninguém voa, só o respiro; com a faixa cheia, os pontos mais soltos vão longe.
-        let voos = |q: &QuadroDoOrbe| particulas().iter().map(|p| salto(p, q)).collect::<Vec<_>>();
-        assert!(voos(&quadro(0., 0.)).iter().all(|(pulo, voo)| pulo.abs() <= 0.023 && *voo == 0.));
-        let cheio = voos(&quadro(0.6, 1.));
-        assert!(cheio.iter().any(|(_, voo)| *voo > 0.25));
-        assert!(cheio.iter().filter(|(_, voo)| *voo < 0.05).count() > PARTICULAS / 2);
+        // A bola escura de trás cobre o meio da esfera (o texto da conversa não vaza).
+        let meio = (lado / 2 * lado + lado / 2) * 4;
+        assert!(calada[meio + 3] > 230, "{}", calada[meio + 3]);
+        // Em silêncio só o respiro; com a voz, gomos altos de um lado e fundos do outro.
+        let saltos = |q: &QuadroDoOrbe| pontos().iter().map(|p| salto(*p, q, &grupos(&q.bandas))).collect::<Vec<_>>();
+        assert!(saltos(&quadro(0., 0.)).iter().all(|s| s.abs() <= 0.0121));
+        let cheio = saltos(&quadro(1., 1.));
+        let (mais, menos) = (cheio.iter().cloned().fold(f32::MIN, f32::max), cheio.iter().cloned().fold(f32::MAX, f32::min));
+        assert!(mais > 0.16 && menos < -0.08 && mais < 0.32, "{mais} {menos}");
+    }
+
+    #[test]
+    fn o_espectro_vira_graves_medios_e_agudos() {
+        let mut bandas = [0f32; BANDAS];
+        bandas[..BANDAS / 6].fill(1.);
+        let [graves, medios, agudos] = grupos(&bandas);
+        assert!(graves > 0.4 && medios == 0. && agudos == 0.);
+        bandas = [0.; BANDAS];
+        bandas[BANDAS * 5 / 6..].fill(1.);
+        let [graves, medios, agudos] = grupos(&bandas);
+        assert!(graves == 0. && medios == 0. && agudos > 0.3);
+    }
+
+    #[test]
+    fn o_som_sobe_depressa_e_desce_devagar() {
+        // Em um trigésimo de segundo: quase metade da subida, e só uma fatia da descida.
+        let (sobe, desce) = (amaciar(0., 1., 1. / 30.), amaciar(1., 0., 1. / 30.));
+        assert!((0.40..0.60).contains(&sobe), "{sobe}");
+        assert!((0.80..0.92).contains(&desce), "{desce}");
+        // Sem tempo passado, nada muda; com muito, chega.
+        assert_eq!(amaciar(0.3, 1., 0.), 0.3);
+        assert!((amaciar(0.3, 1., 5.) - 1.).abs() < 1e-4);
     }
 
     #[test]
@@ -360,11 +374,10 @@ mod testes {
     #[ignore]
     fn orbe_em_png() {
         let Ok(destino) = std::env::var("VITRAL_ORBE") else { return };
-        let lado = 400usize;
-        let cores = CoresDoOrbe { ponto: [0.192, 0.439, 1.0], fria: [0.30, 0.74, 1.0], quente: [0.56, 0.47, 1.0], penumbra: [0.031, 0.035, 0.047] };
-        let voz: [f32; BANDAS] = std::array::from_fn(|i| (0.55 + 0.45 * ((i as f32) * 0.55).sin()) * (1. - i as f32 / BANDAS as f32 * 0.8));
-        let quadros = [(0., 0.), (0.3, 0.4), (0.6, 0.8), (1., 1.)].map(|(volume, ganho): (f32, f32)| QuadroDoOrbe { fase: 3.2, volume, bandas: voz.map(|b| b * ganho) });
-        let _ = particulas();
+        let lado = 360usize;
+        let cores = CoresDoOrbe { ponto: [0.192, 0.439, 1.0], claro: [0.42, 0.72, 1.0], fundo: [0.031, 0.035, 0.047] };
+        let voz: [f32; BANDAS] = std::array::from_fn(|i| (0.6 + 0.4 * ((i as f32) * 0.55).sin()) * (1. - i as f32 / BANDAS as f32 * 0.7));
+        let quadros = [(0., 0.), (0.45, 0.6), (0.85, 0.9), (1., 1.2)].map(|(volume, ganho): (f32, f32)| QuadroDoOrbe { fase: 3.2, volume, bandas: voz.map(|b| (b * ganho).min(1.)) });
         let antes = std::time::Instant::now();
         (0..20).for_each(|_| drop(acender(lado, &quadros[2], &cores)));
         let acesa = antes.elapsed().as_secs_f64() * 50.;
@@ -377,7 +390,7 @@ mod testes {
         for (qual, bgra) in imagens.iter().enumerate() {
             for (i, p) in bgra.chunks(4).enumerate() {
                 let (x, y) = (i % lado + qual * lado, i / lado);
-                let fundo = if y % 22 < 2 && (x % lado) > 40 && (x % lado) < lado - 60 { [0.55, 0.56, 0.60] } else { [0.078, 0.086, 0.114] };
+                let fundo = if y % 22 < 2 && (x % lado) > 20 && (x % lado) < lado - 30 { [0.70, 0.71, 0.75] } else { [0.078, 0.086, 0.114] };
                 let a = f32::from(p[3]) / 255.;
                 let j = (y * largura + x) * 4;
                 for c in 0..3 {
