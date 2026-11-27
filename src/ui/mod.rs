@@ -67,6 +67,7 @@ mod trilho;
 mod onde_uso;
 mod uso_plano;
 mod visor_imagem;
+mod voz;
 mod vista_mensagens;
 pub mod zoom;
 
@@ -690,6 +691,8 @@ pub struct Janela {
     lista_vista_px: f32,
     /// A lista e a barra de baixo saindo ou voltando (ver `Recolhe`).
     recolhe: Recolhe,
+    /// A mensagem por voz em curso: o microfone aberto e o painel que o pediu (`voz.rs`).
+    voz: Option<voz::VozAtiva>,
     gaveta: Option<Gaveta>,
     /// Sobe a cada abertura da gaveta: a entrada dela toca uma vez por abertura.
     geracao_gaveta: u64,
@@ -1172,6 +1175,7 @@ impl Janela {
             chave_partes: None,
             lista_vista_px: 0.,
             recolhe: Recolhe::default(),
+            voz: None,
             gaveta: None,
             geracao_gaveta: 0,
             foco_gaveta: cx.focus_handle(),

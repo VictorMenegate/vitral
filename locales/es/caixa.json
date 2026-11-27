@@ -387,5 +387,10 @@
  "… mais {quantas} saíram": "… {quantas} más eliminadas",
  "Limpa a conversa e começa do zero": "Borra la conversación y empieza de cero",
  "Economia de tokens": "Ahorro de tokens",
- "Limpar a conversa": "Borrar la conversación"
+ "Limpar a conversa": "Borrar la conversación",
+ "Parar de ouvir": "Dejar de escuchar",
+ "Falar a mensagem": "Hablar el mensaje",
+ "Ouvindo": "Escuchando",
+ "Esc cancela": "Esc cancela",
+ "Ouvi {segundos} s. A transcrição entra na próxima etapa.": "Escuché {segundos} s. La transcripción llega en la próxima etapa."
 }

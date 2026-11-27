@@ -699,6 +699,12 @@ pub fn progresso_desde(inicio: Instant, d: Duration, c: Curva, window: &mut Wind
     c.aplicar(passou)
 }
 
+/// Pede o quadro seguinte para a vista que está desenhando, no vsync da tela: para o que anda
+/// enquanto está à vista e lê de fora o que mostra (o círculo da voz, que segue o microfone).
+pub fn quadro_seguinte(window: &mut Window, cx: &mut App) {
+    pedir_quadro(Rc::new(Cell::new(true)), window, cx);
+}
+
 /// Quantas vezes por segundo um laço vivo pede para redesenhar a janela (um chat da tela
 /// trabalhando, o ponteiro em cima do botão do menu). No ritmo do compasso dos spinners (30), o
 /// laço bate junto com ele, numa grade só (ver `laco_a`).

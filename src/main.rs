@@ -39,6 +39,7 @@ mod sistema;
 mod tema;
 mod ui;
 mod versoes_agentes;
+mod voz;
 
 use std::{
     path::{Path, PathBuf},

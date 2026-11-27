@@ -103,7 +103,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libx11-dev \
+            pkg-config libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libx11-dev \
             libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
 
       - name: Rust (versão do rust-toolchain.toml)

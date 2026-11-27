@@ -387,5 +387,10 @@
  "… mais {quantas} saíram": "… {quantas} more removed",
  "Limpa a conversa e começa do zero": "Clears the conversation and starts over",
  "Economia de tokens": "Token saving",
- "Limpar a conversa": "Clear the conversation"
+ "Limpar a conversa": "Clear the conversation",
+ "Parar de ouvir": "Stop listening",
+ "Falar a mensagem": "Speak the message",
+ "Ouvindo": "Listening",
+ "Esc cancela": "Esc cancels",
+ "Ouvi {segundos} s. A transcrição entra na próxima etapa.": "Heard {segundos} s. Transcription comes in the next step."
 }

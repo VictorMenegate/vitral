@@ -10,6 +10,7 @@ mod graficos;
 mod listas;
 pub mod fundo_vivo;
 mod malha;
+pub mod orbe;
 pub mod metal;
 pub mod vista_viva;
 mod paineis;

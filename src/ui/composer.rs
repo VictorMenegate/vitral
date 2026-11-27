@@ -1175,6 +1175,11 @@ impl Janela {
                     .children(self.anel_do_contexto(chat, b, cx).filter(|_| !self.lista))
                     // O clipe mora no "…" (protótipo Linear, 25/11/2026).
                     .child(em_repouso("repouso-mais", self.botao_mais(motor, chat, b, window, cx).into_any_element()))
+                    .child({
+                        // Ouvindo, o parar fica aceso; em repouso, o microfone é como os vizinhos.
+                        let voz = self.botao_da_voz(b, window, cx);
+                        if self.ouvindo_no_painel(b.painel) { voz } else { em_repouso("repouso-voz", voz) }
+                    })
                     .children(self.botoes_de_envio(b, vazio, enter_no_turno(motor, &chat.id), envios, cx)),
             )
     }
@@ -1249,6 +1254,17 @@ impl Janela {
                 enviar(dica_dirigir),
             ],
         }
+    }
+
+    /// O microfone da caixa: abre a entrada para uma mensagem por voz (o círculo aparece no meio
+    /// da conversa) e, ouvindo, vira o parar.
+    fn botao_da_voz(&self, b: &Barra, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let painel = b.painel;
+        let ouvindo = self.ouvindo_no_painel(painel);
+        let (icone, dica) = if ouvindo { (Lucide::Square, tr!("Parar de ouvir")) } else { (Lucide::Mic, tr!("Falar a mensagem")) };
+        let botao = super::componentes::botao_icone(("voz", painel as usize), icone, dica, TamanhoBotao::Barra, window, cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.alternar_voz(painel, window, cx)));
+        botao.into_any_element()
     }
 
     /// Anel do uso do contexto (some antes do primeiro turno). O clique abre o uso da conversa:
@@ -2107,6 +2123,10 @@ impl Janela {
     /// a caixa, embora os atalhos prometessem só fechar o menu: teste de usabilidade, 16/11/2026);
     /// com o chat trabalhando, para. Fora disso, a tecla segue adiante.
     fn esc_na_caixa(&mut self, chat: &str, painel: u64, cx: &mut Context<Self>) {
+        // Com o microfone aberto, o Esc larga a fala antes de qualquer outra coisa.
+        if self.cancelar_voz(cx) {
+            return;
+        }
         let Some(motor) = self.motor.clone() else {
             cx.propagate();
             return;

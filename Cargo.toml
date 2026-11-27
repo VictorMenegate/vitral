@@ -39,6 +39,8 @@ serde_json = "1.0.154"
 smol = "2.0.2"
 tiny_http = "0.12.0"
 uuid = { version = "1.29.0", features = ["v4"] }
+# cpal: o microfone da mensagem por voz (ALSA no Linux, que o PipeWire atende; WASAPI no Windows).
+cpal = "0.18.2"
 
 [target.'cfg(unix)'.dependencies]
 # libc: grupos de processos, sinais e o waitid (src/processos/unix.rs) e o renameat2 e o statvfs do

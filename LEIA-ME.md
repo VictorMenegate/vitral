@@ -2868,7 +2868,8 @@ conversa).
 
 Precisa do `claude` (Claude Code) no PATH ou em `~/.local/bin`, do `git`, e no Fedora de
 `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel fontconfig-devel
-freetype-devel libxcb-devel` para compilar. Das dependências em Rust, o `chrono` dá as datas no fuso
+freetype-devel libxcb-devel alsa-lib-devel` para compilar (o `alsa-lib-devel` é do microfone da
+mensagem por voz; no Debian e no Ubuntu, `libasound2-dev`). Das dependências em Rust, o `chrono` dá as datas no fuso
 local; já vinha no `Cargo.lock` pelo vendor.
 
 **No Windows** (10 1809 ou mais novo, x64): precisa do **Git para Windows** (o Claude Code roda os
