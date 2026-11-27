@@ -1509,8 +1509,8 @@ na descrição ("(user)", "(project)", "(plugin) …", `builtin`) e o arquivo se
 `.claude/skills` da pasta e das pastas de cima, na conta (`CLAUDE_CONFIG_DIR` ou `~/.claude`) e nos
 plugins de `installed_plugins.json`. Vale 10 minutos (`precisa_perguntar`) e é refeito ao trocar o
 agente do chat. O menu abre para a palavra sob o cursor, e não só para a última (`gatilho_em`): o
-`/`, o `@` e o `#` em qualquer palavra (no meio do texto o `/` só oferece as skills, e um caminho
-como `/home/x` não abre o menu); escolher troca a palavra inteira
+`/`, o `@` e o `#` em qualquer palavra (no meio do texto, um caminho como `/home/x` não abre o
+menu); escolher troca a palavra inteira
 (`trocar_palavra`) e passa pelo espaço que já existia. Caminho com espaço vai entre aspas
 (`@"minha pasta/a b.rs"`, também em `mencao.rs`). Na caixa estreita (3 painéis a 150%) o chip do
 modelo mantém o nome da família ("Opus", "Fable"); modo e esforço ficam só com o ícone, e o nome

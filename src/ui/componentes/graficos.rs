@@ -747,9 +747,11 @@ mod testes {
 /// some a cada batida, na curva de saída (dono, 27/11/2026: "o efeito do pontinho nem dá pra ver
 /// direito"; o halo ia de 6 a 16 px com 35% e sumia no escuro).
 fn pintar_ponto(b: Bounds<Pixels>, cor: Hsla, fase: f32, window: &mut Window) {
-    // Um pouco abaixo do meio do lugar: o centro que o olho lê numa linha de texto é o das
-    // minúsculas (no meio exato o ponto parecia alto). Proporcional, para valer em qualquer zoom.
-    let centro = point(b.center().x, b.center().y + b.size.height * 0.12);
+    // Um nada abaixo do meio do lugar: o centro que o olho lê numa linha de texto é o das
+    // minúsculas (no meio exato o ponto parecia alto), mas com 12% da altura ele descia demais
+    // (dono, 27/11/2026: "o pontinho ficou muito em baixo"). Proporcional, para valer em qualquer
+    // zoom.
+    let centro = point(b.center().x, b.center().y + b.size.height * 0.04);
     let saida = 1. - (1. - fase).powi(3);
     let halo = px(3.5 + 7.5 * saida);
     let respiro = 0.5 - 0.5 * (fase * TAU).cos();

@@ -259,8 +259,8 @@ pub(super) struct Gatilho<'a> {
 /// O gatilho da palavra sob o cursor (dono, 24/11/2026: o menu abria só para a última palavra do
 /// texto). A palavra vai de um espaço ao outro em volta do cursor; `/`, `#` e `@` valem em qualquer
 /// palavra (o `/` só valia na primeira; dono, 27/11/2026: "faz o / funcionar em qualquer parte,
-/// não só no começo"). Fora do começo, o `/` de um caminho (`/home/x`) não é gatilho, e o menu só
-/// oferece as skills (ver `sugestoes_da_caixa`). O cursor tem que estar depois do sinal. Um
+/// não só no começo"). Fora do começo, o `/` de um caminho (`/home/x`) não é gatilho. O cursor tem
+/// que estar depois do sinal. Um
 /// caminho com espaço vai entre aspas (`@"minha pasta/a b.rs"`): com o cursor dentro das aspas, a
 /// palavra é o trecho todo.
 pub(super) fn gatilho_em(texto: &str, cursor: usize) -> Option<Gatilho<'_>> {
@@ -1706,10 +1706,9 @@ impl Janela {
             return (!lista.is_empty()).then_some((sinal, inicio, lista));
         }
         let itens: Vec<Sugestao> = match sinal {
-            // No começo, o catálogo inteiro. No meio do texto, só as skills: o Claude Code só
-            // executa comando de barra (/clear, /compact) na primeira palavra, e uma skill citada
-            // no meio da frase o agente ainda entende e aciona.
-            '/' => self.catalogo_de(chat).iter().filter(|c| inicio == 0 || c.skill).map(sugestao_do_comando).collect(),
+            // O catálogo inteiro em qualquer palavra, como na extensão do VS Code (a primeira versão
+            // disto só oferecia as skills no meio do texto; dono, 27/11/2026: "no vscode tinha sim").
+            '/' => self.catalogo_de(chat).iter().map(sugestao_do_comando).collect(),
             _ => return None,
         };
         let lista = menu_sugestoes(itens, digitado, None);
