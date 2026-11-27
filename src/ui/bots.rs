@@ -182,6 +182,9 @@ impl TelaDoTime {
                             }
                         }
                     }));
+                    // Abrir um canal é para falar nele: o campo de escrever já vem com o foco.
+                    let foco = fala.read(cx).focus_handle(cx);
+                    window.focus(&foco, cx);
                     Campos::Canal { nome, fala }
                 }
             },
@@ -230,6 +233,22 @@ impl TelaDoTime {
         };
         self.escolha = escolha;
         cx.notify();
+    }
+
+    /// Escolhe o primeiro canal ("canal") ou o primeiro fluxo ("fluxo"): o `VITRAL_TELA` da
+    /// bancada.
+    pub(super) fn mostrar_o_primeiro(&mut self, qual: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let escolha = {
+            let time = self.motor.read(cx).time();
+            match qual {
+                "canal" => time.canais.first().map(|c| Escolha::Canal(c.id.clone())),
+                "fluxo" => time.fluxos.first().map(|f| Escolha::Fluxo(f.id.clone())),
+                _ => None,
+            }
+        };
+        if escolha.is_some() {
+            self.escolher(escolha, window, cx);
+        }
     }
 
     fn fechar(&mut self, window: &mut Window, cx: &mut Context<Self>) {

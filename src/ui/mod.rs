@@ -1834,6 +1834,16 @@ impl Janela {
             self.selecionar(recente, window, cx);
         }
         self.arranjo_ligado = true;
+        // `VITRAL_TELA=bots` (ou `bots:canal`, `bots:fluxo`) abre o time já na frente, para ver o
+        // desenho sem clicar (as capturas da bancada).
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && tela.starts_with("bots")
+        {
+            self.abrir_time(window, cx);
+            if let Some(time) = self.time.clone() {
+                time.update(cx, |t, cx| t.mostrar_o_primeiro(tela.split(':').nth(1).unwrap_or_default(), window, cx));
+            }
+        }
         // Na primeira abertura (nenhum chat ainda e nenhuma pasta de trabalho escolhida), a tela
         // de boas-vindas; `VITRAL_BOAS_VINDAS=1` a abre de novo, para ver o desenho.
         let primeira_vez = self.motor.as_ref().is_some_and(|m| {
