@@ -1031,7 +1031,7 @@ impl Janela {
             .key_context("Caixa")
             .on_action(cx.listener({
                 let chat = chat.id.clone();
-                move |this, _: &PararTurno, _, cx| this.esc_na_caixa(&chat, painel_id, cx)
+                move |this, _: &PararTurno, window, cx| this.esc_na_caixa(&chat, painel_id, window, cx)
             }))
             .on_action(cx.listener({
                 let chat = chat.id.clone();
@@ -1256,8 +1256,8 @@ impl Janela {
         }
     }
 
-    /// O microfone da caixa: abre a entrada para uma mensagem por voz (o círculo aparece no meio
-    /// da conversa) e, ouvindo, vira o parar.
+    /// O microfone da caixa: abre a entrada para uma mensagem por voz (a esfera aparece no meio
+    /// da conversa) e, ouvindo, vira o concluir (o mesmo do botão embaixo da esfera).
     fn botao_da_voz(&self, b: &Barra, window: &Window, cx: &Context<Self>) -> AnyElement {
         let painel = b.painel;
         let ouvindo = self.ouvindo_no_painel(painel);
@@ -2122,9 +2122,9 @@ impl Janela {
     /// Esc na caixa: com o menu "/" aberto, fecha o menu e deixa o que foi digitado (antes apagava
     /// a caixa, embora os atalhos prometessem só fechar o menu: teste de usabilidade, 16/11/2026);
     /// com o chat trabalhando, para. Fora disso, a tecla segue adiante.
-    fn esc_na_caixa(&mut self, chat: &str, painel: u64, cx: &mut Context<Self>) {
+    fn esc_na_caixa(&mut self, chat: &str, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
         // Com o microfone aberto, o Esc larga a fala antes de qualquer outra coisa.
-        if self.cancelar_voz(cx) {
+        if self.cancelar_voz(window, cx) {
             return;
         }
         let Some(motor) = self.motor.clone() else {

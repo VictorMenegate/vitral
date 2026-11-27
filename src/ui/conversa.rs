@@ -986,8 +986,8 @@ impl Janela {
             .when(arquivos_sobre, |s| {
                 s.child(FormaSoltura::new(id_texto("soltura-arquivos"), Soltura::Arquivos).raio_esquerdo(raio))
             })
-            // A mensagem por voz: o círculo no meio da conversa enquanto o microfone ouve.
-            .children(self.orbe_do_painel(painel_id).map(|orbe| div().absolute().top_0().left_0().size_full().child(orbe)))
+            // A mensagem por voz: a esfera no meio da conversa enquanto o microfone ouve.
+            .children(self.orbe_do_painel(painel_id, cx).map(|orbe| div().absolute().top_0().left_0().size_full().child(orbe)))
             // O vidro da peça (fio, luz na quina de cima, sombra na base), por cima de tudo.
             .aresta_encostada(esquerda);
         // O painel ativo é marcado pela luz de baixo da doca (acima), não por borda nem cantoneira.

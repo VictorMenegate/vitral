@@ -15,7 +15,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
@@ -88,6 +88,15 @@ pub fn baixar_modelo(progresso: &mut dyn FnMut(u64)) -> Result<(), String> {
 /// fala, para as seguintes saírem na hora.
 static RECONHECEDOR: Mutex<Option<OfflineRecognizer>> = Mutex::new(None);
 
+/// Deixa o modelo carregado, se ainda não está.
+fn aquecer() -> Result<(), String> {
+    let mut guardado = RECONHECEDOR.lock().unwrap_or_else(|e| e.into_inner());
+    if guardado.is_none() {
+        *guardado = Some(carregar()?);
+    }
+    Ok(())
+}
+
 fn carregar() -> Result<OfflineRecognizer, String> {
     let pasta = pasta_do_modelo().filter(|_| modelo_pronto()).ok_or("O modelo de voz ainda não foi baixado.")?;
     let caminho = |nome: &str| Some(pasta.join(nome).to_string_lossy().into_owned());
@@ -99,8 +108,10 @@ fn carregar() -> Result<OfflineRecognizer, String> {
     };
     config.model_config.tokens = caminho("tokens.txt");
     config.model_config.model_type = Some("nemo_transducer".into());
-    // Quatro threads, ou menos numa máquina menor: acima disso o ganho some e a janela engasga.
-    config.model_config.num_threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4)) as i32;
+    // Um quarto dos núcleos lógicos, de uma a quatro threads. Medido no notebook do dono (4
+    // núcleos, 8 lógicos, 27/11/2026): 12,6 s de fala levam 3,3 s com quatro threads e 3,8 s com
+    // duas, e com quatro a janela engasgava enquanto o modelo rodava.
+    config.model_config.num_threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 4)) as i32;
     OfflineRecognizer::create(&config).ok_or_else(|| "O modelo de voz não carregou.".to_string())
 }
 
@@ -134,21 +145,48 @@ fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
 
 /// A transcrição enquanto a pessoa fala (dono, 27/11/2026: "tem como ir aparecendo enquanto tô
 /// falando?"). O Parakeet não é um modelo de fluxo: transcreve um trecho inteiro por vez. Então
-/// uma thread relê a fala em curso a cada volta: o que veio antes de uma pausa (`pausa_em`) é
-/// transcrito uma vez e fica confirmado; o resto, a frase que ainda está sendo dita, é transcrito
-/// de novo a cada volta e pode mudar. Sem pausa, o trecho é fechado à força em `TRECHO_MAXIMO`,
-/// para a volta não ficar mais longa que a fala.
+/// uma thread relê a fala em curso a cada volta: o que veio antes de uma pausa é transcrito uma
+/// vez e fica confirmado; o resto, a frase que ainda está sendo dita, é transcrito de novo a cada
+/// volta e pode mudar. Sem pausa, o trecho é fechado à força em `TRECHO_MAXIMO`, para a volta
+/// não ficar mais longa que a fala.
+///
+/// O modelo é pesado, e a janela engasgava enquanto ele rodava (dono, no mesmo dia: "tá tudo
+/// travando quando tá transcrevendo"). Por isso a thread cede a vez à janela (`ceder_a_vez`),
+/// descansa entre as voltas pelo menos o que a última levou, e não roda o modelo quando só
+/// chegou silêncio: aí o texto que já existe é o texto certo, inclusive no fim da fala, que
+/// deixou de esperar por uma transcrição a mais ("por que fica transcrevendo se ele já detecta
+/// quando eu falo?").
 pub struct AoVivo {
     texto: Arc<Mutex<String>>,
     parar: Arc<AtomicBool>,
-    fio: Option<std::thread::JoinHandle<(String, usize)>>,
+    fio: Option<std::thread::JoinHandle<Andamento>>,
 }
 
-/// Entre uma volta e a seguinte: o custo de cada volta já espaça o resto.
-const ENTRE_VOLTAS: Duration = Duration::from_millis(350);
+/// Até onde a thread chegou.
+#[derive(Default)]
+struct Andamento {
+    /// O texto do que veio antes da última pausa, e até que amostra ele vai.
+    confirmado: String,
+    ate: usize,
+    /// O texto da frase em curso, e até que amostra ele (ou a conferência de silêncio) cobriu.
+    provisorio: String,
+    coberto: usize,
+    /// O quadro mais alto ouvido até agora: o silêncio é medido contra ele.
+    teto: f32,
+}
+
+/// Entre uma volta e a seguinte, no mínimo.
+const ENTRE_VOLTAS: Duration = Duration::from_millis(300);
 /// Menos fala nova que isto não vale uma volta.
 const TRECHO_MINIMO: f32 = 0.6;
-const TRECHO_MAXIMO: f32 = 14.;
+const TRECHO_MAXIMO: f32 = 8.;
+/// O "quase silêncio": 28 dB abaixo do mais alto, porque cada microfone tem o seu chão de ruído.
+const CORTE_DA_PAUSA: f32 = 0.039_81;
+/// A pausa que fecha uma frase: meio segundo, em quadros de 20 ms.
+const PAUSA_MINIMA: usize = 25;
+/// Para dizer que "só chegou silêncio", o fim do que já foi transcrito também tem de ser
+/// silêncio (um quarto de segundo, em quadros): senão o modelo pode ter ouvido meia palavra.
+const MARGEM_DO_SILENCIO: usize = 12;
 
 impl AoVivo {
     /// Começa a acompanhar o microfone. Sem o modelo no disco, não mostra nada (e o `terminar`
@@ -159,34 +197,30 @@ impl AoVivo {
         let fio = std::thread::Builder::new()
             .name("vitral-voz-ao-vivo".into())
             .spawn(move || {
-                // O confirmado e até que amostra ele vai.
-                let (mut confirmado, mut ate) = (String::new(), 0usize);
-                while !parar_o_fio.load(Ordering::Relaxed) {
-                    std::thread::sleep(ENTRE_VOLTAS);
+                // O modelo sobe daqui, depois de ceder a vez: as threads dele herdam a prioridade.
+                ceder_a_vez();
+                let _ = aquecer();
+                let mut a = Andamento::default();
+                let mut espera = ENTRE_VOLTAS;
+                loop {
+                    // Em fatias, para o parar não esperar a volta inteira.
+                    let dormir_ate = Instant::now() + espera;
+                    while Instant::now() < dormir_ate && !parar_o_fio.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    if parar_o_fio.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let comeco = Instant::now();
                     let taxa = som.taxa();
-                    let trecho = som.desde(ate);
-                    if taxa == 0 || (trecho.len() as f32) < TRECHO_MINIMO * taxa as f32 {
-                        continue;
+                    if taxa > 0 && som.quantas() >= a.coberto + (0.2 * taxa as f32) as usize {
+                        a.volta(&som.desde(a.ate), taxa, &parar_o_fio);
+                        *do_fio.lock().unwrap_or_else(|e| e.into_inner()) = juntar_frases(&a.confirmado, &a.provisorio);
                     }
-                    // Fecha o que veio antes da última pausa (ou o trecho todo, se ficou longo).
-                    let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
-                    let fecha_em = pausa_em(&trecho, taxa).or(longo.then_some(trecho.len()));
-                    if let Some(fim) = fecha_em {
-                        if let Ok(frase) = transcrever_trecho(&trecho[..fim], taxa) {
-                            confirmado = juntar_frases(&confirmado, &frase);
-                        }
-                        ate += fim;
-                    }
-                    // A frase em curso, provisória.
-                    let resto = &trecho[fecha_em.unwrap_or(0)..];
-                    let provisorio = if (resto.len() as f32) >= TRECHO_MINIMO * taxa as f32 && !parar_o_fio.load(Ordering::Relaxed) {
-                        transcrever_trecho(resto, taxa).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    *do_fio.lock().unwrap_or_else(|e| e.into_inner()) = juntar_frases(&confirmado, &provisorio);
+                    // O modelo descansa pelo menos metade do que a volta levou: o resto é da janela.
+                    espera = ENTRE_VOLTAS.max(comeco.elapsed() / 2);
                 }
-                (confirmado, ate)
+                a
             })
             .ok();
         AoVivo { texto, parar, fio }
@@ -197,19 +231,90 @@ impl AoVivo {
         self.texto.clone()
     }
 
-    /// A fala acabou: transcreve só o que ainda não estava confirmado e devolve o texto inteiro.
-    /// Bloqueia (segundos): chamar fora da thread da janela.
+    /// A fala acabou: devolve o texto inteiro. Se depois da última volta só chegou silêncio, é o
+    /// texto que já estava pronto; senão, o fim da fala é transcrito agora. Pode bloquear
+    /// (segundos): chamar fora da thread da janela.
     pub fn terminar(mut self, gravado: &Gravado) -> Result<String, String> {
         self.parar.store(true, Ordering::Relaxed);
-        let (confirmado, ate) = self.fio.take().and_then(|fio| fio.join().ok()).unwrap_or_default();
-        let resto = gravado.amostras.get(ate..).unwrap_or_default();
-        Ok(juntar_frases(&confirmado, &transcrever_trecho(resto, gravado.taxa)?))
+        let a = self.fio.take().and_then(|fio| fio.join().ok()).unwrap_or_default();
+        let resto = gravado.amostras.get(a.ate..).unwrap_or_default();
+        let (niveis, quadro) = niveis_de(resto, gravado.taxa);
+        let corte = a.teto.max(niveis.iter().cloned().fold(0f32, f32::max)) * CORTE_DA_PAUSA;
+        if a.coberto > a.ate && a.teto > 0. && !tem_fala_desde(&niveis, (a.coberto - a.ate) / quadro, corte) {
+            return Ok(juntar_frases(&a.confirmado, &a.provisorio));
+        }
+        if a.teto > 0. && !niveis.iter().any(|n| *n >= corte) {
+            return Ok(a.confirmado);
+        }
+        Ok(juntar_frases(&a.confirmado, &transcrever_trecho(resto, gravado.taxa)?))
+    }
+}
+
+impl Andamento {
+    /// Uma volta: `trecho` é a fala de `ate` em diante.
+    fn volta(&mut self, trecho: &[f32], taxa: u32, parar: &AtomicBool) {
+        let total = self.ate + trecho.len();
+        let minimo = (TRECHO_MINIMO * taxa as f32) as usize;
+        if trecho.len() < minimo {
+            return;
+        }
+        let (niveis, quadro) = niveis_de(trecho, taxa);
+        self.teto = self.teto.max(niveis.iter().cloned().fold(0f32, f32::max));
+        let corte = self.teto * CORTE_DA_PAUSA;
+        let pausa = pausa_nos(&niveis, corte).map(|q| (q * quadro).min(trecho.len()));
+        // Um trecho sem fala nenhuma (o silêncio depois de uma frase fechada) sai da fila, menos
+        // o fim dele, onde a próxima palavra pode estar começando.
+        if !niveis.iter().any(|n| *n >= corte) {
+            self.confirmado = juntar_frases(&self.confirmado, &self.provisorio);
+            self.provisorio.clear();
+            self.ate = total.saturating_sub(minimo / 2).max(self.ate);
+            self.coberto = total;
+            return;
+        }
+        // Só silêncio desde a última volta: o provisório já é a frase inteira, sem rodar o modelo.
+        if self.coberto > self.ate && !tem_fala_desde(&niveis, (self.coberto - self.ate) / quadro, corte) {
+            if let Some(fim) = pausa {
+                self.confirmado = juntar_frases(&self.confirmado, &self.provisorio);
+                self.provisorio.clear();
+                self.ate += fim;
+            }
+            self.coberto = total;
+            return;
+        }
+        // Fecha o que veio antes da última pausa (ou o trecho todo, se ficou longo).
+        let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
+        let fecha_em = pausa.or(longo.then_some(trecho.len()));
+        if let Some(fim) = fecha_em {
+            if let Ok(frase) = transcrever_trecho(&trecho[..fim], taxa) {
+                self.confirmado = juntar_frases(&self.confirmado, &frase);
+            }
+            self.ate += fim;
+        }
+        // A frase em curso, provisória.
+        let de = fecha_em.unwrap_or(0);
+        let resto = &trecho[de..];
+        let com_fala = niveis.get(de / quadro..).is_some_and(|n| n.iter().any(|n| *n >= corte));
+        self.provisorio = if resto.len() >= minimo && com_fala && !parar.load(Ordering::Relaxed) { transcrever_trecho(resto, taxa).unwrap_or_default() } else { String::new() };
+        self.coberto = total;
     }
 }
 
 impl Drop for AoVivo {
     fn drop(&mut self) {
         self.parar.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Baixa a prioridade da thread que chama (e das que ela criar): o modelo de voz usa vários
+/// núcleos, e a janela tem de passar na frente dele. Só no Linux, onde o `nice` vale por thread;
+/// nos outros sistemas o que protege a janela é o número de threads do modelo e o descanso
+/// entre as voltas.
+fn ceder_a_vez() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: chamada de sistema sem ponteiros; no Linux, `PRIO_PROCESS` com 0 é a thread que
+    // chama. Se falhar, a thread segue na prioridade normal.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
     }
 }
 
@@ -222,20 +327,34 @@ fn juntar_frases(antes: &str, depois: &str) -> String {
     }
 }
 
-/// Onde fechar o trecho: o meio da ÚLTIMA pausa dele (meio segundo ou mais de quase silêncio,
-/// com fala antes), em amostras. `None` sem pausa: a frase ainda está sendo dita. O "quase
-/// silêncio" é relativo ao mais alto do trecho (28 dB abaixo), porque cada microfone tem o seu
-/// chão de ruído.
-fn pausa_em(amostras: &[f32], taxa: u32) -> Option<usize> {
+/// O volume (eficaz) de cada quadro de 20 ms das amostras, e quantas amostras tem um quadro.
+fn niveis_de(amostras: &[f32], taxa: u32) -> (Vec<f32>, usize) {
     let quadro = (taxa as usize / 50).max(1);
-    let niveis: Vec<f32> = amostras.chunks(quadro).map(|q| (q.iter().map(|a| a * a).sum::<f32>() / q.len() as f32).sqrt()).collect();
+    (amostras.chunks(quadro).map(|q| (q.iter().map(|a| a * a).sum::<f32>() / q.len() as f32).sqrt()).collect(), quadro)
+}
+
+/// Há fala do quadro `de` em diante (contando a `MARGEM_DO_SILENCIO` antes dele)?
+fn tem_fala_desde(niveis: &[f32], de: usize, corte: f32) -> bool {
+    niveis.get(de.saturating_sub(MARGEM_DO_SILENCIO).min(niveis.len())..).is_some_and(|n| n.iter().any(|n| *n >= corte))
+}
+
+/// Onde fechar o trecho: o meio da ÚLTIMA pausa dele (meio segundo ou mais de quase silêncio,
+/// com fala antes), em amostras. `None` sem pausa: a frase ainda está sendo dita. Aqui o "quase
+/// silêncio" é relativo ao mais alto do próprio trecho.
+#[cfg(test)]
+fn pausa_em(amostras: &[f32], taxa: u32) -> Option<usize> {
+    let (niveis, quadro) = niveis_de(amostras, taxa);
     let mais_alto = niveis.iter().cloned().fold(0f32, f32::max);
-    if mais_alto <= 0. {
+    pausa_nos(&niveis, mais_alto * CORTE_DA_PAUSA).map(|q| q * quadro)
+}
+
+/// O mesmo, em quadros, com o corte dado: o meio da última sequência de `PAUSA_MINIMA` quadros
+/// ou mais abaixo do corte, com fala antes.
+fn pausa_nos(niveis: &[f32], corte: f32) -> Option<usize> {
+    if corte <= 0. {
         return None;
     }
-    let corte = mais_alto * 10f32.powf(-28. / 20.);
-    let pausa_minima = 25; // meio segundo, em quadros de 20 ms
-    let (mut fim, mut achada) = (niveis.len(), None);
+    let mut fim = niveis.len();
     // De trás para a frente: a primeira sequência longa de quadros baixos.
     while fim > 0 {
         if niveis[fim - 1] >= corte {
@@ -246,13 +365,12 @@ fn pausa_em(amostras: &[f32], taxa: u32) -> Option<usize> {
         while comeco > 0 && niveis[comeco - 1] < corte {
             comeco -= 1;
         }
-        if fim - comeco >= pausa_minima && niveis[..comeco].iter().any(|n| *n >= corte) {
-            achada = Some((comeco + fim) / 2 * quadro);
-            break;
+        if fim - comeco >= PAUSA_MINIMA && niveis[..comeco].iter().any(|n| *n >= corte) {
+            return Some((comeco + fim) / 2);
         }
         fim = comeco;
     }
-    achada
+    None
 }
 
 /// As amostras sem o que fica abaixo da voz (um passa-altas de 110 Hz, duas vezes): o zumbido
@@ -323,6 +441,31 @@ mod testes {
         assert_eq!(juntar_frases("Roda os testes.", "Depois faz o commit."), "Roda os testes. Depois faz o commit.");
         assert_eq!(juntar_frases("", "Oi."), "Oi.");
         assert_eq!(juntar_frases("Oi.", ""), "Oi.");
+    }
+
+    #[test]
+    fn no_silencio_o_texto_que_ja_existe_vale_e_o_modelo_nao_roda() {
+        let taxa = 16_000u32;
+        let fala = |segundos: f32| -> Vec<f32> { (0..(segundos * taxa as f32) as usize).map(|i| 0.4 * (i as f32 * 0.3).sin()).collect() };
+        let silencio = |segundos: f32| vec![0.001f32; (segundos * taxa as f32) as usize];
+        let parar = AtomicBool::new(false);
+        // A frase já transcrita (até 1,3 s, com o fim em silêncio) e depois só silêncio: a volta
+        // não chama o modelo (sem ele no disco, chamaria e apagaria o provisório).
+        let mut a = Andamento { provisorio: "Roda os testes.".into(), coberto: (1.3 * taxa as f32) as usize, teto: 0.28, ..Andamento::default() };
+        a.volta(&[fala(1.0), silencio(0.45)].concat(), taxa, &parar);
+        assert_eq!((a.provisorio.as_str(), a.confirmado.as_str(), a.ate), ("Roda os testes.", "", 0));
+        // A pausa passou de meio segundo: a frase fica confirmada e o trecho anda até o meio dela.
+        a.volta(&[fala(1.0), silencio(0.9)].concat(), taxa, &parar);
+        assert_eq!((a.provisorio.as_str(), a.confirmado.as_str()), ("", "Roda os testes."));
+        assert!((a.ate as f32 / taxa as f32 - 1.45).abs() < 0.05, "{}", a.ate);
+        // O que sobrou é só silêncio: sai da fila sem transcrever.
+        let ate = a.ate;
+        a.volta(&silencio(1.2), taxa, &parar);
+        assert!(a.ate > ate && a.provisorio.is_empty() && a.confirmado == "Roda os testes.");
+        // Com meia palavra no fim do que já foi coberto, não é "só silêncio".
+        let niveis = niveis_de(&[fala(1.0), silencio(0.5)].concat(), taxa).0;
+        assert!(tem_fala_desde(&niveis, 55, 0.01));
+        assert!(!tem_fala_desde(&niveis, 65, 0.01));
     }
 
     #[test]
