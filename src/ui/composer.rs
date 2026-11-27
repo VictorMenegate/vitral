@@ -1637,7 +1637,9 @@ impl Janela {
                         // A aberta na ilha leva o anel do destaque.
                         .when(aberta, |s| s.border_2().border_color(Cores::destaque()))
                         .on_click(abrir_ilha)
-                        .child(img(caminho.clone()).size_full().object_fit(ObjectFit::Contain))
+                        // O raio vai também na imagem: o `overflow_hidden` corta reto, e ela saía
+                        // com os cantos retos dentro da moldura redonda (dono, 27/11/2026).
+                        .child(img(caminho.clone()).size_full().rounded(raio::de(12.)).object_fit(ObjectFit::Contain))
                         // O X num disco escuro no canto, que aparece por inteiro com o ponteiro.
                         .child(
                             div()
