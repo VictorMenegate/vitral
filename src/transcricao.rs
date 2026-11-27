@@ -111,18 +111,25 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     }
     let reconhecedor = guardado.as_ref().expect("acabou de ser carregado");
     let fluxo = reconhecedor.create_stream();
+    let amostras = no_volume_de_fala(&gravado.amostras);
+    // Para investigar uma fala que saiu errada: com `VITRAL_VOZ_GUARDAR=<arquivo.wav>` o que foi
+    // ao modelo fica gravado ali (só em desenvolvimento; sem a variável, nada vai para o disco).
+    if let Ok(destino) = std::env::var("VITRAL_VOZ_GUARDAR") {
+        sherpa_onnx::write(&destino, &amostras, gravado.taxa as i32);
+    }
     // O sherpa-onnx reamostra para os 16 kHz do modelo.
-    fluxo.accept_waveform(gravado.taxa as i32, &no_volume_de_fala(&gravado.amostras));
+    fluxo.accept_waveform(gravado.taxa as i32, &amostras);
     reconhecedor.decode(&fluxo);
     Ok(arrumar(&fluxo.get_result().map(|r| r.text).unwrap_or_default()))
 }
 
-/// As amostras com o pico levado a 0,7: o microfone baixo (o do fone Bluetooth chega 30 dB
-/// abaixo do interno) vai ao modelo no volume em que ele foi treinado. O que já é alto fica como
-/// está, e o silêncio não é esticado até virar chiado alto.
+/// As amostras com o pico levado a 0,7: o microfone baixo (o do fone Bluetooth do dono chega
+/// dezenas de dB abaixo do interno) vai ao modelo no volume em que ele foi treinado. O que já é
+/// alto fica como está, e o silêncio digital (abaixo de -70 dB, o mesmo corte de
+/// `voz::DB_DE_ENTRADA_MUDA`) não é esticado.
 fn no_volume_de_fala(amostras: &[f32]) -> Vec<f32> {
     let pico = amostras.iter().fold(0f32, |m, a| m.max(a.abs()));
-    if !(0.003..0.7).contains(&pico) {
+    if !(0.000_32..0.7).contains(&pico) {
         return amostras.to_vec();
     }
     let ganho = 0.7 / pico;
@@ -152,7 +159,9 @@ mod testes {
         assert!((pico(&no_volume_de_fala(&[0.01, -0.02, 0.005])) - 0.7).abs() < 1e-6);
         // Já alta, ou silêncio: como veio.
         assert_eq!(no_volume_de_fala(&[0.9, -0.5]), vec![0.9, -0.5]);
-        assert_eq!(no_volume_de_fala(&[0.001, -0.0005]), vec![0.001, -0.0005]);
+        assert_eq!(no_volume_de_fala(&[0.0002, -0.0001]), vec![0.0002, -0.0001]);
+        // O fone baixo (pico de -48 dB) sobe.
+        assert!((pico(&no_volume_de_fala(&[0.004, -0.002])) - 0.7).abs() < 1e-6);
     }
 
     #[test]

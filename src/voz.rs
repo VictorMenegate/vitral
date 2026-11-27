@@ -86,18 +86,25 @@ impl Gravado {
         20. * (self.amostras.iter().map(|a| a * a).sum::<f32>() / n).sqrt().max(1e-9).log10()
     }
 
-    /// A entrada não entregou som: abaixo de `DB_DE_ENTRADA_MUDA` na fala inteira. É o caso do
-    /// fone Bluetooth que está só tocando, do microfone desligado no sistema, da entrada errada.
+    /// O ponto mais alto da fala, em dB em relação ao fundo de escala.
+    pub fn pico_db(&self) -> f32 {
+        20. * self.amostras.iter().fold(0f32, |m, a| m.max(a.abs())).max(1e-9).log10()
+    }
+
+    /// A entrada não entregou som nenhum: nem o ponto mais alto passa de `DB_DE_ENTRADA_MUDA`. É
+    /// o microfone desligado no sistema ou a entrada que só manda zeros.
     pub fn mudo(&self) -> bool {
-        self.eficaz_db() < DB_DE_ENTRADA_MUDA
+        self.pico_db() < DB_DE_ENTRADA_MUDA
     }
 }
 
-/// Abaixo disto, na média de uma fala inteira, não houve som nenhum: uma sala em silêncio com o
-/// microfone funcionando fica acima de -55 dB, e a fala baixa, acima de -45. Medido em 27/11/2026
-/// no fone Bluetooth do dono, que era a entrada padrão e entregava -61 dB: a transcrição saía
-/// vazia e o aviso dizia só "não ouvi nada".
-pub const DB_DE_ENTRADA_MUDA: f32 = -52.;
+/// Abaixo disto, no ponto mais alto, não houve som: é o silêncio digital, não uma sala quieta.
+/// A primeira régua era a média da fala inteira abaixo de -52 dB, e recusava o fone Bluetooth do
+/// dono com ele falando e as barras se mexendo (27/11/2026): esse microfone chega muito baixo
+/// (em silêncio, -61 dB de média e -48 de pico) e a média de uma fala com pausas não passava da
+/// régua. Microfone baixo não é microfone mudo: a fala sobe para o volume do modelo antes de
+/// transcrever (`transcricao::no_volume_de_fala`).
+pub const DB_DE_ENTRADA_MUDA: f32 = -70.;
 
 /// O nome da entrada de áudio padrão do sistema, para a pessoa saber qual microfone está ouvindo.
 /// No Linux o cpal só vê o "default" do ALSA: quem sabe o nome é o PipeWire (`wpctl`).
@@ -515,10 +522,12 @@ mod testes {
     #[test]
     fn a_entrada_muda_e_o_nome_dela() {
         let gravado = |amplitude: f32| Gravado { amostras: seno(440., amplitude, 16_000), taxa: 16_000 };
-        // O que o fone Bluetooth entregou em 27/11/2026 (-61 dB) é mudo; a fala baixa, não.
-        assert!(gravado(0.0012).mudo(), "{}", gravado(0.0012).eficaz_db());
-        assert!(!gravado(0.02).mudo(), "{}", gravado(0.02).eficaz_db());
+        // O fone Bluetooth do dono chega baixo (pico de -48 dB em silêncio): não é mudo. Mudo é
+        // o silêncio digital.
+        assert!(!gravado(0.004).mudo(), "{}", gravado(0.004).pico_db());
+        assert!(gravado(0.0001).mudo(), "{}", gravado(0.0001).pico_db());
         assert!(Gravado { amostras: Vec::new(), taxa: 0 }.mudo());
+        assert!((gravado(0.5).pico_db() + 6.).abs() < 0.1);
         let do_wpctl = "id 80, type PipeWire:Interface:Node\n  * node.description = \"MCHOSE V9 Pro 2\"\n  * node.name = \"bluez_input.11\"\n";
         assert_eq!(descricao_do_no(do_wpctl).as_deref(), Some("MCHOSE V9 Pro 2"));
         assert_eq!(descricao_do_no("sem nada"), None);
