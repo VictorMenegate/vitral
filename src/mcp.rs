@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -216,7 +216,7 @@ pub fn cortar_resposta(texto: String) -> String {
     cortado
 }
 
-const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats e com o time de bots do usuário.";
+const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats e com o time de bots do usuário, e o navegador embutido.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
@@ -293,6 +293,44 @@ fn definicao(nome: &str) -> Option<Value> {
             }),
             &["canal", "texto"],
         ),
+        "navegador_abrir" => ferramenta(
+            "navegador_abrir",
+            "Abre um endereço da web no navegador embutido do Vitral (à vista do usuário, num perfil sem os logins \
+             dele) e devolve o título, o texto da página e, numerado, o que dá para clicar ou preencher.",
+            json!({ "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" } }),
+            &["url"],
+        ),
+        "navegador_ler" => ferramenta(
+            "navegador_ler",
+            "Lê de novo a página que está aberta no navegador embutido: título, endereço, texto e os números do que dá \
+             para clicar ou preencher.",
+            json!({}),
+            &[],
+        ),
+        "navegador_clicar" => ferramenta(
+            "navegador_clicar",
+            "Clica num elemento da página aberta no navegador embutido e devolve a leitura de como ela ficou.",
+            json!({ "alvo": { "type": "string", "description": "o número da leitura (\"12\"), o texto do botão ou link, ou um seletor CSS" } }),
+            &["alvo"],
+        ),
+        "navegador_digitar" => ferramenta(
+            "navegador_digitar",
+            "Escreve num campo da página aberta no navegador embutido, no lugar do que estava nele, e devolve a leitura \
+             de como ela ficou.",
+            json!({
+                "alvo": { "type": "string", "description": "o número da leitura, o rótulo do campo ou um seletor CSS" },
+                "texto": texto_obrigatorio(),
+                "enter": { "type": "boolean", "description": "apertar Enter depois (mandar a busca ou o formulário)" },
+            }),
+            &["alvo", "texto"],
+        ),
+        "navegador_captura" => ferramenta(
+            "navegador_captura",
+            "Tira uma foto da página aberta no navegador embutido e devolve o caminho do arquivo PNG, para você ver \
+             como ela está desenhada.",
+            json!({}),
+            &[],
+        ),
         _ => return None,
     })
 }
@@ -311,7 +349,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

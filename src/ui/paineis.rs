@@ -802,7 +802,7 @@ impl Janela {
     /// Abre a conversa no painel ativo (ou num novo, se não houver nenhum).
     pub fn selecionar(&mut self, chat: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         // Abrir uma conversa (da lista, de um aviso, de um cartão) tira as Ideias da frente.
-        if chat.is_some() && (self.quadro.take().is_some() | self.time.take().is_some()) {
+        if chat.is_some() && (self.quadro.take().is_some() | self.time.take().is_some() | self.navegador.take().is_some()) {
             self.vista_da_lista.update(cx, |_, cx| cx.notify());
         }
         // Escolher o chat que já estava à vista (o clique na lista, no mesmo chat) não é visita.

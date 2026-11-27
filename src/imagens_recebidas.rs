@@ -134,7 +134,7 @@ fn extensao_do_tipo(tipo: &str) -> Option<&'static str> {
 
 /// O base64 de volta aos bytes: o alfabeto comum e o de URL, com ou sem o `=` do fim, pulando
 /// espaços e quebras de linha. `None` quando há um caractere de fora.
-fn decodificar(texto: &str) -> Option<Vec<u8>> {
+pub(crate) fn decodificar(texto: &str) -> Option<Vec<u8>> {
     let mut saida = Vec::with_capacity(texto.len() / 4 * 3 + 3);
     let (mut acumulado, mut bits) = (0u32, 0u8);
     for byte in texto.bytes() {

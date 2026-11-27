@@ -477,5 +477,9 @@
  "Tirar a etapa": "Remove the step",
  "Todo dia": "Every day",
  "Uma vez por dia, na hora do computador. Com o Vitral fechado na hora, roda ao abrir no mesmo dia.": "Once a day, on the computer's clock. If Vitral is closed at that time, it runs when opened the same day.",
- "Um bot é um agente com nome, instruções e pasta próprios. Eles passam pedidos entre si, respondem num canal e fazem as etapas de um fluxo, com a sua aprovação e na hora que você marcar.": "A bot is an agent with its own name, instructions and folder. They hand requests to each other, answer in a channel and run the steps of a workflow, with your approval and on the schedule you set."
+ "Um bot é um agente com nome, instruções e pasta próprios. Eles passam pedidos entre si, respondem num canal e fazem as etapas de um fluxo, com a sua aprovação e na hora que você marcar.": "A bot is an agent with its own name, instructions and folder. They hand requests to each other, answer in a channel and run the steps of a workflow, with your approval and on the schedule you set.",
+ "Endereço ou busca (Enter abre)": "Address or search (Enter opens)",
+ "Avançar": "Forward",
+ "Recarregar": "Reload",
+ "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Type an address above. Chats and bots open pages here too."
 }

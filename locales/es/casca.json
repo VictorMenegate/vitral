@@ -477,5 +477,9 @@
  "Tirar a etapa": "Quitar la etapa",
  "Todo dia": "Todos los días",
  "Uma vez por dia, na hora do computador. Com o Vitral fechado na hora, roda ao abrir no mesmo dia.": "Una vez al día, con la hora del equipo. Con Vitral cerrado a esa hora, corre al abrirlo el mismo día.",
- "Um bot é um agente com nome, instruções e pasta próprios. Eles passam pedidos entre si, respondem num canal e fazem as etapas de um fluxo, com a sua aprovação e na hora que você marcar.": "Un bot es un agente con nombre, instrucciones y carpeta propios. Se pasan pedidos entre sí, responden en un canal y hacen las etapas de un flujo, con tu aprobación y a la hora que marques."
+ "Um bot é um agente com nome, instruções e pasta próprios. Eles passam pedidos entre si, respondem num canal e fazem as etapas de um fluxo, com a sua aprovação e na hora que você marcar.": "Un bot es un agente con nombre, instrucciones y carpeta propios. Se pasan pedidos entre sí, responden en un canal y hacen las etapas de un flujo, con tu aprobación y a la hora que marques.",
+ "Endereço ou busca (Enter abre)": "Dirección o búsqueda (Enter abre)",
+ "Avançar": "Adelante",
+ "Recarregar": "Recargar",
+ "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Escribe una dirección arriba. Los chats y los bots también abren páginas aquí."
 }

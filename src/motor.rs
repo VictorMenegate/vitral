@@ -291,6 +291,8 @@ pub struct Motor {
     time: crate::bots::Time,
     /// O time mudou: vai para o disco na próxima passada de `gravar_sujos`.
     time_sujo: bool,
+    /// O navegador embutido (`crate::navegador`): nasce na primeira vez que alguém o pede.
+    navegador: Option<std::sync::Arc<crate::navegador::Navegador>>,
     /// Pedidos de abertura (`vitral <pasta>`, `--nova`, os de outra abertura pelo socket) que a
     /// janela ainda não atendeu.
     pub aberturas: Vec<crate::instancia::Abertura>,
@@ -722,6 +724,7 @@ impl Motor {
             linear,
             time,
             time_sujo: false,
+            navegador: None,
             dados,
             config,
             chats,
@@ -3139,6 +3142,13 @@ impl Motor {
         cx.notify();
     }
 
+    /// O navegador embutido, um só para a janela e para todos os chats. O Chromium só abre quando
+    /// o primeiro pedido chega.
+    pub fn navegador(&mut self) -> std::sync::Arc<crate::navegador::Navegador> {
+        let pasta = self.dados.cache.join("navegador");
+        self.navegador.get_or_insert_with(|| std::sync::Arc::new(crate::navegador::Navegador::novo(pasta.join("perfil"), pasta.join("capturas")))).clone()
+    }
+
     pub fn permissao_de(&self, chat: &Chat) -> String {
         // O modo escolhido no chat vale; sem ele, o bot solto roda sem perguntar.
         chat.permissao
@@ -4951,6 +4961,18 @@ impl Motor {
             }
             Err(chamada) => chamada,
         };
+        // O navegador embutido responde da thread dele, quando a página carregar.
+        if chamada.ferramenta.starts_with("navegador_") {
+            let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
+            let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
+                let _ = resposta.try_send(match resultado {
+                    Ok(texto) => Resposta::ok(mcp::cortar_resposta(texto)),
+                    Err(erro) => Resposta::erro(erro),
+                });
+            });
+            self.navegador().pedir(crate::navegador::Pedido::Ferramenta { nome: ferramenta, argumentos, responder });
+            return;
+        }
         let a = &chamada.argumentos;
         let _texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
 

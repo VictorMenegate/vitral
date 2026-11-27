@@ -53,6 +53,7 @@ mod paleta;
 mod pergunta;
 mod previa_markdown;
 mod bots;
+mod navegador;
 mod quadro_ideias;
 mod ramo;
 pub(crate) mod paineis;
@@ -827,6 +828,8 @@ pub struct Janela {
     quadro: Option<Entity<quadro_ideias::QuadroDeIdeias>>,
     /// O time (os bots, os canais e os fluxos) aberto no lugar das conversas (`bots`).
     time: Option<Entity<bots::TelaDoTime>>,
+    /// O navegador embutido aberto no lugar das conversas (`navegador`).
+    navegador: Option<Entity<navegador::TelaDoNavegador>>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -1103,6 +1106,7 @@ impl Janela {
             direita_nova: false,
             quadro: None,
             time: None,
+            navegador: None,
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,
@@ -1844,6 +1848,15 @@ impl Janela {
                 time.update(cx, |t, cx| t.mostrar_o_primeiro(tela.split(':').nth(1).unwrap_or_default(), window, cx));
             }
         }
+        // `VITRAL_TELA=navegador:<endereço>` abre o navegador embutido já numa página.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(resto) = tela.strip_prefix("navegador")
+        {
+            self.abrir_navegador(window, cx);
+            if let (Some(navegador), Some(endereco)) = (self.navegador.clone(), resto.strip_prefix(':')) {
+                navegador.update(cx, |n, _| n.abrir(endereco));
+            }
+        }
         // Na primeira abertura (nenhum chat ainda e nenhuma pasta de trabalho escolhida), a tela
         // de boas-vindas; `VITRAL_BOAS_VINDAS=1` a abre de novo, para ver o desenho.
         let primeira_vez = self.motor.as_ref().is_some_and(|m| {
@@ -2497,7 +2510,7 @@ impl Janela {
             self.acertar_perguntas(perguntas, window, cx);
         }
         // Com as Ideias no lugar das conversas, a fileira é uma peça só, sem a direita.
-        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
+        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() || self.navegador.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
         self.orcamento = orcamento_da_janela(window, pecas, self.lista, direita);
         // A lista saindo ou voltando (ver `Recolhe`).
         let passo = self.recolhe.passo(if self.orcamento.lista { 1. } else { 0. }, cx.background_executor().now());
@@ -2858,8 +2871,9 @@ impl Janela {
         self.normalizar_maximizado();
         let ids: Vec<u64> = self.paineis.iter().map(|p| p.id).collect();
         let visiveis = paineis::paineis_a_mostrar(&ids, self.maximizado);
-        // As Ideias ou o time: um dos dois no lugar das conversas.
-        let quadro: Option<AnyView> = self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from));
+        // As Ideias, o time ou o navegador: um deles no lugar das conversas.
+        let quadro: Option<AnyView> =
+            self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from)).or_else(|| self.navegador.clone().map(AnyView::from));
         let n = if quadro.is_some() { 1 } else { visiveis.len().max(1) };
         // A lista saindo ou voltando (ver `Recolhe`).
         let o = self.orcamento;

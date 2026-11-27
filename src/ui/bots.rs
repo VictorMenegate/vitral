@@ -851,7 +851,7 @@ impl Janela {
         let Some(motor) = self.motor.clone() else {
             return;
         };
-        self.quadro = None;
+        (self.quadro, self.navegador) = (None, None);
         let janela = cx.entity().downgrade();
         self.time = Some(cx.new(|cx| TelaDoTime::new(motor, janela, window, cx)));
         // O item da lista acende (a lista é uma vista em cache).

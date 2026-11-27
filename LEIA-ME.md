@@ -2639,6 +2639,87 @@ do Vitral, guardados no cartão.
   escolhido, até fechar o app. Sem o Linear ligado, o filtro não aparece.
 - **Desligar** (o ícone da tomada) apaga a chave; os cartões das issues saem do quadro.
 
+## Bots, canais e fluxos
+
+Um time de agentes no computador, no jeito do OpenBot (`src/bots.rs`, `src/motor/bots.rs` e
+`src/ui/bots.rs`; dono, 27/11/2026: "quero fazer um tipo o OpenBot", "faz tudo sem ser o app de
+celular", "pede permissão com opção"). O item **Bots** da lista abre a tela do time no lugar das
+conversas, como as Ideias: à esquerda os bots, os canais e os fluxos, cada grupo com o **+**; à
+direita, o escolhido. Fica em `time.json`, na pasta de dados (os campos que esta versão não
+conhece são regravados como vieram; ilegível, o arquivo é copiado ao lado e o time abre vazio).
+
+Em 13/11/2026 o dono cortou o Mestre, as rotinas e os ajudantes por não usar. Isto traz parte
+disso de volta a pedido dele, com uma diferença: nada existe de fábrica e nada roda sozinho sem
+ele ter montado.
+
+- **Bot:** um agente com nome, instruções, pasta, agente e modelo próprios. Ele conversa num chat
+  comum, criado na primeira vez (**Conversar** o abre), com o nome dele no título; as instruções
+  vão no prompt de sistema desse chat, junto de quem são os outros bots. Mudar o nome, o agente
+  ou o modelo do bot muda o chat dele. Apagar o bot deixa o chat na lista, como um chat comum.
+- **Permissão:** por padrão o bot pede a você como qualquer chat. **Roda sem perguntar** o solta
+  (o modo sem perguntas do agente); o modo escolhido à mão no chat dele continua valendo por cima.
+  As ferramentas do próprio Vitral (falar com outro bot, o canal, o navegador) nunca pedem, como
+  já era com a mensagem entre chats.
+- **Passar tarefa:** todo chat tem as ferramentas `listar_bots`, `pedir_ao_bot` e
+  `falar_no_canal`. O pedido entra na fila do chat do bot como `[de: pedido de …]`, e a resposta
+  final dele volta sozinha para quem pediu, como `[de: resposta de …]` (a resposta não é outro
+  pedido: senão os dois responderiam sem parar). Vale o freio de ciclo dos chats: a sétima
+  mensagem seguida entre os mesmos dois fica guardada até você falar.
+- **Reserva:** o agente e o modelo para onde o bot passa quando o plano bate o limite e não há
+  outra conta para trocar: o chat muda para a reserva, avisa na conversa e repete o turno. Ele
+  fica na reserva até você mudar o bot.
+- **Canal:** uma conversa em que você escreve e os bots do canal respondem. Com `@nome` (sem
+  ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
+  todos. Cada bot recebe as últimas 8 falas junto, e a resposta final do turno dele entra no
+  canal. A fala de um bot só chama outro se o citar. O canal guarda as últimas 400 falas e mostra
+  as 120 mais novas, a mais nova em cima.
+- **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o pedido da etapa e o que a
+  anterior devolveu. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
+  o ponto âmbar, e o aviso do sistema sai com a janela em segundo plano). **Rodar agora** começa
+  uma passada, **Parar** interrompe a etapa em curso. A **hora marcada** roda uma vez por dia,
+  todo dia ou só nos dias úteis, na hora do computador; com o Vitral fechado na hora, roda ao
+  abrir no mesmo dia. O que cada etapa devolveu na última passada fica embaixo do pedido dela.
+
+O que liga um turno a quem o pediu é o `de` da entrada da fila ("canal <id> …", "fluxo <id> …",
+"pedido de …"): no fim do turno, `fim_de_turno_do_time` lê as entradas dele e leva o texto final
+para o canal, para o fluxo ou para o chat que pediu.
+
+Não há teste que monte o motor inteiro; o caminho de ponta a ponta se confere na bancada com o
+Claude de mentira: um `time.json` com um fluxo de hora marcada já passada roda ao abrir, e a tela
+se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
+
+## Navegador embutido
+
+A página que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem
+(`src/navegador.rs` e `src/ui/navegador.rs`; dono, 27/11/2026: "usa o navegador embutido"). O
+item **Navegador** da lista abre a tela no lugar das conversas: voltar, avançar, recarregar e o
+endereço em cima (o Enter abre; o que não é endereço vira busca), a página embaixo.
+
+O Vitral não tem um motor de páginas, e o GPUI não embute uma webview no Wayland. O navegador é
+um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou Helium; `VITRAL_NAVEGADOR`
+aponta outro), aberto sem janela, com um perfil só do Vitral em `<cache>/navegador/perfil` (sem os
+seus logins) e comandado pelo protocolo de depuração dele num WebSocket local, escrito à mão (não
+há biblioteca de WebSocket no projeto). A tela mostra a foto da página, tirada duas vezes por
+segundo enquanto a tela está aberta, sempre de 1280 por 800; o clique, a roda e o teclado de quem
+está com o foco nela vão para a página. Ele sobe no primeiro pedido e morre com o Vitral. Sem
+nenhum Chromium instalado, a tela diz o que instalar.
+
+É uma página só, de todos os chats. As ferramentas, todas no MCP do Vitral:
+
+- `navegador_abrir`: abre o endereço e devolve o título, o texto (até 12 mil letras) e, numerado,
+  o que dá para clicar ou preencher (até 150 itens). Só `http` e `https`: nada de arquivo do disco
+  nem página interna do navegador.
+- `navegador_ler`: a mesma leitura, da página que está aberta.
+- `navegador_clicar` e `navegador_digitar`: o alvo é o número da leitura, o texto do botão ou um
+  seletor CSS; o digitar troca o que estava no campo e pode apertar Enter. Devolvem a leitura de
+  como a página ficou.
+- `navegador_captura`: grava a foto em `<cache>/navegador/capturas` (dez arquivos que se revezam)
+  e devolve o caminho.
+
+O navegador se apresenta como o Chrome comum, não como "HeadlessChrome": a loja do dono respondia
+401 a isso. O teste `navegador_de_verdade` (ignorado) abre um Chromium, preenche, clica e
+fotografa uma página de dados.
+
 ## Línguas
 
 Português, inglês e espanhol (26/11/2026; dono: "faz várias línguas pra escolher"). A escolha fica
