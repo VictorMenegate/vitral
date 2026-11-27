@@ -67,6 +67,13 @@ impl Janela {
                         None => tr!("O microfone não captou som. Confira a entrada de áudio do sistema e fale de novo."),
                     };
                     window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
+                } else if gravado.segundos() >= FALA_MINIMA && !gravado.tem_voz() {
+                    // Veio som, mas não voz: o zumbido de um microfone que não está captando.
+                    let frase = match nome {
+                        Some(nome) => tr!("O microfone \"{nome}\" só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.", nome = nome),
+                        None => tr!("O microfone só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema."),
+                    };
+                    window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
                 } else if gravado.segundos() >= FALA_MINIMA {
                     self.voz = Some(VozAtiva { painel: do_painel, etapa: Etapa::Transcrevendo { desde: Instant::now() }, geracao: geracao + 1 });
                     self.transcrever_fala(do_painel, geracao + 1, gravado, window, cx);

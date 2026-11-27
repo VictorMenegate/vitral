@@ -396,5 +396,7 @@
  "Transcrevendo": "Transcribiendo",
  "O microfone \"{nome}\" não captou som. Troque a entrada de áudio do sistema e fale de novo.": "El micrófono \"{nome}\" no captó sonido. Cambia la entrada de audio del sistema y habla de nuevo.",
  "O microfone não captou som. Confira a entrada de áudio do sistema e fale de novo.": "El micrófono no captó sonido. Revisa la entrada de audio del sistema y habla de nuevo.",
- "Ouvi som, mas não entendi nenhuma palavra.": "Oí sonido, pero no entendí ninguna palabra."
+ "Ouvi som, mas não entendi nenhuma palavra.": "Oí sonido, pero no entendí ninguna palabra.",
+ "O microfone \"{nome}\" só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.": "El micrófono \"{nome}\" solo envió ruido, sin voz. Revisa si está encendido o cambia la entrada de audio del sistema.",
+ "O microfone só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.": "El micrófono solo envió ruido, sin voz. Revisa si está encendido o cambia la entrada de audio del sistema."
 }

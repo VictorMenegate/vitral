@@ -23,17 +23,21 @@ pub const BANDAS: usize = 48;
 const JANELA: usize = 1024;
 /// O teto do que se guarda de uma fala: dez minutos, na taxa do aparelho.
 const TETO_DA_FALA: Duration = Duration::from_secs(600);
-/// De onde a onde vão as faixas: abaixo é ronco de ventoinha, acima a voz quase não tem nada.
-const GRAVE: f32 = 90.;
+/// De onde a onde vão as faixas: abaixo é ronco de ventoinha e zumbido da rede elétrica (60 e
+/// 120 Hz, que enchiam as barras sozinhos no fone Bluetooth do dono em 27/11/2026), acima a voz
+/// quase não tem nada.
+const GRAVE: f32 = 150.;
 const AGUDO: f32 = 7000.;
 /// A escala do desenho se ajusta a quem fala: o "cheio" é o mais alto que se ouviu há pouco (a
 /// referência, que desce `QUEDA_DA_REFERENCIA` dB por medida quando ninguém a alcança), e o
 /// "vazio" fica `ALCANCE` dB abaixo dela. Com uma escala fixa, o microfone do notebook do dono, que
 /// chega saturado (pico em 0 dB, medido em 27/11/2026), deixava todas as barras cheias o tempo
 /// todo, e um microfone baixo não mexeria nenhuma. A referência não desce de `CHAO_DA_REFERENCIA`:
-/// o chiado de uma sala em silêncio não vira fala.
-const ALCANCE: f32 = 38.;
-const CHAO_DA_REFERENCIA: f32 = -42.;
+/// o chiado de uma sala em silêncio não vira fala. Com o chão em -42 e 38 dB de alcance, um
+/// zumbido de -60 dB já mexia as barras, e o dono viu "tá mexendo sim" sem voz nenhuma na
+/// entrada: agora o vazio fica em -62 dB.
+const ALCANCE: f32 = 32.;
+const CHAO_DA_REFERENCIA: f32 = -30.;
 /// Uma medida a cada meia janela (uns 10 ms a 48 kHz): 0,05 dB por medida são 5 dB por segundo.
 const QUEDA_DA_REFERENCIA: f32 = 0.05;
 
@@ -96,7 +100,36 @@ impl Gravado {
     pub fn mudo(&self) -> bool {
         self.pico_db() < DB_DE_ENTRADA_MUDA
     }
+
+    /// O nível da faixa da voz (300 a 3.400 Hz, a do telefone), em dB: de cada janela, a
+    /// frequência mais forte dessa faixa; do conjunto, o nível que só uma janela em dez passa
+    /// (os trechos falados, sem as pausas).
+    pub fn nivel_da_voz_db(&self) -> f32 {
+        if self.taxa == 0 || self.amostras.len() < JANELA {
+            return -180.;
+        }
+        let por_ponto = self.taxa as f32 / JANELA as f32;
+        let (de, ate) = ((300. / por_ponto).ceil() as usize, ((3400. / por_ponto) as usize).min(JANELA / 2 - 1));
+        let mut niveis: Vec<f32> = self
+            .amostras
+            .chunks_exact(JANELA)
+            .map(|janela| 20. * espectro(janela)[de..=ate].iter().cloned().fold(0f32, f32::max).max(1e-9).log10())
+            .collect();
+        niveis.sort_by(f32::total_cmp);
+        niveis[(niveis.len() * 9 / 10).min(niveis.len() - 1)]
+    }
+
+    /// Há voz na gravação, e não só ruído: a faixa da voz passa de `DB_DE_VOZ`.
+    pub fn tem_voz(&self) -> bool {
+        self.nivel_da_voz_db() > DB_DE_VOZ
+    }
 }
+
+/// O mínimo da faixa da voz para haver fala. Medido em 27/11/2026: o fone Bluetooth do dono, com
+/// ele falando, mandou só zumbido de 60 e 120 Hz, com a faixa da voz abaixo de -88 dB; a entrada
+/// interna, estourada de ganho, mandou -34 dB só de ruído (essa passa, e a transcrição é que diz
+/// que não entendeu). Uma fala baixa num microfone fraco fica acima de -55.
+pub const DB_DE_VOZ: f32 = -70.;
 
 /// Abaixo disto, no ponto mais alto, não houve som: é o silêncio digital, não uma sala quieta.
 /// A primeira régua era a média da fala inteira abaixo de -52 dB, e recusava o fone Bluetooth do
@@ -528,6 +561,13 @@ mod testes {
         assert!(gravado(0.0001).mudo(), "{}", gravado(0.0001).pico_db());
         assert!(Gravado { amostras: Vec::new(), taxa: 0 }.mudo());
         assert!((gravado(0.5).pico_db() + 6.).abs() < 0.1);
+        // Zumbido da rede (120 Hz) não é voz, mesmo dez vezes mais alto que um tom de 1 kHz
+        // baixo, que é. (Estourado, o zumbido vaza para a faixa da voz e passa: aí é a
+        // transcrição que diz que não entendeu.)
+        let tom = |hz: f32, amplitude: f32| Gravado { amostras: (0..JANELA * 8).map(|i| amplitude * (std::f32::consts::TAU * hz * i as f32 / 48_000.).sin()).collect(), taxa: 48_000 };
+        assert!(!tom(120., 0.02).tem_voz(), "{}", tom(120., 0.02).nivel_da_voz_db());
+        assert!(tom(1000., 0.002).tem_voz(), "{}", tom(1000., 0.002).nivel_da_voz_db());
+        assert!(!Gravado { amostras: vec![0.; 10], taxa: 48_000 }.tem_voz());
         let do_wpctl = "id 80, type PipeWire:Interface:Node\n  * node.description = \"MCHOSE V9 Pro 2\"\n  * node.name = \"bluez_input.11\"\n";
         assert_eq!(descricao_do_no(do_wpctl).as_deref(), Some("MCHOSE V9 Pro 2"));
         assert_eq!(descricao_do_no("sem nada"), None);

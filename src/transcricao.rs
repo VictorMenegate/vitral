@@ -111,7 +111,7 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     }
     let reconhecedor = guardado.as_ref().expect("acabou de ser carregado");
     let fluxo = reconhecedor.create_stream();
-    let amostras = no_volume_de_fala(&gravado.amostras);
+    let amostras = no_volume_de_fala(&sem_ronco(&gravado.amostras, gravado.taxa));
     // Para investigar uma fala que saiu errada: com `VITRAL_VOZ_GUARDAR=<arquivo.wav>` o que foi
     // ao modelo fica gravado ali (só em desenvolvimento; sem a variável, nada vai para o disco).
     if let Ok(destino) = std::env::var("VITRAL_VOZ_GUARDAR") {
@@ -121,6 +121,25 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     fluxo.accept_waveform(gravado.taxa as i32, &amostras);
     reconhecedor.decode(&fluxo);
     Ok(arrumar(&fluxo.get_result().map(|r| r.text).unwrap_or_default()))
+}
+
+/// As amostras sem o que fica abaixo da voz (um passa-altas de 110 Hz, duas vezes): o zumbido
+/// da rede e o ronco do microfone, que num microfone fraco são mais altos que a fala e roubavam o
+/// ganho do `no_volume_de_fala`.
+fn sem_ronco(amostras: &[f32], taxa: u32) -> Vec<f32> {
+    let dt = 1. / taxa.max(1) as f32;
+    let rc = 1. / (std::f32::consts::TAU * 110.);
+    let a = rc / (rc + dt);
+    let mut saida = amostras.to_vec();
+    for _ in 0..2 {
+        let (mut x_antes, mut y_antes) = (0f32, 0f32);
+        for amostra in saida.iter_mut() {
+            let y = a * (y_antes + *amostra - x_antes);
+            (x_antes, y_antes) = (*amostra, y);
+            *amostra = y;
+        }
+    }
+    saida
 }
 
 /// As amostras com o pico levado a 0,7: o microfone baixo (o do fone Bluetooth do dono chega
@@ -151,6 +170,15 @@ mod testes {
         assert!(MODELO.iter().all(|a| a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit())));
         let pasta = pasta_do_modelo().unwrap();
         assert!(pasta.ends_with("vitral/voz/parakeet-tdt-0.6b-v3-int8"), "{pasta:?}");
+    }
+
+    #[test]
+    fn o_ronco_sai_e_a_voz_fica() {
+        let tom = |hz: f32| -> Vec<f32> { (0..48_000).map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.).sin()).collect() };
+        let eficaz = |a: &[f32]| (a[24_000..].iter().map(|x| x * x).sum::<f32>() / 24_000.).sqrt();
+        // 60 Hz cai a menos de um terço; 1 kHz passa quase inteiro.
+        assert!(eficaz(&sem_ronco(&tom(60.), 48_000)) < 0.25);
+        assert!(eficaz(&sem_ronco(&tom(1000.), 48_000)) > 0.68);
     }
 
     #[test]
