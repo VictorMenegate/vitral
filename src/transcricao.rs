@@ -121,9 +121,21 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
 }
 
 fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
+    decodificar(amostras, taxa).map(|o| o.texto)
+}
+
+/// O que o modelo entendeu de um trecho: o texto e os pedaços dele (as fichas), cada um com o
+/// instante em que começa, em segundos desde o começo do trecho.
+#[derive(Default)]
+struct Entendido {
+    texto: String,
+    fichas: Vec<(f32, String)>,
+}
+
+fn decodificar(amostras: &[f32], taxa: u32) -> Result<Entendido, String> {
     let gravado = &Gravado { amostras: amostras.to_vec(), taxa };
     if gravado.amostras.is_empty() || gravado.taxa == 0 {
-        return Ok(String::new());
+        return Ok(Entendido::default());
     }
     let mut guardado = RECONHECEDOR.lock().unwrap_or_else(|e| e.into_inner());
     if guardado.is_none() {
@@ -140,7 +152,12 @@ fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
     // O sherpa-onnx reamostra para os 16 kHz do modelo.
     fluxo.accept_waveform(gravado.taxa as i32, &amostras);
     reconhecedor.decode(&fluxo);
-    Ok(arrumar(&fluxo.get_result().map(|r| r.text).unwrap_or_default()))
+    let Some(resultado) = fluxo.get_result() else {
+        return Ok(Entendido::default());
+    };
+    let tempos = resultado.timestamps.unwrap_or_default();
+    let fichas = resultado.tokens.into_iter().enumerate().map(|(i, ficha)| (tempos.get(i).copied().unwrap_or(0.), ficha)).collect();
+    Ok(Entendido { texto: arrumar(&resultado.text), fichas })
 }
 
 /// A transcrição enquanto a pessoa fala (dono, 27/11/2026: "tem como ir aparecendo enquanto tô
@@ -156,6 +173,13 @@ fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
 /// chegou silêncio: aí o texto que já existe é o texto certo, inclusive no fim da fala, que
 /// deixou de esperar por uma transcrição a mais ("por que fica transcrevendo se ele já detecta
 /// quando eu falo?").
+///
+/// E o modelo escolhe a língua sozinho, pelo que ouve: num pedaço curto, ou só com o ruído da
+/// sala, ele inventava inglês ("Yeah.", medido com um WAV em português cortado de 1 em 1 s;
+/// dono, ainda em 27/11: "ficou detectando inglês"). Por isso cada volta manda junto os
+/// `CONTEXTO` segundos de antes do trecho, já transcritos, e o que é de cada parte sai pelo
+/// instante de cada palavra (`repartir`); e um trecho sem a dinâmica de uma voz (`tem_dinamica`)
+/// nem vai ao modelo.
 pub struct AoVivo {
     texto: Arc<Mutex<String>>,
     parar: Arc<AtomicBool>,
@@ -173,14 +197,26 @@ struct Andamento {
     coberto: usize,
     /// O quadro mais alto ouvido até agora: o silêncio é medido contra ele.
     teto: f32,
+    /// O ruído da sala: o menor nível "de nove em dez quadros" visto numa volta (0 antes da
+    /// primeira).
+    chao: f32,
+    /// O último fecho foi no meio da fala, sem pausa: a palavra do corte pode vir dos dois lados.
+    forcado: bool,
 }
 
 /// Entre uma volta e a seguinte, no mínimo.
 const ENTRE_VOLTAS: Duration = Duration::from_millis(300);
 /// Menos fala nova que isto não vale uma volta.
 const TRECHO_MINIMO: f32 = 0.6;
-const TRECHO_MAXIMO: f32 = 8.;
+const TRECHO_MAXIMO: f32 = 5.;
+/// Quanto do que já foi transcrito vai de novo ao modelo, antes do trecho, para ele ter de onde
+/// tirar a língua e o fio da frase.
+const CONTEXTO: f32 = 2.5;
+/// Voz tem altos e baixos: o quadro mais alto passa disto vezes o nível que nove em dez quadros
+/// passam. O ruído parado de uma sala não chega a duas.
+const DINAMICA_DA_VOZ: f32 = 3.;
 /// O "quase silêncio": 28 dB abaixo do mais alto, porque cada microfone tem o seu chão de ruído.
+/// Numa sala barulhenta o ruído passa disso, e aí vale o próprio ruído (`corte_do_silencio`).
 const CORTE_DA_PAUSA: f32 = 0.039_81;
 /// A pausa que fecha uma frase: meio segundo, em quadros de 20 ms.
 const PAUSA_MINIMA: usize = 25;
@@ -214,8 +250,9 @@ impl AoVivo {
                     let comeco = Instant::now();
                     let taxa = som.taxa();
                     if taxa > 0 && som.quantas() >= a.coberto + (0.2 * taxa as f32) as usize {
-                        a.volta(&som.desde(a.ate), taxa, &parar_o_fio);
-                        *do_fio.lock().unwrap_or_else(|e| e.into_inner()) = juntar_frases(&a.confirmado, &a.provisorio);
+                        let de = a.comeco_da_janela(taxa);
+                        a.volta(&som.desde(de), de, taxa, &parar_o_fio);
+                        *do_fio.lock().unwrap_or_else(|e| e.into_inner()) = a.com(&a.provisorio);
                     }
                     // O modelo descansa pelo menos metade do que a volta levou: o resto é da janela.
                     espera = ENTRE_VOLTAS.max(comeco.elapsed() / 2);
@@ -239,33 +276,58 @@ impl AoVivo {
         let a = self.fio.take().and_then(|fio| fio.join().ok()).unwrap_or_default();
         let resto = gravado.amostras.get(a.ate..).unwrap_or_default();
         let (niveis, quadro) = niveis_de(resto, gravado.taxa);
-        let corte = a.teto.max(niveis.iter().cloned().fold(0f32, f32::max)) * CORTE_DA_PAUSA;
+        let corte = corte_do_silencio(a.teto.max(niveis.iter().cloned().fold(0f32, f32::max)), a.chao);
         if a.coberto > a.ate && a.teto > 0. && !tem_fala_desde(&niveis, (a.coberto - a.ate) / quadro, corte) {
-            return Ok(juntar_frases(&a.confirmado, &a.provisorio));
+            return Ok(a.com(&a.provisorio));
         }
-        if a.teto > 0. && !niveis.iter().any(|n| *n >= corte) {
+        // Só silêncio, ou só o ruído da sala: não há o que transcrever (e o modelo inventaria).
+        if (a.teto > 0. && !niveis.iter().any(|n| *n >= corte)) || (a.provisorio.is_empty() && !tem_dinamica(&niveis, DINAMICA_DA_VOZ * 2. / 3.)) {
             return Ok(a.confirmado);
         }
-        Ok(juntar_frases(&a.confirmado, &transcrever_trecho(resto, gravado.taxa)?))
+        let de = a.comeco_da_janela(gravado.taxa).min(gravado.amostras.len());
+        let entendido = decodificar(&gravado.amostras[de..], gravado.taxa)?;
+        let [_, fim, _] = repartir(&entendido.fichas, [a.ate.saturating_sub(de) as f32 / gravado.taxa.max(1) as f32, f32::MAX]);
+        Ok(a.com(&fim))
     }
 }
 
 impl Andamento {
-    /// Uma volta: `trecho` é a fala de `ate` em diante.
-    fn volta(&mut self, trecho: &[f32], taxa: u32, parar: &AtomicBool) {
-        let total = self.ate + trecho.len();
+    /// O confirmado com `depois` no fim. Depois de um fecho sem pausa, a palavra do corte não
+    /// entra duas vezes ("e abre" + "e abre um" não vira "e e abre um").
+    fn com(&self, depois: &str) -> String {
+        let igual = |a: &str, b: &str| a.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase() == b.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        match (self.confirmado.split_whitespace().last(), depois.split_once(' ')) {
+            (Some(ultima), Some((primeira, resto))) if self.forcado && igual(ultima, primeira) => juntar_frases(&self.confirmado, resto),
+            _ => juntar_frases(&self.confirmado, depois),
+        }
+    }
+
+    /// Onde começa o que vai ao modelo: o `CONTEXTO` antes do trecho em curso.
+    fn comeco_da_janela(&self, taxa: u32) -> usize {
+        self.ate.saturating_sub((CONTEXTO * taxa as f32) as usize)
+    }
+
+    /// Uma volta: `janela` é a fala da amostra `comeco` em diante (o contexto e, de `ate` em
+    /// diante, o trecho em curso).
+    fn volta(&mut self, janela: &[f32], comeco: usize, taxa: u32, parar: &AtomicBool) {
+        let de = self.ate.saturating_sub(comeco).min(janela.len());
+        let trecho = &janela[de..];
+        let total = comeco + janela.len();
         let minimo = (TRECHO_MINIMO * taxa as f32) as usize;
         if trecho.len() < minimo {
             return;
         }
         let (niveis, quadro) = niveis_de(trecho, taxa);
         self.teto = self.teto.max(niveis.iter().cloned().fold(0f32, f32::max));
-        let corte = self.teto * CORTE_DA_PAUSA;
+        let baixo = nivel_baixo(&niveis);
+        self.chao = if self.chao > 0. { self.chao.min(baixo) } else { baixo };
+        let corte = corte_do_silencio(self.teto, self.chao);
         let pausa = pausa_nos(&niveis, corte).map(|q| (q * quadro).min(trecho.len()));
         // Um trecho sem fala nenhuma (o silêncio depois de uma frase fechada) sai da fila, menos
         // o fim dele, onde a próxima palavra pode estar começando.
         if !niveis.iter().any(|n| *n >= corte) {
-            self.confirmado = juntar_frases(&self.confirmado, &self.provisorio);
+            self.confirmado = self.com(&self.provisorio);
+            self.forcado = false;
             self.provisorio.clear();
             self.ate = total.saturating_sub(minimo / 2).max(self.ate);
             self.coberto = total;
@@ -274,29 +336,100 @@ impl Andamento {
         // Só silêncio desde a última volta: o provisório já é a frase inteira, sem rodar o modelo.
         if self.coberto > self.ate && !tem_fala_desde(&niveis, (self.coberto - self.ate) / quadro, corte) {
             if let Some(fim) = pausa {
-                self.confirmado = juntar_frases(&self.confirmado, &self.provisorio);
+                self.confirmado = self.com(&self.provisorio);
+                self.forcado = false;
                 self.provisorio.clear();
                 self.ate += fim;
             }
             self.coberto = total;
             return;
         }
-        // Fecha o que veio antes da última pausa (ou o trecho todo, se ficou longo).
-        let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
-        let fecha_em = pausa.or(longo.then_some(trecho.len()));
-        if let Some(fim) = fecha_em {
-            if let Ok(frase) = transcrever_trecho(&trecho[..fim], taxa) {
-                self.confirmado = juntar_frases(&self.confirmado, &frase);
-            }
-            self.ate += fim;
+        // Só o ruído parado da sala (antes da primeira palavra, por exemplo): não vai ao modelo,
+        // e o que passar de um segundo e pouco sai da fila.
+        if self.provisorio.is_empty() && !tem_dinamica(&niveis, DINAMICA_DA_VOZ) {
+            self.ate = total.saturating_sub(minimo * 2).max(self.ate);
+            self.coberto = total;
+            return;
         }
-        // A frase em curso, provisória.
-        let de = fecha_em.unwrap_or(0);
-        let resto = &trecho[de..];
-        let com_fala = niveis.get(de / quadro..).is_some_and(|n| n.iter().any(|n| *n >= corte));
-        self.provisorio = if resto.len() >= minimo && com_fala && !parar.load(Ordering::Relaxed) { transcrever_trecho(resto, taxa).unwrap_or_default() } else { String::new() };
+        if parar.load(Ordering::Relaxed) {
+            return;
+        }
+        // Fecha o que veio antes da última pausa; sem pausa e com o trecho longo, no ponto mais
+        // calmo da segunda metade dele.
+        let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
+        let fecha_em = pausa.or_else(|| longo.then(|| (ponto_calmo(&niveis) * quadro).min(trecho.len())));
+        // Uma ida ao modelo só, com o contexto na frente: cada palavra vai para a parte dela.
+        let Ok(entendido) = decodificar(janela, taxa) else {
+            self.coberto = total;
+            return;
+        };
+        let segundos = |amostras: usize| amostras as f32 / taxa as f32;
+        match fecha_em {
+            Some(fim) => {
+                let [_, frase, resto] = repartir(&entendido.fichas, [segundos(de), segundos(de + fim)]);
+                self.confirmado = self.com(&frase);
+                self.forcado = pausa.is_none();
+                self.ate += fim;
+                // Depois da pausa só entra texto se houver fala lá.
+                let com_fala = niveis.get(fim / quadro..).is_some_and(|n| n.iter().any(|n| *n >= corte));
+                self.provisorio = if com_fala { resto } else { String::new() };
+            }
+            None => {
+                let [_, resto, _] = repartir(&entendido.fichas, [segundos(de), f32::MAX]);
+                self.provisorio = resto;
+            }
+        }
         self.coberto = total;
     }
+}
+
+/// O texto das fichas em três partes, pelos dois cortes (em segundos): o que começa antes do
+/// primeiro, entre os dois, e depois do segundo. Uma palavra vai inteira para a parte onde ela
+/// começa (a ficha que abre uma palavra vem com um espaço na frente), e a pontuação vai com a
+/// palavra de antes.
+fn repartir(fichas: &[(f32, String)], cortes: [f32; 2]) -> [String; 3] {
+    // A folga de meia ficha (elas vêm de 80 em 80 ms).
+    const FOLGA: f32 = 0.04;
+    let mut partes = [String::new(), String::new(), String::new()];
+    let mut parte = 0;
+    for (i, (instante, ficha)) in fichas.iter().enumerate() {
+        if i == 0 || ficha.starts_with([' ', '▁']) {
+            parte = cortes.iter().filter(|corte| instante + FOLGA >= **corte).count();
+        }
+        partes[parte].push_str(&ficha.replace('▁', " "));
+    }
+    partes.map(|p| arrumar(&p))
+}
+
+/// O nível que nove em dez quadros passam: numa fala com pausas, o ruído da sala.
+fn nivel_baixo(niveis: &[f32]) -> f32 {
+    let mut em_ordem = niveis.to_vec();
+    em_ordem.sort_by(f32::total_cmp);
+    em_ordem.get(em_ordem.len() / 10).copied().unwrap_or(0.)
+}
+
+/// Abaixo de que nível um quadro é silêncio: 28 dB abaixo do mais alto ou, se o ruído da sala
+/// passa disso, duas vezes e meia o ruído (sem passar de um quarto do mais alto: enquanto não
+/// houve pausa, o "ruído" medido é a própria fala).
+fn corte_do_silencio(teto: f32, chao: f32) -> f32 {
+    (teto * CORTE_DA_PAUSA).max((chao * 2.5).min(teto * 0.25))
+}
+
+/// Há altos e baixos de voz nos quadros, e não só um ruído parado: o mais alto passa de `vezes`
+/// o nível que nove em dez quadros passam. Com menos de um quinto de segundo não dá para dizer.
+fn tem_dinamica(niveis: &[f32], vezes: f32) -> bool {
+    if niveis.len() < 10 {
+        return true;
+    }
+    niveis.iter().cloned().fold(0f32, f32::max) >= vezes * nivel_baixo(niveis).max(1e-7)
+}
+
+/// O quadro mais calmo da segunda metade (pela média de cinco quadros): onde cortar um trecho
+/// longo que não teve pausa.
+fn ponto_calmo(niveis: &[f32]) -> usize {
+    let metade = niveis.len() / 2;
+    let media = |i: usize| niveis[i.saturating_sub(2)..(i + 3).min(niveis.len())].iter().sum::<f32>();
+    (metade..niveis.len().saturating_sub(2)).min_by(|a, b| media(*a).total_cmp(&media(*b))).unwrap_or(niveis.len())
 }
 
 impl Drop for AoVivo {
@@ -452,20 +585,53 @@ mod testes {
         // A frase já transcrita (até 1,3 s, com o fim em silêncio) e depois só silêncio: a volta
         // não chama o modelo (sem ele no disco, chamaria e apagaria o provisório).
         let mut a = Andamento { provisorio: "Roda os testes.".into(), coberto: (1.3 * taxa as f32) as usize, teto: 0.28, ..Andamento::default() };
-        a.volta(&[fala(1.0), silencio(0.45)].concat(), taxa, &parar);
+        a.volta(&[fala(1.0), silencio(0.45)].concat(), 0, taxa, &parar);
         assert_eq!((a.provisorio.as_str(), a.confirmado.as_str(), a.ate), ("Roda os testes.", "", 0));
         // A pausa passou de meio segundo: a frase fica confirmada e o trecho anda até o meio dela.
-        a.volta(&[fala(1.0), silencio(0.9)].concat(), taxa, &parar);
+        a.volta(&[fala(1.0), silencio(0.9)].concat(), 0, taxa, &parar);
         assert_eq!((a.provisorio.as_str(), a.confirmado.as_str()), ("", "Roda os testes."));
         assert!((a.ate as f32 / taxa as f32 - 1.45).abs() < 0.05, "{}", a.ate);
         // O que sobrou é só silêncio: sai da fila sem transcrever.
         let ate = a.ate;
-        a.volta(&silencio(1.2), taxa, &parar);
+        a.volta(&silencio(1.2), ate, taxa, &parar);
         assert!(a.ate > ate && a.provisorio.is_empty() && a.confirmado == "Roda os testes.");
+        // O ruído parado da sala, antes de qualquer palavra, também não vai ao modelo.
+        let ruido: Vec<f32> = (0..3 * taxa as usize).map(|i| 0.01 * ((i * 7919 % 1013) as f32 / 506.5 - 1.)).collect();
+        let mut a = Andamento::default();
+        a.volta(&ruido, 0, taxa, &parar);
+        assert!(a.provisorio.is_empty() && a.confirmado.is_empty() && a.coberto == ruido.len() && a.ate > 0);
+        assert!(!tem_dinamica(&niveis_de(&ruido, taxa).0, DINAMICA_DA_VOZ));
+        assert!(tem_dinamica(&niveis_de(&[fala(0.5), silencio(0.3), fala(0.4)].concat(), taxa).0, DINAMICA_DA_VOZ));
         // Com meia palavra no fim do que já foi coberto, não é "só silêncio".
         let niveis = niveis_de(&[fala(1.0), silencio(0.5)].concat(), taxa).0;
         assert!(tem_fala_desde(&niveis, 55, 0.01));
         assert!(!tem_fala_desde(&niveis, 65, 0.01));
+    }
+
+    #[test]
+    fn cada_palavra_vai_para_a_parte_onde_comeca() {
+        let fichas: Vec<(f32, String)> = [(0.32, " R"), (0.56, "oda"), (0.88, " os"), (1.04, " test"), (1.28, "es"), (1.44, "."), (2.48, " F"), (2.64, "az"), (2.8, " o"), (2.96, " com"), (3.12, "ite"), (3.3, ".")]
+            .map(|(t, f)| (t, f.to_string()))
+            .to_vec();
+        // O contexto até 1,0 s, a frase até 2,0 s e o resto: a palavra cortada vai inteira para
+        // onde começa, e o ponto vai com ela.
+        assert_eq!(repartir(&fichas, [1.0, 2.0]), ["Roda os".to_string(), "testes.".to_string(), "Faz o comite.".to_string()]);
+        assert_eq!(repartir(&fichas, [0., f32::MAX]), [String::new(), "Roda os testes. Faz o comite.".to_string(), String::new()]);
+        assert_eq!(repartir(&[], [1., 2.]), [String::new(), String::new(), String::new()]);
+        // O trecho longo sem pausa é cortado no ponto mais calmo da segunda metade.
+        let niveis: Vec<f32> = (0..100).map(|i| if (70..74).contains(&i) { 0.05 } else { 0.3 }).collect();
+        assert!((70..74).contains(&ponto_calmo(&niveis)), "{}", ponto_calmo(&niveis));
+        // O silêncio: 28 dB abaixo do mais alto; numa sala barulhenta, o ruído e um pouco mais;
+        // e sem pausa ainda (o "ruído" é a fala), nunca acima de um quarto do mais alto.
+        assert!((corte_do_silencio(0.5, 0.) - 0.0199).abs() < 1e-4);
+        assert!((corte_do_silencio(0.5, 0.02) - 0.05).abs() < 1e-6);
+        assert!((corte_do_silencio(0.5, 0.2) - 0.125).abs() < 1e-6);
+        // Depois de um corte sem pausa, a palavra que veio dos dois lados entra uma vez só.
+        let mut a = Andamento { confirmado: "Faz o commit e".into(), forcado: true, ..Andamento::default() };
+        assert_eq!(a.com("e abre um pull request"), "Faz o commit e abre um pull request");
+        assert_eq!(a.com("abre um pull request"), "Faz o commit e abre um pull request");
+        a.forcado = false;
+        assert_eq!(a.com("e abre"), "Faz o commit e e abre");
     }
 
     #[test]
@@ -548,6 +714,25 @@ mod testes {
         let parou = std::time::Instant::now();
         let fim = ao_vivo.terminar(&Gravado { amostras, taxa });
         println!("parou aos {:.1} s; final em {:.2} s: {fim:?}", comeco.elapsed().as_secs_f32(), parou.elapsed().as_secs_f32());
+    }
+
+    /// Mostra as fichas e os tempos de um WAV, e o que o modelo entende de pedaços curtos dele
+    /// (para ver a partir de que tamanho ele acerta a língua):
+    /// `VITRAL_VOZ_WAV=/caminho/fala.wav cargo test fichas_e_pedacos -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fichas_e_pedacos() {
+        let Ok(caminho) = std::env::var("VITRAL_VOZ_WAV") else { return };
+        let onda = sherpa_onnx::Wave::read(&caminho).expect("o WAV");
+        let (amostras, taxa) = (onda.samples().to_vec(), onda.sample_rate() as u32);
+        let inteiro = decodificar(&amostras, taxa).unwrap();
+        println!("inteiro: {:?}", inteiro.texto);
+        println!("fichas: {:?}", inteiro.fichas);
+        for segundos in [1.0f32, 1.5, 2.0, 3.0] {
+            let passo = (segundos * taxa as f32) as usize;
+            let pedacos: Vec<String> = amostras.chunks(passo).map(|p| transcrever_trecho(p, taxa).unwrap()).collect();
+            println!("de {segundos} em {segundos} s: {pedacos:?}");
+        }
     }
 
     /// Transcreve um WAV de verdade com o modelo já baixado (não confere nada; serve para medir):
