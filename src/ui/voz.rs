@@ -1,5 +1,5 @@
 //! A mensagem por voz na janela: o botão do microfone da caixa abre a entrada (`crate::voz`),
-//! enquanto ela ouve o círculo aparece no meio da conversa do painel (`componentes::orbe`) e, ao
+//! enquanto ela ouve a esfera aparece no meio da conversa do painel (`componentes::orbe`) e, ao
 //! parar, o que foi falado é transcrito na própria máquina (`crate::transcricao`) e vai para o fim
 //! do que já estava na caixa, para revisar e enviar. Uma fala por vez na janela.
 //!
@@ -42,7 +42,7 @@ enum Etapa {
     Transcrevendo { desde: Instant },
 }
 
-/// O lado do círculo, em px a 100%.
+/// O lado da esfera, em px a 100%.
 const LADO_DO_ORBE: f32 = 320.;
 /// Menos que isto não é fala: foi um clique duplo no botão.
 const FALA_MINIMA: f32 = 0.4;
@@ -161,7 +161,7 @@ impl Janela {
         havia
     }
 
-    /// O círculo da voz no meio da conversa do painel, enquanto a voz é dele: numa vista própria,
+    /// A esfera da voz no meio da conversa do painel, enquanto a voz é dele: numa vista própria,
     /// que se redesenha sozinha a cada quadro sem avisar a conversa.
     pub(super) fn orbe_do_painel(&self, painel: u64) -> Option<AnyElement> {
         let voz = self.voz.as_ref().filter(|v| v.painel == painel)?;
@@ -236,7 +236,7 @@ impl Janela {
     }
 }
 
-/// O fim da legenda que cabe embaixo do círculo: os últimos `LEGENDA` caracteres, a partir de um
+/// O fim da legenda que cabe embaixo da esfera: os últimos `LEGENDA` caracteres, a partir de um
 /// começo de palavra, com "…" na frente quando houve corte.
 fn fim_da_legenda(texto: &str) -> String {
     const LEGENDA: usize = 180;
