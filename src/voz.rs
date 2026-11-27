@@ -79,6 +79,65 @@ impl Gravado {
     pub fn segundos(&self) -> f32 {
         if self.taxa == 0 { 0. } else { self.amostras.len() as f32 / self.taxa as f32 }
     }
+
+    /// O nível médio da fala inteira, em dB em relação ao fundo de escala.
+    pub fn eficaz_db(&self) -> f32 {
+        let n = self.amostras.len().max(1) as f32;
+        20. * (self.amostras.iter().map(|a| a * a).sum::<f32>() / n).sqrt().max(1e-9).log10()
+    }
+
+    /// A entrada não entregou som: abaixo de `DB_DE_ENTRADA_MUDA` na fala inteira. É o caso do
+    /// fone Bluetooth que está só tocando, do microfone desligado no sistema, da entrada errada.
+    pub fn mudo(&self) -> bool {
+        self.eficaz_db() < DB_DE_ENTRADA_MUDA
+    }
+}
+
+/// Abaixo disto, na média de uma fala inteira, não houve som nenhum: uma sala em silêncio com o
+/// microfone funcionando fica acima de -55 dB, e a fala baixa, acima de -45. Medido em 27/11/2026
+/// no fone Bluetooth do dono, que era a entrada padrão e entregava -61 dB: a transcrição saía
+/// vazia e o aviso dizia só "não ouvi nada".
+pub const DB_DE_ENTRADA_MUDA: f32 = -52.;
+
+/// O nome da entrada de áudio padrão do sistema, para a pessoa saber qual microfone está ouvindo.
+/// No Linux o cpal só vê o "default" do ALSA: quem sabe o nome é o PipeWire (`wpctl`).
+pub fn nome_da_entrada() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(do_pipewire) = saida_do_wpctl().and_then(|texto| descricao_do_no(&texto)) {
+            return Some(do_pipewire);
+        }
+    }
+    let aparelho = cpal::default_host().default_input_device()?;
+    aparelho.description().ok().map(|d| d.name().to_string()).filter(|n| !n.is_empty())
+}
+
+/// O que o `wpctl inspect` diz da entrada padrão, com um segundo de prazo.
+#[cfg(target_os = "linux")]
+fn saida_do_wpctl() -> Option<String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut comando = crate::processos::comando_leve("wpctl", "entrada-de-audio");
+    comando.args(["inspect", "@DEFAULT_AUDIO_SOURCE@"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (mut filho, escopo) = crate::processos::abrir(comando).ok()?;
+    let mut saida = filho.stdout.take()?;
+    let (envia, recebe) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut tudo = String::new();
+        let _ = saida.read_to_string(&mut tudo);
+        let _ = envia.send(tudo);
+    });
+    let tudo = recebe.recv_timeout(Duration::from_secs(1)).ok();
+    escopo.matar();
+    let _ = filho.wait();
+    tudo
+}
+
+/// O `node.description` da saída do `wpctl inspect`.
+fn descricao_do_no(texto: &str) -> Option<String> {
+    let linha = texto.lines().find(|l| l.contains("node.description"))?;
+    let valor = linha.split_once('=')?.1.trim().trim_matches('"').trim();
+    (!valor.is_empty()).then(|| valor.to_string())
 }
 
 /// O microfone aberto. Soltar (ou `fechar`) fecha a entrada.
@@ -86,6 +145,7 @@ pub struct Microfone {
     parar: mpsc::Sender<()>,
     som: Arc<Som>,
     fio: Option<std::thread::JoinHandle<()>>,
+    nome: Option<String>,
 }
 
 impl Microfone {
@@ -112,7 +172,7 @@ impl Microfone {
             })
             .map_err(|e| format!("Não deu para abrir o microfone: {e}"))?;
         match abriu.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Microfone { parar, som, fio: Some(fio) }),
+            Ok(Ok(())) => Ok(Microfone { parar, som, fio: Some(fio), nome: nome_da_entrada() }),
             Ok(Err(erro)) => Err(erro),
             Err(_) => Err("O microfone não respondeu.".into()),
         }
@@ -120,6 +180,11 @@ impl Microfone {
 
     pub fn som(&self) -> Arc<Som> {
         self.som.clone()
+    }
+
+    /// O nome da entrada que está ouvindo, se o sistema disse.
+    pub fn nome(&self) -> Option<&str> {
+        self.nome.as_deref()
     }
 
     /// Fecha a entrada e devolve o que foi falado.
@@ -445,6 +510,18 @@ mod testes {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_entrada_muda_e_o_nome_dela() {
+        let gravado = |amplitude: f32| Gravado { amostras: seno(440., amplitude, 16_000), taxa: 16_000 };
+        // O que o fone Bluetooth entregou em 27/11/2026 (-61 dB) é mudo; a fala baixa, não.
+        assert!(gravado(0.0012).mudo(), "{}", gravado(0.0012).eficaz_db());
+        assert!(!gravado(0.02).mudo(), "{}", gravado(0.02).eficaz_db());
+        assert!(Gravado { amostras: Vec::new(), taxa: 0 }.mudo());
+        let do_wpctl = "id 80, type PipeWire:Interface:Node\n  * node.description = \"MCHOSE V9 Pro 2\"\n  * node.name = \"bluez_input.11\"\n";
+        assert_eq!(descricao_do_no(do_wpctl).as_deref(), Some("MCHOSE V9 Pro 2"));
+        assert_eq!(descricao_do_no("sem nada"), None);
     }
 
     #[test]

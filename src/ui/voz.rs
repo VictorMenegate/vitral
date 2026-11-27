@@ -58,8 +58,16 @@ impl Janela {
     pub(super) fn alternar_voz(&mut self, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
         match self.voz.take() {
             Some(VozAtiva { painel: do_painel, etapa: Etapa::Ouvindo { microfone, .. }, geracao }) => {
+                let nome = microfone.nome().map(str::to_string);
                 let gravado = microfone.fechar();
-                if gravado.segundos() >= FALA_MINIMA {
+                if gravado.segundos() >= FALA_MINIMA && gravado.mudo() {
+                    // A entrada não entregou som: dizer qual é, em vez de transcrever o silêncio.
+                    let frase = match nome {
+                        Some(nome) => tr!("O microfone \"{nome}\" não captou som. Troque a entrada de áudio do sistema e fale de novo.", nome = nome),
+                        None => tr!("O microfone não captou som. Confira a entrada de áudio do sistema e fale de novo."),
+                    };
+                    window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
+                } else if gravado.segundos() >= FALA_MINIMA {
                     self.voz = Some(VozAtiva { painel: do_painel, etapa: Etapa::Transcrevendo { desde: Instant::now() }, geracao: geracao + 1 });
                     self.transcrever_fala(do_painel, geracao + 1, gravado, window, cx);
                 }
@@ -111,7 +119,7 @@ impl Janela {
                 }
                 this.voz = None;
                 match texto {
-                    Ok(texto) if texto.is_empty() => window.push_notification(aviso(Tom::Info, tr!("Não ouvi nada para escrever.")).chave("voz"), cx),
+                    Ok(texto) if texto.is_empty() => window.push_notification(aviso(Tom::Info, tr!("Ouvi som, mas não entendi nenhuma palavra.")).chave("voz"), cx),
                     Ok(texto) => {
                         let ja_escrito = this.paineis.iter().find(|p| p.id == painel).map(|p| p.composer.read(cx).value().to_string()).unwrap_or_default();
                         this.escrever_na_caixa(painel, &juntar(&ja_escrito, &texto), window, cx);
@@ -140,10 +148,10 @@ impl Janela {
         let voz = self.voz.as_ref().filter(|v| v.painel == painel)?;
         // O que muda a cada quadro vem destas três: o som (parado fora do ouvir), o relógio e o
         // texto da pílula.
-        let (som, desde, baixando) = match &voz.etapa {
-            Etapa::Ouvindo { microfone, desde } => (microfone.som(), *desde, None),
-            Etapa::Transcrevendo { desde } => (Arc::new(Som::default()), *desde, None),
-            Etapa::Baixando { feito } => (Arc::new(Som::default()), Instant::now(), Some(feito.clone())),
+        let (som, desde, baixando, entrada) = match &voz.etapa {
+            Etapa::Ouvindo { microfone, desde } => (microfone.som(), *desde, None, microfone.nome().map(SharedString::new)),
+            Etapa::Transcrevendo { desde } => (Arc::new(Som::default()), *desde, None, None),
+            Etapa::Baixando { feito } => (Arc::new(Som::default()), Instant::now(), Some(feito.clone()), None),
         };
         let ouvindo = matches!(voz.etapa, Etapa::Ouvindo { .. });
         let geracao = voz.geracao;
@@ -181,6 +189,9 @@ impl Janela {
                                 .child(div().font_family(FONTE_MONO).tabular().text_color(Cores::tenue()).child(numero))
                                 .children(dica.map(|d| div().text_color(Cores::apagado()).child(d))),
                         )
+                        // Qual microfone está ouvindo: com um fone Bluetooth ligado, a entrada do
+                        // sistema muda sem a pessoa ver.
+                        .children(entrada.clone().map(|nome| div().flex_none().max_w(r(280.)).truncate().text_size(r(11.5)).text_color(Cores::tenue()).child(nome)))
                         .into_any_element()
                 })
             })

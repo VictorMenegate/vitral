@@ -112,9 +112,21 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     let reconhecedor = guardado.as_ref().expect("acabou de ser carregado");
     let fluxo = reconhecedor.create_stream();
     // O sherpa-onnx reamostra para os 16 kHz do modelo.
-    fluxo.accept_waveform(gravado.taxa as i32, &gravado.amostras);
+    fluxo.accept_waveform(gravado.taxa as i32, &no_volume_de_fala(&gravado.amostras));
     reconhecedor.decode(&fluxo);
     Ok(arrumar(&fluxo.get_result().map(|r| r.text).unwrap_or_default()))
+}
+
+/// As amostras com o pico levado a 0,7: o microfone baixo (o do fone Bluetooth chega 30 dB
+/// abaixo do interno) vai ao modelo no volume em que ele foi treinado. O que já é alto fica como
+/// está, e o silêncio não é esticado até virar chiado alto.
+fn no_volume_de_fala(amostras: &[f32]) -> Vec<f32> {
+    let pico = amostras.iter().fold(0f32, |m, a| m.max(a.abs()));
+    if !(0.003..0.7).contains(&pico) {
+        return amostras.to_vec();
+    }
+    let ganho = 0.7 / pico;
+    amostras.iter().map(|a| a * ganho).collect()
 }
 
 /// O texto como vai para a caixa: sem espaço nas pontas nem espaços dobrados.
@@ -135,9 +147,48 @@ mod testes {
     }
 
     #[test]
+    fn a_fala_baixa_sobe_e_o_silencio_nao() {
+        let pico = |a: &[f32]| a.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((pico(&no_volume_de_fala(&[0.01, -0.02, 0.005])) - 0.7).abs() < 1e-6);
+        // Já alta, ou silêncio: como veio.
+        assert_eq!(no_volume_de_fala(&[0.9, -0.5]), vec![0.9, -0.5]);
+        assert_eq!(no_volume_de_fala(&[0.001, -0.0005]), vec![0.001, -0.0005]);
+    }
+
+    #[test]
     fn o_texto_sai_sem_espacos_sobrando_e_o_silencio_da_vazio() {
         assert_eq!(arrumar("  Roda os  testes \n da Central. "), "Roda os testes da Central.");
         assert_eq!(transcrever(&Gravado { amostras: Vec::new(), taxa: 48_000 }).unwrap(), "");
+    }
+
+    /// Grava o microfone de verdade por `VITRAL_VOZ_SEGUNDOS` (padrão 4), guarda o WAV em
+    /// `VITRAL_VOZ_SAIDA`, diz as medidas do sinal e o que o modelo entendeu:
+    /// `cargo test grava_e_transcreve -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn grava_e_transcreve() {
+        let segundos: u64 = std::env::var("VITRAL_VOZ_SEGUNDOS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+        let microfone = crate::voz::Microfone::abrir().expect("o microfone");
+        std::thread::sleep(std::time::Duration::from_secs(segundos));
+        let gravado = microfone.fechar();
+        let n = gravado.amostras.len().max(1) as f32;
+        let media = gravado.amostras.iter().sum::<f32>() / n;
+        let eficaz = (gravado.amostras.iter().map(|a| a * a).sum::<f32>() / n).sqrt();
+        let pico = gravado.amostras.iter().fold(0f32, |m, a| m.max(a.abs()));
+        let no_teto = gravado.amostras.iter().filter(|a| a.abs() > 0.98).count() as f32 / n;
+        let cruzamentos = gravado.amostras.windows(2).filter(|p| (p[0] >= 0.) != (p[1] >= 0.)).count() as f32 / n;
+        println!(
+            "{:.1} s a {} Hz; média {media:.4}; eficaz {:.1} dB; pico {:.1} dB; no teto {:.1}%; cruzamentos por amostra {cruzamentos:.3}",
+            gravado.segundos(),
+            gravado.taxa,
+            20. * eficaz.max(1e-9).log10(),
+            20. * pico.max(1e-9).log10(),
+            no_teto * 100.
+        );
+        if let Ok(saida) = std::env::var("VITRAL_VOZ_SAIDA") {
+            sherpa_onnx::write(&saida, &gravado.amostras, gravado.taxa as i32);
+        }
+        println!("entendeu: {:?}", transcrever(&gravado));
     }
 
     /// Transcreve um WAV de verdade com o modelo já baixado (não confere nada; serve para medir):
