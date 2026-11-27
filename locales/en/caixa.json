@@ -392,5 +392,7 @@
  "Falar a mensagem": "Speak the message",
  "Ouvindo": "Listening",
  "Esc cancela": "Esc cancels",
- "Ouvi {segundos} s. A transcrição entra na próxima etapa.": "Heard {segundos} s. Transcription comes in the next step."
+ "Não ouvi nada para escrever.": "I didn't hear anything to write.",
+ "Baixando o modelo de voz (670 MB)": "Downloading the voice model (670 MB)",
+ "Transcrevendo": "Transcribing"
 }

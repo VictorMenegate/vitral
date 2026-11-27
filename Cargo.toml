@@ -41,6 +41,9 @@ tiny_http = "0.12.0"
 uuid = { version = "1.29.0", features = ["v4"] }
 # cpal: o microfone da mensagem por voz (ALSA no Linux, que o PipeWire atende; WASAPI no Windows).
 cpal = "0.18.2"
+# sherpa-onnx: a transcrição da mensagem por voz, na própria máquina (o Parakeet; ver
+# src/transcricao.rs). O build.rs dele baixa a biblioteca nativa pronta e a liga estática.
+sherpa-onnx = "2.0.3"
 
 [target.'cfg(unix)'.dependencies]
 # libc: grupos de processos, sinais e o waitid (src/processos/unix.rs) e o renameat2 e o statvfs do

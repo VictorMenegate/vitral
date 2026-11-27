@@ -2869,7 +2869,9 @@ conversa).
 Precisa do `claude` (Claude Code) no PATH ou em `~/.local/bin`, do `git`, e no Fedora de
 `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel fontconfig-devel
 freetype-devel libxcb-devel alsa-lib-devel` para compilar (o `alsa-lib-devel` é do microfone da
-mensagem por voz; no Debian e no Ubuntu, `libasound2-dev`). Das dependências em Rust, o `chrono` dá as datas no fuso
+mensagem por voz; no Debian e no Ubuntu, `libasound2-dev`). A transcrição da voz usa o
+`sherpa-onnx`, cujo `build.rs` baixa a biblioteca nativa pronta do GitHub na primeira compilação;
+o modelo (Parakeet, 670 MB) é baixado pelo app na primeira fala, para `voz/` nos dados. Das dependências em Rust, o `chrono` dá as datas no fuso
 local; já vinha no `Cargo.lock` pelo vendor.
 
 **No Windows** (10 1809 ou mais novo, x64): precisa do **Git para Windows** (o Claude Code roda os

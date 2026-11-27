@@ -392,5 +392,7 @@
  "Falar a mensagem": "Hablar el mensaje",
  "Ouvindo": "Escuchando",
  "Esc cancela": "Esc cancela",
- "Ouvi {segundos} s. A transcrição entra na próxima etapa.": "Escuché {segundos} s. La transcripción llega en la próxima etapa."
+ "Não ouvi nada para escrever.": "No oí nada para escribir.",
+ "Baixando o modelo de voz (670 MB)": "Descargando el modelo de voz (670 MB)",
+ "Transcrevendo": "Transcribiendo"
 }
