@@ -1,7 +1,9 @@
 //! O círculo da voz: o que aparece no meio da conversa enquanto o microfone ouve (dono,
-//! 27/11/2026: "um círculo com barras e o shader"). No miolo, a malha do botão do menu (a receita
-//! do Shader Builder, `malha.rs`), que cresce e clareia com o volume; em volta, as barras do
-//! espectro, espelhadas dos dois lados, com os graves no alto.
+//! 27/11/2026: "um círculo com barras e o shader"). No miolo, uma esfera ("deixa maior e faz tipo
+//! uma esfera"): a malha do botão do menu (a receita do Shader Builder, `malha.rs`) enrolada numa
+//! bola, com a luz vindo do alto à esquerda, o brilho dela, a sombra do lado oposto e a beirada
+//! acesa; cresce e clareia com o volume. Em volta, as barras do espectro, espelhadas dos dois
+//! lados, com os graves no alto.
 //!
 //! Como o resto que anima aqui (`malha.rs`, os anéis), o desenho é UMA imagem feita na CPU por
 //! quadro, e quem a pede é uma vista própria, por cima da conversa: a batida avisa só ela.
@@ -17,7 +19,9 @@ use crate::voz::{BANDAS, Som};
 /// Quantas barras em volta do miolo.
 pub const BARRAS: usize = 56;
 /// O teto do lado da imagem, em pontos do aparelho: acima disso ela é esticada.
-const LADO_MAXIMO: u32 = 360;
+const LADO_MAXIMO: u32 = 440;
+/// Quantas imagens por segundo: a esfera é refeita na CPU, e a 30 ela já lê como contínua.
+const QUADROS_POR_SEGUNDO: f64 = 30.;
 
 /// O que muda de um quadro para o outro.
 #[derive(Clone, Copy)]
@@ -71,13 +75,10 @@ pub fn pintar_orbe(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> V
                 // O brilho em volta do miolo, que sobe com o volume.
                 let halo = (0.10 + 0.40 * volume) * suave(1. - (r - miolo) / brilho);
                 sobre(&mut cor, &mut alfa, cores.barras, if r > miolo { halo } else { 0. });
-                // O miolo: a malha, mais clara com o volume.
+                // O miolo: a esfera, mais clara com o volume.
                 let cobertura = (miolo - r + 0.5).clamp(0., 1.);
                 if cobertura > 0. {
-                    let (fx, fy) = (dx + miolo, miolo - dy);
-                    let luz = 0.82 + 0.38 * volume;
-                    let da_malha = cor_do_campo(&cores.malha, &campo, fx, fy, lado_do_miolo).map(|c| (c * luz).clamp(0., 1.));
-                    sobre(&mut cor, &mut alfa, da_malha, cobertura);
+                    sobre(&mut cor, &mut alfa, cor_da_esfera(dx / miolo, dy / miolo, &campo, cores, lado_do_miolo, volume), cobertura);
                 }
                 // As barras: cápsulas ao longo do raio.
                 if r >= barra_de - espessura && r <= barra_de + barra_curta + barra_longa + espessura {
@@ -102,6 +103,31 @@ pub fn pintar_orbe(lado: usize, quadro: &QuadroDoOrbe, cores: &CoresDoOrbe) -> V
         }
     }
     bgra
+}
+
+/// A cor de um ponto da esfera: (`x`, `y`) é o ponto no disco, de -1 a 1, com o y para baixo.
+fn cor_da_esfera(x: f32, y: f32, campo: &Quadro, cores: &CoresDoOrbe, lado: f32, volume: f32) -> [f32; 3] {
+    let r = (x * x + y * y).sqrt().min(1.);
+    // A normal da bola naquele ponto (z vem para quem olha).
+    let z = (1. - r * r).sqrt();
+    // A malha enrolada na bola: o ângulo no lugar da distância, o que aperta o desenho perto
+    // da beirada, como numa bola de verdade.
+    let enrolar = if r > 1e-4 { r.asin() / (std::f32::consts::FRAC_PI_2 * r) } else { 2. / std::f32::consts::PI };
+    let (u, v) = (x * enrolar, y * enrolar);
+    // Um pouco além do quadro da malha, para caberem mais bolhas na bola.
+    let (fx, fy) = ((u * 0.85 + 0.5) * lado, (0.5 - v * 0.85) * lado);
+    let da_malha = cor_do_campo(&cores.malha, campo, fx, fy, lado);
+    // A luz do alto, à esquerda e da frente: difusa, mais um piso para a sombra não fechar.
+    const LUZ: [f32; 3] = [-0.42, -0.55, 0.72];
+    let difusa = (x * LUZ[0] + y * LUZ[1] + z * LUZ[2]).max(0.);
+    let sombra = 0.34 + 0.86 * difusa;
+    // O brilho: o reflexo da luz em quem olha de frente.
+    let meio = { let (hx, hy, hz) = (LUZ[0], LUZ[1], LUZ[2] + 1.); let n = (hx * hx + hy * hy + hz * hz).sqrt(); [hx / n, hy / n, hz / n] };
+    let brilho = (x * meio[0] + y * meio[1] + z * meio[2]).max(0.).powi(48) * 0.55;
+    // A beirada acesa na cor das barras (quanto mais de lado se vê a bola, mais ela reflete).
+    let beirada = (1. - z).powi(3) * (0.30 + 0.35 * volume);
+    let com_volume = 0.86 + 0.34 * volume;
+    std::array::from_fn(|i| (da_malha[i] * sombra * com_volume + brilho + cores.barras[i] * beirada).clamp(0., 1.))
 }
 
 /// A curva suave de 0 a 1 (3t² − 2t³), com `t` preso a esse trecho.
@@ -133,6 +159,8 @@ pub fn orbe_da_voz(som: Arc<Som>, fase: f64) -> impl IntoElement {
                 return;
             }
             let pontos = ((lado * window.scale_factor().max(0.5)).round() as u32).clamp(8, LADO_MAXIMO);
+            // A fase em degraus de um trigésimo de segundo: entre um e outro, a imagem guardada.
+            let fase = (fase * QUADROS_POR_SEGUNDO).floor() / QUADROS_POR_SEGUNDO;
             let quadro = QuadroDoOrbe { fase, volume: som.volume(), bandas: som.bandas() };
             let tom = tom_do_destaque();
             let de = |cor: Hsla| {
@@ -222,6 +250,16 @@ mod testes {
             rgba.push(255);
         }
         image::save_buffer(destino, &rgba, lado as u32, lado as u32, image::ColorType::Rgba8).unwrap();
+    }
+
+    #[test]
+    fn a_esfera_tem_luz_no_alto_a_esquerda_e_sombra_do_outro_lado() {
+        let campo = super::Quadro::em(2.);
+        let luz = |x: f32, y: f32| super::cor_da_esfera(x, y, &campo, &cores(), 200., 0.).iter().sum::<f32>();
+        // O mesmo raio, dos dois lados da luz: o de cima à esquerda é bem mais claro.
+        assert!(luz(-0.45, -0.45) > luz(0.45, 0.45) * 1.6, "{} {}", luz(-0.45, -0.45), luz(0.45, 0.45));
+        // O ponto do brilho é quase branco.
+        assert!(super::cor_da_esfera(-0.25, -0.32, &campo, &cores(), 200., 0.).iter().all(|c| *c > 0.55));
     }
 
     #[test]

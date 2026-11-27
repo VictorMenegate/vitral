@@ -11,12 +11,16 @@
 //! autor do sherpa-onnx no Hugging Face, arquivo por arquivo, com o tamanho e a soma conferidos.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
 
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
 use crate::atualizacao::rede::{Baixar, Rede};
-use crate::voz::Gravado;
+use crate::voz::{Gravado, Som};
 
 /// Um arquivo do modelo: o nome, o tamanho e a soma SHA-256.
 pub struct Arquivo {
@@ -102,6 +106,11 @@ fn carregar() -> Result<OfflineRecognizer, String> {
 
 /// O texto do que foi falado. Bloqueia (segundos): chamar fora da thread da janela.
 pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
+    transcrever_trecho(&gravado.amostras, gravado.taxa)
+}
+
+fn transcrever_trecho(amostras: &[f32], taxa: u32) -> Result<String, String> {
+    let gravado = &Gravado { amostras: amostras.to_vec(), taxa };
     if gravado.amostras.is_empty() || gravado.taxa == 0 {
         return Ok(String::new());
     }
@@ -121,6 +130,129 @@ pub fn transcrever(gravado: &Gravado) -> Result<String, String> {
     fluxo.accept_waveform(gravado.taxa as i32, &amostras);
     reconhecedor.decode(&fluxo);
     Ok(arrumar(&fluxo.get_result().map(|r| r.text).unwrap_or_default()))
+}
+
+/// A transcrição enquanto a pessoa fala (dono, 27/11/2026: "tem como ir aparecendo enquanto tô
+/// falando?"). O Parakeet não é um modelo de fluxo: transcreve um trecho inteiro por vez. Então
+/// uma thread relê a fala em curso a cada volta: o que veio antes de uma pausa (`pausa_em`) é
+/// transcrito uma vez e fica confirmado; o resto, a frase que ainda está sendo dita, é transcrito
+/// de novo a cada volta e pode mudar. Sem pausa, o trecho é fechado à força em `TRECHO_MAXIMO`,
+/// para a volta não ficar mais longa que a fala.
+pub struct AoVivo {
+    texto: Arc<Mutex<String>>,
+    parar: Arc<AtomicBool>,
+    fio: Option<std::thread::JoinHandle<(String, usize)>>,
+}
+
+/// Entre uma volta e a seguinte: o custo de cada volta já espaça o resto.
+const ENTRE_VOLTAS: Duration = Duration::from_millis(350);
+/// Menos fala nova que isto não vale uma volta.
+const TRECHO_MINIMO: f32 = 0.6;
+const TRECHO_MAXIMO: f32 = 14.;
+
+impl AoVivo {
+    /// Começa a acompanhar o microfone. Sem o modelo no disco, não mostra nada (e o `terminar`
+    /// devolve o erro de sempre).
+    pub fn comecar(som: Arc<Som>) -> Self {
+        let (texto, parar) = (Arc::new(Mutex::new(String::new())), Arc::new(AtomicBool::new(false)));
+        let (do_fio, parar_o_fio) = (texto.clone(), parar.clone());
+        let fio = std::thread::Builder::new()
+            .name("vitral-voz-ao-vivo".into())
+            .spawn(move || {
+                // O confirmado e até que amostra ele vai.
+                let (mut confirmado, mut ate) = (String::new(), 0usize);
+                while !parar_o_fio.load(Ordering::Relaxed) {
+                    std::thread::sleep(ENTRE_VOLTAS);
+                    let taxa = som.taxa();
+                    let trecho = som.desde(ate);
+                    if taxa == 0 || (trecho.len() as f32) < TRECHO_MINIMO * taxa as f32 {
+                        continue;
+                    }
+                    // Fecha o que veio antes da última pausa (ou o trecho todo, se ficou longo).
+                    let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
+                    let fecha_em = pausa_em(&trecho, taxa).or(longo.then_some(trecho.len()));
+                    if let Some(fim) = fecha_em {
+                        if let Ok(frase) = transcrever_trecho(&trecho[..fim], taxa) {
+                            confirmado = juntar_frases(&confirmado, &frase);
+                        }
+                        ate += fim;
+                    }
+                    // A frase em curso, provisória.
+                    let resto = &trecho[fecha_em.unwrap_or(0)..];
+                    let provisorio = if (resto.len() as f32) >= TRECHO_MINIMO * taxa as f32 && !parar_o_fio.load(Ordering::Relaxed) {
+                        transcrever_trecho(resto, taxa).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    *do_fio.lock().unwrap_or_else(|e| e.into_inner()) = juntar_frases(&confirmado, &provisorio);
+                }
+                (confirmado, ate)
+            })
+            .ok();
+        AoVivo { texto, parar, fio }
+    }
+
+    /// O texto até agora: o confirmado e a frase em curso.
+    pub fn texto(&self) -> Arc<Mutex<String>> {
+        self.texto.clone()
+    }
+
+    /// A fala acabou: transcreve só o que ainda não estava confirmado e devolve o texto inteiro.
+    /// Bloqueia (segundos): chamar fora da thread da janela.
+    pub fn terminar(mut self, gravado: &Gravado) -> Result<String, String> {
+        self.parar.store(true, Ordering::Relaxed);
+        let (confirmado, ate) = self.fio.take().and_then(|fio| fio.join().ok()).unwrap_or_default();
+        let resto = gravado.amostras.get(ate..).unwrap_or_default();
+        Ok(juntar_frases(&confirmado, &transcrever_trecho(resto, gravado.taxa)?))
+    }
+}
+
+impl Drop for AoVivo {
+    fn drop(&mut self) {
+        self.parar.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Duas partes da fala numa só, com um espaço entre elas.
+fn juntar_frases(antes: &str, depois: &str) -> String {
+    match (antes.is_empty(), depois.is_empty()) {
+        (true, _) => depois.to_string(),
+        (_, true) => antes.to_string(),
+        _ => format!("{antes} {depois}"),
+    }
+}
+
+/// Onde fechar o trecho: o meio da ÚLTIMA pausa dele (meio segundo ou mais de quase silêncio,
+/// com fala antes), em amostras. `None` sem pausa: a frase ainda está sendo dita. O "quase
+/// silêncio" é relativo ao mais alto do trecho (28 dB abaixo), porque cada microfone tem o seu
+/// chão de ruído.
+fn pausa_em(amostras: &[f32], taxa: u32) -> Option<usize> {
+    let quadro = (taxa as usize / 50).max(1);
+    let niveis: Vec<f32> = amostras.chunks(quadro).map(|q| (q.iter().map(|a| a * a).sum::<f32>() / q.len() as f32).sqrt()).collect();
+    let mais_alto = niveis.iter().cloned().fold(0f32, f32::max);
+    if mais_alto <= 0. {
+        return None;
+    }
+    let corte = mais_alto * 10f32.powf(-28. / 20.);
+    let pausa_minima = 25; // meio segundo, em quadros de 20 ms
+    let (mut fim, mut achada) = (niveis.len(), None);
+    // De trás para a frente: a primeira sequência longa de quadros baixos.
+    while fim > 0 {
+        if niveis[fim - 1] >= corte {
+            fim -= 1;
+            continue;
+        }
+        let mut comeco = fim - 1;
+        while comeco > 0 && niveis[comeco - 1] < corte {
+            comeco -= 1;
+        }
+        if fim - comeco >= pausa_minima && niveis[..comeco].iter().any(|n| *n >= corte) {
+            achada = Some((comeco + fim) / 2 * quadro);
+            break;
+        }
+        fim = comeco;
+    }
+    achada
 }
 
 /// As amostras sem o que fica abaixo da voz (um passa-altas de 110 Hz, duas vezes): o zumbido
@@ -170,6 +302,27 @@ mod testes {
         assert!(MODELO.iter().all(|a| a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit())));
         let pasta = pasta_do_modelo().unwrap();
         assert!(pasta.ends_with("vitral/voz/parakeet-tdt-0.6b-v3-int8"), "{pasta:?}");
+    }
+
+    #[test]
+    fn o_trecho_fecha_na_ultima_pausa() {
+        let taxa = 16_000u32;
+        let fala = |segundos: f32| -> Vec<f32> { (0..(segundos * taxa as f32) as usize).map(|i| 0.4 * (i as f32 * 0.3).sin()).collect() };
+        let silencio = |segundos: f32| vec![0.001f32; (segundos * taxa as f32) as usize];
+        // Fala, pausa de 0,8 s, fala: fecha no meio da pausa.
+        let trecho = [fala(1.0), silencio(0.8), fala(0.5)].concat();
+        let em = pausa_em(&trecho, taxa).expect("a pausa");
+        assert!((em as f32 / taxa as f32 - 1.4).abs() < 0.05, "{}", em as f32 / taxa as f32);
+        // Pausa curta (respiração) não fecha; silêncio antes de qualquer fala também não.
+        assert_eq!(pausa_em(&[fala(1.0), silencio(0.2), fala(0.5)].concat(), taxa), None);
+        assert_eq!(pausa_em(&[silencio(1.0), fala(0.5)].concat(), taxa), None);
+        assert_eq!(pausa_em(&silencio(2.0).iter().map(|_| 0.).collect::<Vec<f32>>(), taxa), None);
+        // Duas pausas: vale a última.
+        let duas = [fala(0.5), silencio(0.7), fala(0.5), silencio(0.7), fala(0.3)].concat();
+        assert!(pausa_em(&duas, taxa).unwrap() as f32 / taxa as f32 > 1.9);
+        assert_eq!(juntar_frases("Roda os testes.", "Depois faz o commit."), "Roda os testes. Depois faz o commit.");
+        assert_eq!(juntar_frases("", "Oi."), "Oi.");
+        assert_eq!(juntar_frases("Oi.", ""), "Oi.");
     }
 
     #[test]
@@ -226,6 +379,32 @@ mod testes {
             sherpa_onnx::write(&saida, &gravado.amostras, gravado.taxa as i32);
         }
         println!("entendeu: {:?}", transcrever(&gravado));
+    }
+
+    /// Toca um WAV no tempo real dele para a transcrição ao vivo e mostra a legenda mudando:
+    /// `VITRAL_VOZ_WAV=/caminho/fala.wav cargo test legenda_ao_vivo -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn legenda_ao_vivo() {
+        let Ok(caminho) = std::env::var("VITRAL_VOZ_WAV") else { return };
+        let onda = sherpa_onnx::Wave::read(&caminho).expect("o WAV");
+        let (amostras, taxa) = (onda.samples().to_vec(), onda.sample_rate() as u32);
+        let som = Arc::new(Som::default());
+        let ao_vivo = AoVivo::comecar(som.clone());
+        let (texto, comeco) = (ao_vivo.texto(), std::time::Instant::now());
+        let mut antes = String::new();
+        for pedaco in amostras.chunks(taxa as usize / 10) {
+            som.alimentar(pedaco, taxa);
+            std::thread::sleep(Duration::from_millis(100));
+            let agora = texto.lock().unwrap().clone();
+            if agora != antes {
+                println!("{:5.1} s: {agora}", comeco.elapsed().as_secs_f32());
+                antes = agora;
+            }
+        }
+        let parou = std::time::Instant::now();
+        let fim = ao_vivo.terminar(&Gravado { amostras, taxa });
+        println!("parou aos {:.1} s; final em {:.2} s: {fim:?}", comeco.elapsed().as_secs_f32(), parou.elapsed().as_secs_f32());
     }
 
     /// Transcreve um WAV de verdade com o modelo já baixado (não confere nada; serve para medir):

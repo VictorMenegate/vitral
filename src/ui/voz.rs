@@ -36,14 +36,14 @@ pub(super) struct VozAtiva {
 enum Etapa {
     /// O modelo de voz descendo: os bytes já no disco.
     Baixando { feito: Arc<AtomicU64> },
-    /// O microfone aberto.
-    Ouvindo { microfone: Microfone, desde: Instant },
+    /// O microfone aberto, com a transcrição acompanhando.
+    Ouvindo { microfone: Microfone, desde: Instant, ao_vivo: transcricao::AoVivo },
     /// A fala virando texto.
     Transcrevendo { desde: Instant },
 }
 
 /// O lado do círculo, em px a 100%.
-const LADO_DO_ORBE: f32 = 232.;
+const LADO_DO_ORBE: f32 = 320.;
 /// Menos que isto não é fala: foi um clique duplo no botão.
 const FALA_MINIMA: f32 = 0.4;
 
@@ -57,7 +57,7 @@ impl Janela {
     /// já ouvindo, para e manda transcrever.
     pub(super) fn alternar_voz(&mut self, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
         match self.voz.take() {
-            Some(VozAtiva { painel: do_painel, etapa: Etapa::Ouvindo { microfone, .. }, geracao }) => {
+            Some(VozAtiva { painel: do_painel, etapa: Etapa::Ouvindo { microfone, ao_vivo, .. }, geracao }) => {
                 let nome = microfone.nome().map(str::to_string);
                 let gravado = microfone.fechar();
                 if gravado.segundos() >= FALA_MINIMA && gravado.mudo() {
@@ -76,7 +76,7 @@ impl Janela {
                     window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
                 } else if gravado.segundos() >= FALA_MINIMA {
                     self.voz = Some(VozAtiva { painel: do_painel, etapa: Etapa::Transcrevendo { desde: Instant::now() }, geracao: geracao + 1 });
-                    self.transcrever_fala(do_painel, geracao + 1, gravado, window, cx);
+                    self.transcrever_fala(do_painel, geracao + 1, gravado, ao_vivo, window, cx);
                 }
             }
             // Baixando ou transcrevendo: o botão espera.
@@ -89,7 +89,10 @@ impl Janela {
 
     fn abrir_microfone(&mut self, painel: u64, geracao: u64, window: &mut Window, cx: &mut Context<Self>) {
         match Microfone::abrir() {
-            Ok(microfone) => self.voz = Some(VozAtiva { painel, etapa: Etapa::Ouvindo { microfone, desde: Instant::now() }, geracao }),
+            Ok(microfone) => {
+                let ao_vivo = transcricao::AoVivo::comecar(microfone.som());
+                self.voz = Some(VozAtiva { painel, etapa: Etapa::Ouvindo { microfone, desde: Instant::now(), ao_vivo }, geracao });
+            }
             Err(erro) => window.push_notification(aviso(Tom::Erro, erro).chave("voz"), cx),
         }
     }
@@ -116,9 +119,18 @@ impl Janela {
     }
 
     /// Transcreve no fundo e põe o texto no fim da caixa do painel, com o cursor depois dele.
-    fn transcrever_fala(&mut self, painel: u64, geracao: u64, gravado: crate::voz::Gravado, window: &mut Window, cx: &mut Context<Self>) {
+    fn transcrever_fala(
+        &mut self,
+        painel: u64,
+        geracao: u64,
+        gravado: crate::voz::Gravado,
+        ao_vivo: transcricao::AoVivo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
-            let texto = cx.background_executor().spawn(async move { transcricao::transcrever(&gravado) }).await;
+            // O que a transcrição ao vivo já confirmou fica; só o fim da fala é transcrito agora.
+            let texto = cx.background_executor().spawn(async move { ao_vivo.terminar(&gravado) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // O Esc no meio largou esta fala.
                 if !this.voz.as_ref().is_some_and(|v| v.geracao == geracao) {
@@ -155,10 +167,10 @@ impl Janela {
         let voz = self.voz.as_ref().filter(|v| v.painel == painel)?;
         // O que muda a cada quadro vem destas três: o som (parado fora do ouvir), o relógio e o
         // texto da pílula.
-        let (som, desde, baixando, entrada) = match &voz.etapa {
-            Etapa::Ouvindo { microfone, desde } => (microfone.som(), *desde, None, microfone.nome().map(SharedString::new)),
-            Etapa::Transcrevendo { desde } => (Arc::new(Som::default()), *desde, None, None),
-            Etapa::Baixando { feito } => (Arc::new(Som::default()), Instant::now(), Some(feito.clone()), None),
+        let (som, desde, baixando, entrada, legenda) = match &voz.etapa {
+            Etapa::Ouvindo { microfone, desde, ao_vivo } => (microfone.som(), *desde, None, microfone.nome().map(SharedString::new), Some(ao_vivo.texto())),
+            Etapa::Transcrevendo { desde } => (Arc::new(Som::default()), *desde, None, None, None),
+            Etapa::Baixando { feito } => (Arc::new(Som::default()), Instant::now(), Some(feito.clone()), None, None),
         };
         let ouvindo = matches!(voz.etapa, Etapa::Ouvindo { .. });
         let geracao = voz.geracao;
@@ -199,11 +211,43 @@ impl Janela {
                         // Qual microfone está ouvindo: com um fone Bluetooth ligado, a entrada do
                         // sistema muda sem a pessoa ver.
                         .children(entrada.clone().map(|nome| div().flex_none().max_w(r(280.)).truncate().text_size(r(11.5)).text_color(Cores::tenue()).child(nome)))
+                        // A legenda: o que já foi entendido, enquanto a pessoa fala. Só o fim cabe
+                        // (o texto inteiro vai para a caixa ao parar).
+                        .children(legenda.as_ref().map(|l| fim_da_legenda(&l.lock().unwrap_or_else(|e| e.into_inner()))).filter(|l| !l.is_empty()).map(|l| {
+                            div()
+                                .flex_none()
+                                .max_w(r(520.))
+                                .mx(esp::E16)
+                                .px(esp::E12)
+                                .py(esp::E8)
+                                .rounded(raio::CONTROLE)
+                                .bg(Cores::preto())
+                                .text_center()
+                                .text_size(r(14.))
+                                .line_height(r(21.))
+                                .text_color(Cores::texto())
+                                .child(l)
+                        }))
                         .into_any_element()
                 })
             })
             .into_any_element(),
         )
+    }
+}
+
+/// O fim da legenda que cabe embaixo do círculo: os últimos `LEGENDA` caracteres, a partir de um
+/// começo de palavra, com "…" na frente quando houve corte.
+fn fim_da_legenda(texto: &str) -> String {
+    const LEGENDA: usize = 180;
+    let total = texto.chars().count();
+    if total <= LEGENDA {
+        return texto.to_string();
+    }
+    let cauda: String = texto.chars().skip(total - LEGENDA).collect();
+    match cauda.split_once(' ') {
+        Some((_, resto)) => format!("… {resto}"),
+        None => format!("…{cauda}"),
     }
 }
 
@@ -219,7 +263,15 @@ fn juntar(ja_escrito: &str, fala: &str) -> String {
 
 #[cfg(test)]
 mod testes {
-    use super::juntar;
+    use super::{fim_da_legenda, juntar};
+
+    #[test]
+    fn a_legenda_mostra_o_fim_da_fala_a_partir_de_uma_palavra() {
+        assert_eq!(fim_da_legenda("Roda os testes."), "Roda os testes.");
+        let longa = "palavra ".repeat(40);
+        let fim = fim_da_legenda(longa.trim_end());
+        assert!(fim.starts_with("… palavra") && fim.ends_with("palavra") && fim.chars().count() <= 182, "{fim}");
+    }
 
     #[test]
     fn a_fala_vai_para_o_fim_do_que_ja_estava_na_caixa() {

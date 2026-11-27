@@ -159,7 +159,9 @@ pub fn cor_no_ponto(quadro: &Quadro, fx: f32, fy: f32, largura: f32, altura: f32
 /// A cor da malha num campo quadrado de `lado`, sem ponteiro, com as cores dadas: o miolo do
 /// círculo da voz (`orbe.rs`) usa a mesma receita do botão do menu.
 pub(super) fn cor_do_campo(cores: &[[f32; 3]; 5], quadro: &Quadro, fx: f32, fy: f32, lado: f32) -> [f32; 3] {
-    cor_no_ponto_com(cores, quadro, fx, fy, lado, lado, None)
+    // Sem o grão de filme: no tamanho do botão ele dá textura; na esfera da voz, dez vezes
+    // maior, virava chuvisco.
+    cor_sem_grao_com(cores, quadro, fx, fy, lado, lado, None).map(|c| c.clamp(0., 1.))
 }
 
 /// A mesma, com as cores dadas (as da receita giradas para o destaque do tema).

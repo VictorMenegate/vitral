@@ -67,6 +67,29 @@ impl Som {
         *self.bandas.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A taxa das amostras, em Hz (0 antes de o aparelho dizer).
+    pub fn taxa(&self) -> u32 {
+        self.taxa.load(Ordering::Relaxed)
+    }
+
+    /// Quantas amostras já foram guardadas.
+    pub fn quantas(&self) -> usize {
+        self.amostras.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Uma cópia das amostras de `desde` em diante (a transcrição ao vivo lê a fala em curso).
+    pub fn desde(&self, desde: usize) -> Vec<f32> {
+        let guardadas = self.amostras.lock().unwrap_or_else(|e| e.into_inner());
+        guardadas.get(desde..).map(<[f32]>::to_vec).unwrap_or_default()
+    }
+
+    /// Põe amostras como se o microfone as tivesse entregado (os testes da transcrição ao vivo).
+    #[cfg(test)]
+    pub fn alimentar(&self, amostras: &[f32], taxa: u32) {
+        self.taxa.store(taxa, Ordering::Relaxed);
+        self.amostras.lock().unwrap().extend_from_slice(amostras);
+    }
+
     /// O erro que o aparelho deu no meio da fala, se deu (o microfone saiu da tomada).
     pub fn erro(&self) -> Option<String> {
         self.erro.lock().unwrap_or_else(|e| e.into_inner()).clone()
