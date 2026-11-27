@@ -26,10 +26,16 @@ const TETO_DA_FALA: Duration = Duration::from_secs(600);
 /// De onde a onde vão as faixas: abaixo é ronco de ventoinha, acima a voz quase não tem nada.
 const GRAVE: f32 = 90.;
 const AGUDO: f32 = 7000.;
-/// O chão e o teto do nível de uma faixa, em dB em relação ao fundo de escala: abaixo de -62 é
-/// silêncio de sala, e a fala normal perto do microfone bate em -18.
-const DB_DO_SILENCIO: f32 = -62.;
-const DB_DO_CHEIO: f32 = -18.;
+/// A escala do desenho se ajusta a quem fala: o "cheio" é o mais alto que se ouviu há pouco (a
+/// referência, que desce `QUEDA_DA_REFERENCIA` dB por medida quando ninguém a alcança), e o
+/// "vazio" fica `ALCANCE` dB abaixo dela. Com uma escala fixa, o microfone do notebook do dono, que
+/// chega saturado (pico em 0 dB, medido em 27/11/2026), deixava todas as barras cheias o tempo
+/// todo, e um microfone baixo não mexeria nenhuma. A referência não desce de `CHAO_DA_REFERENCIA`:
+/// o chiado de uma sala em silêncio não vira fala.
+const ALCANCE: f32 = 38.;
+const CHAO_DA_REFERENCIA: f32 = -42.;
+/// Uma medida a cada meia janela (uns 10 ms a 48 kHz): 0,05 dB por medida são 5 dB por segundo.
+const QUEDA_DA_REFERENCIA: f32 = 0.05;
 
 /// O que o microfone está ouvindo agora, para quem desenha: lido de qualquer thread.
 pub struct Som {
@@ -180,12 +186,26 @@ struct Ouvido {
     /// Os níveis de antes: cada faixa sobe na hora e desce devagar, para a barra não tremer.
     niveis: [f32; BANDAS],
     volume: f32,
+    /// As referências da escala, em dB: a do espectro e a do volume.
+    cheio_das_bandas: f32,
+    cheio_do_volume: f32,
 }
 
 impl Ouvido {
     fn novo(som: Arc<Som>, taxa: u32) -> Self {
         let teto = (TETO_DA_FALA.as_secs() as usize) * taxa as usize;
-        Ouvido { som, taxa, teto, anel: vec![0.; JANELA], cabeca: 0, novas: 0, niveis: [0.; BANDAS], volume: 0. }
+        Ouvido {
+            som,
+            taxa,
+            teto,
+            anel: vec![0.; JANELA],
+            cabeca: 0,
+            novas: 0,
+            niveis: [0.; BANDAS],
+            volume: 0.,
+            cheio_das_bandas: CHAO_DA_REFERENCIA,
+            cheio_do_volume: CHAO_DA_REFERENCIA,
+        }
     }
 
     fn receber(&mut self, intercaladas: impl Iterator<Item = f32>, canais: usize) {
@@ -220,22 +240,32 @@ impl Ouvido {
 
     fn medir(&mut self) {
         let em_ordem: Vec<f32> = (0..JANELA).map(|i| self.anel[(self.cabeca + i) % JANELA]).collect();
-        let agora = niveis_das_bandas(&espectro(&em_ordem), self.taxa);
+        let picos = picos_das_bandas(&espectro(&em_ordem), self.taxa);
+        let mais_alto = picos.iter().cloned().fold(f32::MIN, f32::max);
+        self.cheio_das_bandas = referencia(self.cheio_das_bandas, mais_alto);
         // Meia janela é uns 10 ms a 48 kHz: a descida de 12% por medida some em uns 200 ms.
-        for (antes, novo) in self.niveis.iter_mut().zip(agora) {
+        for (antes, pico) in self.niveis.iter_mut().zip(picos) {
+            let novo = nivel_de(pico, self.cheio_das_bandas);
             *antes = if novo > *antes { novo } else { *antes * 0.88 + novo * 0.12 };
         }
-        let eficaz = (em_ordem.iter().map(|a| a * a).sum::<f32>() / JANELA as f32).sqrt();
-        let volume = nivel_de(20. * eficaz.max(1e-9).log10());
+        let eficaz = 20. * (em_ordem.iter().map(|a| a * a).sum::<f32>() / JANELA as f32).sqrt().max(1e-9).log10();
+        self.cheio_do_volume = referencia(self.cheio_do_volume, eficaz);
+        let volume = nivel_de(eficaz, self.cheio_do_volume);
         self.volume = if volume > self.volume { volume } else { self.volume * 0.85 + volume * 0.15 };
         *self.som.bandas.lock().unwrap_or_else(|e| e.into_inner()) = self.niveis;
         self.som.volume.store(self.volume.to_bits(), Ordering::Relaxed);
     }
 }
 
-/// O nível (0 a 1) de uma medida em dB em relação ao fundo de escala.
-fn nivel_de(db: f32) -> f32 {
-    ((db - DB_DO_SILENCIO) / (DB_DO_CHEIO - DB_DO_SILENCIO)).clamp(0., 1.)
+/// O nível (0 a 1) de uma medida em dB, na escala que termina em `cheio`.
+fn nivel_de(db: f32, cheio: f32) -> f32 {
+    ((db - (cheio - ALCANCE)) / ALCANCE).clamp(0., 1.)
+}
+
+/// A referência da escala depois de mais uma medida: sobe na hora até o que se ouviu, desce
+/// devagar e para no chão.
+fn referencia(antes: f32, agora: f32) -> f32 {
+    (antes - QUEDA_DA_REFERENCIA).max(agora).max(CHAO_DA_REFERENCIA)
 }
 
 /// A amplitude de cada frequência de uma janela de `JANELA` amostras (a metade útil do
@@ -293,8 +323,8 @@ fn banda_de(hz: f32) -> Option<usize> {
     Some(((posicao * BANDAS as f32) as usize).min(BANDAS - 1))
 }
 
-/// O nível de cada faixa a partir do espectro: a frequência mais forte de cada uma.
-fn niveis_das_bandas(espectro: &[f32], taxa: u32) -> [f32; BANDAS] {
+/// O pico de cada faixa, em dB em relação ao fundo de escala: a frequência mais forte de cada uma.
+fn picos_das_bandas(espectro: &[f32], taxa: u32) -> [f32; BANDAS] {
     let mut picos = [0f32; BANDAS];
     let por_ponto = taxa as f32 / (espectro.len() * 2) as f32;
     for (k, amplitude) in espectro.iter().enumerate() {
@@ -304,14 +334,14 @@ fn niveis_das_bandas(espectro: &[f32], taxa: u32) -> [f32; BANDAS] {
     }
     // Nos graves cada faixa é mais estreita que um ponto da transformada: a que ficou sem ponto
     // herda a vizinha de baixo, para o círculo não ter barra morta.
-    let mut niveis = [0f32; BANDAS];
+    let mut em_db = [0f32; BANDAS];
     let mut anterior = 0f32;
-    for (nivel, pico) in niveis.iter_mut().zip(picos) {
+    for (db, pico) in em_db.iter_mut().zip(picos) {
         let pico = if pico > 0. { pico } else { anterior };
         anterior = pico;
-        *nivel = nivel_de(20. * pico.max(1e-9).log10());
+        *db = 20. * pico.max(1e-9).log10();
     }
-    niveis
+    em_db
 }
 
 #[cfg(test)]
@@ -325,13 +355,32 @@ mod testes {
     #[test]
     fn um_tom_acende_a_faixa_dele_e_o_silencio_nenhuma() {
         let taxa = 48_000;
-        let niveis = niveis_das_bandas(&espectro(&seno(1000., 0.5, taxa)), taxa);
-        let mais_forte = niveis.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        let picos = picos_das_bandas(&espectro(&seno(1000., 0.5, taxa)), taxa);
+        let mais_forte = picos.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
         assert_eq!(Some(mais_forte), banda_de(1000.));
-        assert!(niveis[mais_forte] > 0.9, "o tom de meia amplitude enche a faixa: {}", niveis[mais_forte]);
-        // Longe do tom, nada.
-        assert!(niveis[banda_de(5000.).unwrap()] < 0.05);
-        assert!(niveis_das_bandas(&espectro(&vec![0.; JANELA]), taxa).iter().all(|n| *n == 0.));
+        // Meia amplitude são -6 dB (o tom entre dois pontos da transformada perde até 1,4 dB).
+        assert!((picos[mais_forte] + 6.).abs() < 1.5, "pico {}", picos[mais_forte]);
+        // Na escala que termina no próprio tom, a faixa dele está cheia e as de longe, vazias.
+        assert_eq!(nivel_de(picos[mais_forte], picos[mais_forte]), 1.);
+        assert_eq!(nivel_de(picos[banda_de(5000.).unwrap()], picos[mais_forte]), 0.);
+        // O silêncio não acende nada nem na escala mais baixa.
+        let mudo = picos_das_bandas(&espectro(&vec![0.; JANELA]), taxa);
+        assert!(mudo.iter().all(|db| nivel_de(*db, CHAO_DA_REFERENCIA) == 0.));
+    }
+
+    #[test]
+    fn a_escala_se_ajusta_a_quem_fala() {
+        // Sobe na hora até o mais alto, desce devagar e para no chão.
+        assert_eq!(referencia(CHAO_DA_REFERENCIA, -3.), -3.);
+        assert_eq!(referencia(-3., -30.), -3. - QUEDA_DA_REFERENCIA);
+        assert_eq!(referencia(CHAO_DA_REFERENCIA, -90.), CHAO_DA_REFERENCIA);
+        // Um microfone saturado e um baixo dão o mesmo desenho para a mesma fala: o tom forte
+        // enche, e o que está 19 dB abaixo dele fica na metade.
+        for cheio in [0., -30.] {
+            assert_eq!(nivel_de(cheio, cheio), 1.);
+            assert!((nivel_de(cheio - ALCANCE / 2., cheio) - 0.5).abs() < 1e-5);
+            assert_eq!(nivel_de(cheio - ALCANCE, cheio), 0.);
+        }
     }
 
     #[test]
@@ -370,6 +419,32 @@ mod testes {
         ouvido.receber(std::iter::repeat_n(0., JANELA), 1);
         let depois = som.bandas()[banda_de(1000.).unwrap()];
         assert!(depois > 0. && depois < 0.95, "depois {depois}");
+    }
+
+    /// Abre o microfone de verdade por um segundo e diz o que ouviu (não confere nada; serve
+    /// para ver se a máquina entrega áudio): `cargo test microfone_de_verdade -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn microfone_de_verdade() {
+        match Microfone::abrir() {
+            Err(erro) => println!("não abriu: {erro}"),
+            Ok(microfone) => {
+                let som = microfone.som();
+                std::thread::sleep(Duration::from_millis(1000));
+                let (volume, acesas) = (som.volume(), som.bandas().iter().filter(|b| **b > 0.).count());
+                let gravado = microfone.fechar();
+                let eficaz = (gravado.amostras.iter().map(|a| a * a).sum::<f32>() / gravado.amostras.len().max(1) as f32).sqrt();
+                let pico = gravado.amostras.iter().fold(0f32, |m, a| m.max(a.abs()));
+                println!(
+                    "abriu: {:.2} s a {} Hz, volume {volume:.2}, {acesas} faixas acesas, eficaz {:.1} dB, pico {:.1} dB, erro {:?}",
+                    gravado.segundos(),
+                    gravado.taxa,
+                    20. * eficaz.max(1e-9).log10(),
+                    20. * pico.max(1e-9).log10(),
+                    som.erro()
+                );
+            }
+        }
     }
 
     #[test]
