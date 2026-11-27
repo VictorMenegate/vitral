@@ -1145,7 +1145,7 @@ impl Janela {
                 }
             })
             // Linear (25/11/2026): a busca e o "+" no alto, na fileira de cima; logo abaixo,
-            // Conversas, Arquivos e Quadro de ideias. O logo, as Arquivadas e o sino foram para a
+            // Conversas e Tarefas (os Arquivos saíram daqui em 27/11/2026 e ficam só na direita). O logo, as Arquivadas e o sino foram para a
             // barra de baixo da janela.
             .child(self.topo_da_lista(linha_busca))
             .child(abas)
@@ -1156,7 +1156,7 @@ impl Janela {
             // a lista e a borda, e os cartões por cima). Na gaveta, a superfície é a da gaveta.
     }
 
-    /// Conversas, Arquivos e Tarefas, um embaixo do outro, no jeito do Linear (25/11/2026), no lugar
+    /// Conversas e Tarefas, um embaixo do outro, no jeito do Linear (25/11/2026), no lugar
     /// do segmentado Conversas · Arquivos: o escolhido na cor cheia. Tarefas (Ctrl+I) abre o quadro
     /// no lugar das conversas, e Conversas volta a elas. O ponto âmbar na de Conversas quando algo
     /// espera você e você está nos arquivos ou nas Tarefas.
@@ -1198,7 +1198,7 @@ impl Janela {
         let _ = cx;
         // O marcador do escolhido desliza entre Conversas e Tarefas (o `.marcador` do protótipo):
         // itens de 32 com 2 de vão.
-        let escolhido = if no_quadro { Some(2) } else if conversas { Some(0) } else { None };
+        let escolhido = if no_quadro { Some(1) } else if conversas { Some(0) } else { None };
         v_flex()
             .relative()
             .flex_none()
@@ -1214,9 +1214,8 @@ impl Janela {
                     trocar(ev, window, cx);
                 }
             }))
-            // Os arquivos moram na direita (protótipo Linear, 25/11/2026): o item abre a aba deles,
-            // com o cursor na busca; a lista continua nas conversas.
-            .child(linha("lista-arquivos", Lucide::Folder, tr!("Arquivos"), false).on_click(cx.listener(|this, _, window, cx| this.abrir_aba_arquivos(window, cx))))
+            // Sem o item "Arquivos" (dono, 27/11/2026: "tira esse Arquivos"): eles moram na direita,
+            // na aba deles do painel, que continua lá.
             .child(
                 linha("lista-quadro", Lucide::Kanban, tr!("Tarefas"), no_quadro)
                     .children(atalho)
