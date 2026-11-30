@@ -494,5 +494,14 @@
  "Abrir o navegador": "Open the browser",
  "Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.": "This bot asks you before running commands, using the browser or waking a bot that runs without asking.",
  "Nenhum bot ainda.": "No bots yet.",
- "Configurar os bots": "Set up the bots"
+ "Configurar os bots": "Set up the bots",
+ "Todos respondem": "Everyone answers",
+ "A fala sem @nome vai só para {nome}, que responde ou passa a um colega.": "A message without @name goes only to {nome}, who answers or hands it to a teammate.",
+ "A fala sem @nome vai para todos os bots do canal.": "A message without @name goes to every bot in the channel.",
+ "Líder": "Lead",
+ "Continuar da etapa {n}": "Continue from step {n}",
+ "Passadas": "Runs",
+ "Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.": "Each step gets what the previous one returned. In the request, {marca} becomes the result of step 1.",
+ "Falhou na etapa {n}": "Failed at step {n}",
+ "respondeu": "answered"
 }

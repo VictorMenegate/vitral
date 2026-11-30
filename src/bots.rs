@@ -79,6 +79,10 @@ pub struct Canal {
     /// Os bots do canal (ids).
     #[serde(default)]
     pub bots: Vec<String>,
+    /// O líder (id de um bot do canal): a sua fala sem "@nome" vai só para ele, que responde ou
+    /// passa a um colega citando-o. Sem líder, a fala sem "@nome" vai para todos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lider: Option<String>,
     #[serde(default)]
     pub falas: Vec<Fala>,
     #[serde(flatten)]
@@ -142,7 +146,30 @@ impl Corrida {
     pub fn viva(&self) -> bool {
         matches!(self.estado, EstadoDaCorrida::Rodando | EstadoDaCorrida::EsperandoVoce)
     }
+
+    /// Dá para continuar de onde parou: falhou ou foi parada numa etapa, e o que as etapas de
+    /// antes devolveram ainda está guardado.
+    pub fn da_para_continuar(&self, etapas: usize) -> bool {
+        matches!(self.estado, EstadoDaCorrida::Falhou(_) | EstadoDaCorrida::Parada) && self.etapa < etapas && self.saidas.len() >= self.etapa
+    }
 }
+
+/// Uma passada que já acabou, para o histórico do fluxo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Passada {
+    pub comecou_em: u64,
+    pub terminou_em: u64,
+    /// `Feita`, `Falhou` ou `Parada`.
+    pub estado: EstadoDaCorrida,
+    /// A etapa em que acabou (a última, se foi até o fim).
+    pub etapa: usize,
+    /// O começo do que a última etapa feita devolveu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resumo: String,
+}
+
+/// Quantas passadas o histórico de um fluxo guarda.
+pub const PASSADAS_GUARDADAS: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fluxo {
@@ -161,8 +188,29 @@ pub struct Fluxo {
     /// A passada em curso, ou a última.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corrida: Option<Corrida>,
+    /// As passadas que já acabaram, a mais nova por último.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passadas: Vec<Passada>,
     #[serde(flatten)]
     pub resto: Map<String, Value>,
+}
+
+impl Fluxo {
+    /// A passada acabou (terminou, falhou ou foi parada): entra no histórico. A que continuou de
+    /// onde tinha parado troca a linha dela, em vez de ganhar outra.
+    pub fn guardar_passada(&mut self, agora: u64) {
+        let Some(corrida) = self.corrida.as_ref().filter(|c| !c.viva()) else {
+            return;
+        };
+        let passada = Passada { comecou_em: corrida.comecou_em, terminou_em: agora, estado: corrida.estado.clone(), etapa: corrida.etapa, resumo: corrida.saidas.last().map(|s| uma_linha(s, 160)).unwrap_or_default() };
+        match self.passadas.last_mut().filter(|p| p.comecou_em == passada.comecou_em) {
+            Some(ultima) if (&ultima.estado, ultima.etapa, &ultima.resumo) == (&passada.estado, passada.etapa, &passada.resumo) => {}
+            Some(ultima) => *ultima = passada,
+            None => self.passadas.push(passada),
+        }
+        let sobra = self.passadas.len().saturating_sub(PASSADAS_GUARDADAS);
+        self.passadas.drain(..sobra);
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -275,6 +323,21 @@ pub fn pedido_do_canal(canal: &Canal, quem: &str, texto: &str) -> String {
     pedido
 }
 
+/// O que o líder do canal recebe a mais quando a fala veio sem "@nome": só ele a recebeu, e é
+/// citando um colega na resposta que ele passa o trabalho adiante.
+pub fn nota_do_lider(colegas: &[&str]) -> String {
+    let mut nota = String::from("\n\nVocê é o líder deste canal: a fala veio sem @nome, então só você a recebeu. Responda você mesmo");
+    if colegas.is_empty() {
+        nota.push('.');
+    } else {
+        nota.push_str(&format!(
+            " ou, se o assunto é do papel de um colega, passe a ele citando-o com @nome na sua resposta (ele recebe a fala e responde no canal). Os colegas do canal: {}. Não cite ninguém só para avisar ou agradecer.",
+            colegas.iter().map(|c| format!("@{}", c.split_whitespace().collect::<Vec<_>>().join("-"))).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    nota
+}
+
 /// O texto numa linha só, com no máximo `limite` letras.
 pub fn uma_linha(texto: &str, limite: usize) -> String {
     let linha = texto.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -286,12 +349,41 @@ pub fn uma_linha(texto: &str, limite: usize) -> String {
     cortada
 }
 
+/// Troca no pedido de uma etapa cada "{{N}}" pelo que a etapa N devolveu nesta passada. Diz se
+/// trocou alguma. O "{{N}}" de uma etapa que ainda não rodou fica como está.
+pub fn com_as_saidas(pedido: &str, saidas: &[String]) -> (String, bool) {
+    let (mut texto, mut resto, mut trocou) = (String::new(), pedido, false);
+    while let Some(abre) = resto.find("{{") {
+        let depois = &resto[abre + 2..];
+        let saida = depois.find("}}").and_then(|fecha| {
+            let n: usize = depois[..fecha].trim().trim_start_matches("etapa").trim().parse().ok()?;
+            saidas.get(n.checked_sub(1)?).map(|saida| (saida, fecha))
+        });
+        match saida {
+            Some((saida, fecha)) => {
+                texto.push_str(&resto[..abre]);
+                texto.push_str(saida.trim());
+                resto = &depois[fecha + 2..];
+                trocou = true;
+            }
+            None => {
+                texto.push_str(&resto[..abre + 2]);
+                resto = depois;
+            }
+        }
+    }
+    texto.push_str(resto);
+    (texto, trocou)
+}
+
 /// O que vai ao bot numa etapa de fluxo: o pedido dela e, da segunda em diante, o que a etapa
-/// anterior devolveu.
-pub fn pedido_da_etapa(fluxo: &Fluxo, etapa: usize, saida_anterior: Option<&str>) -> String {
+/// anterior devolveu. O pedido que cita etapas com "{{N}}" recebe o resultado delas no lugar, e
+/// aí o da anterior não vai repetido embaixo.
+pub fn pedido_da_etapa(fluxo: &Fluxo, etapa: usize, saidas: &[String]) -> String {
     let pedido = fluxo.etapas.get(etapa).map(|e| e.pedido.trim()).unwrap_or_default();
+    let (pedido, citou) = com_as_saidas(pedido, saidas);
     let mut texto = format!("Etapa {} de {} do fluxo \"{}\".\n\n{pedido}", etapa + 1, fluxo.etapas.len(), fluxo.nome);
-    if let Some(saida) = saida_anterior.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(saida) = saidas.last().map(|s| s.trim()).filter(|s| !citou && !s.is_empty()) {
         texto.push_str("\n\nO que a etapa anterior devolveu:\n");
         texto.push_str(saida);
     }
@@ -396,10 +488,57 @@ mod testes {
             etapas: vec![Etapa { bot: "a".into(), pedido: "Levanta os números.".into(), aprovar: false }, Etapa { bot: "b".into(), pedido: "Escreve o resumo.".into(), aprovar: true }],
             ..Default::default()
         };
-        let primeira = pedido_da_etapa(&fluxo, 0, None);
+        let primeira = pedido_da_etapa(&fluxo, 0, &[]);
         assert!(primeira.starts_with("Etapa 1 de 2 do fluxo \"Relatório\".\n\nLevanta os números.") && !primeira.contains("etapa anterior devolveu"));
-        let segunda = pedido_da_etapa(&fluxo, 1, Some("Vendas: 120."));
+        let segunda = pedido_da_etapa(&fluxo, 1, &["Vendas: 120.".to_string()]);
         assert!(segunda.contains("Escreve o resumo.") && segunda.contains("O que a etapa anterior devolveu:\nVendas: 120."));
+    }
+
+    #[test]
+    fn o_pedido_cita_o_resultado_de_qualquer_etapa_de_antes() {
+        let saidas = ["Vendas: 120.".to_string(), "Estoque: 7.".to_string()];
+        assert_eq!(com_as_saidas("Compare {{1}} com {{ etapa 2 }}.", &saidas), ("Compare Vendas: 120. com Estoque: 7..".to_string(), true));
+        // A etapa que ainda não rodou, o que não é número e a chave sem par ficam como estão.
+        assert_eq!(com_as_saidas("Use {{3}}, {{nome}} e {{1", &saidas), ("Use {{3}}, {{nome}} e {{1".to_string(), false));
+        assert_eq!(com_as_saidas("{{0}}", &saidas).1, false);
+        let fluxo = Fluxo { nome: "F".into(), etapas: vec![Etapa::default(), Etapa::default(), Etapa { pedido: "Junte: {{1}}".into(), ..Default::default() }], ..Default::default() };
+        let terceira = pedido_da_etapa(&fluxo, 2, &saidas);
+        assert!(terceira.contains("Junte: Vendas: 120.") && !terceira.contains("etapa anterior devolveu"), "{terceira}");
+    }
+
+    #[test]
+    fn a_passada_que_acaba_entra_no_historico_uma_vez() {
+        let mut fluxo = Fluxo { etapas: vec![Etapa::default(), Etapa::default()], ..Default::default() };
+        fluxo.corrida = Some(Corrida { etapa: 1, estado: EstadoDaCorrida::Rodando, saidas: vec!["um".into()], comecou_em: 100 });
+        fluxo.guardar_passada(150);
+        assert!(fluxo.passadas.is_empty(), "a passada que ainda anda não entra");
+        fluxo.corrida.as_mut().unwrap().estado = EstadoDaCorrida::Falhou("caiu".into());
+        assert!(fluxo.corrida.as_ref().unwrap().da_para_continuar(2));
+        fluxo.guardar_passada(160);
+        fluxo.guardar_passada(170);
+        assert_eq!(fluxo.passadas, [Passada { comecou_em: 100, terminou_em: 160, estado: EstadoDaCorrida::Falhou("caiu".into()), etapa: 1, resumo: "um".into() }]);
+        // Continuou e terminou: a mesma linha passa a dizer que terminou.
+        fluxo.corrida = Some(Corrida { etapa: 1, estado: EstadoDaCorrida::Feita, saidas: vec!["um".into(), "dois".into()], comecou_em: 100 });
+        assert!(!fluxo.corrida.as_ref().unwrap().da_para_continuar(2));
+        fluxo.guardar_passada(200);
+        assert_eq!(fluxo.passadas.len(), 1);
+        assert_eq!((&fluxo.passadas[0].estado, fluxo.passadas[0].terminou_em, fluxo.passadas[0].resumo.as_str()), (&EstadoDaCorrida::Feita, 200, "dois"));
+        for n in 0..30 {
+            fluxo.corrida = Some(Corrida { estado: EstadoDaCorrida::Parada, comecou_em: 300 + n, ..Default::default() });
+            fluxo.guardar_passada(400 + n);
+        }
+        assert_eq!(fluxo.passadas.len(), PASSADAS_GUARDADAS);
+        assert_eq!(fluxo.passadas.last().unwrap().comecou_em, 329);
+    }
+
+    #[test]
+    fn o_lider_sabe_que_so_ele_recebeu_e_quem_sao_os_colegas() {
+        let nota = nota_do_lider(&["Redator", "Revisor de PR"]);
+        assert!(nota.contains("líder deste canal") && nota.contains("@Redator, @Revisor-de-PR"), "{nota}");
+        assert!(!nota_do_lider(&[]).contains("colega"));
+        // O nome com hífen que o líder escreve acha o bot.
+        let (a, b) = (bot("b1", "Redator"), bot("b2", "Revisor de PR"));
+        assert_eq!(citados("passo para @Revisor-de-PR", &[&a, &b]).iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["b2"]);
     }
 
     #[test]

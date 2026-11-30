@@ -494,5 +494,14 @@
  "Abrir o navegador": "Abrir el navegador",
  "Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.": "Este bot te pide antes de ejecutar comandos, usar el navegador o despertar a un bot que corre sin preguntar.",
  "Nenhum bot ainda.": "Ningún bot todavía.",
- "Configurar os bots": "Configurar los bots"
+ "Configurar os bots": "Configurar los bots",
+ "Todos respondem": "Todos responden",
+ "A fala sem @nome vai só para {nome}, que responde ou passa a um colega.": "El mensaje sin @nombre va solo a {nome}, que responde o lo pasa a un compañero.",
+ "A fala sem @nome vai para todos os bots do canal.": "El mensaje sin @nombre va a todos los bots del canal.",
+ "Líder": "Líder",
+ "Continuar da etapa {n}": "Continuar desde la etapa {n}",
+ "Passadas": "Ejecuciones",
+ "Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.": "Cada etapa recibe lo que devolvió la anterior. En el pedido, {marca} se vuelve el resultado de la etapa 1.",
+ "Falhou na etapa {n}": "Falló en la etapa {n}",
+ "respondeu": "respondió"
 }

@@ -23,12 +23,17 @@
 //!   está na reserva, e volta ao agente dele depois de `VOLTA_DA_RESERVA`.
 
 use super::*;
-use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Horario, Time, citados, pedido_da_etapa, pedido_do_canal, uma_linha};
+use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Horario, Time, citados, nota_do_lider, pedido_da_etapa, pedido_do_canal, uma_linha};
 
 /// O modo de permissão de um bot solto.
 const SEM_PERGUNTAR: &str = "bypassPermissions";
 /// Quanto um bot fica na reserva antes de tentar o agente dele de novo: a janela do plano.
 const VOLTA_DA_RESERVA: u64 = 5 * 3600;
+/// Até quantos bots e quantos fluxos um chat cria por conta própria (`criar_bot`, `criar_fluxo`):
+/// acima disso, só você, pela tela.
+const BOTS_PELA_CONVERSA: usize = 12;
+const FLUXOS_PELA_CONVERSA: usize = 20;
+const ETAPAS_PELA_CONVERSA: usize = 8;
 
 /// De quem é a entrada, pelo `de` dela.
 #[derive(Debug, PartialEq)]
@@ -170,11 +175,13 @@ impl Motor {
         }
         for canal in &mut self.time.canais {
             canal.bots.retain(|b| b != id);
+            canal.lider.take_if(|l| l.as_str() == id);
         }
         for fluxo in &mut self.time.fluxos {
             let na_etapa = fluxo.corrida.as_ref().filter(|c| c.viva()).and_then(|c| fluxo.etapas.get(c.etapa)).is_some_and(|e| e.bot == id);
             if na_etapa && let Some(c) = fluxo.corrida.as_mut() {
                 c.estado = EstadoDaCorrida::Falhou("o bot da etapa foi apagado".into());
+                fluxo.guardar_passada(agora());
             }
         }
         self.time_mudou(cx);
@@ -302,6 +309,8 @@ impl Motor {
         let a = chamada.argumentos.clone();
         let texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
         let pergunta = self.permissao_de(chat) != SEM_PERGUNTAR;
+        // `espera_resposta: false` é um aviso: o bot recebe, e nada volta para quem mandou.
+        let espera = a["espera_resposta"].as_bool().unwrap_or(true);
         let resposta = match chamada.ferramenta.as_str() {
             "listar_bots" => Resposta::ok(self.texto_listar_bots()),
             "pedir_ao_bot" => {
@@ -309,12 +318,14 @@ impl Motor {
                 let regra = chat.permite("mcp__vitral__pedir_ao_bot", &a);
                 if let (true, false, Some(nome)) = (pergunta, regra, solto) {
                     let entrada = json!({ "bot": nome, "pedido": texto("pedido") });
-                    let acao = licenca::AcaoGuardada::PedirAoBot { chat: chat.id.clone(), bot: texto("bot"), pedido: texto("pedido"), resposta: chamada.resposta };
+                    let acao = licenca::AcaoGuardada::PedirAoBot { chat: chat.id.clone(), bot: texto("bot"), pedido: texto("pedido"), espera, resposta: chamada.resposta };
                     self.pedir_licenca(chat, "mcp__vitral__pedir_ao_bot", entrada, acao, cx);
                     return Ok(());
                 }
-                self.pedir_ao_bot(chat, &texto("bot"), texto("pedido"), cx)
+                self.pedir_ao_bot(chat, &texto("bot"), texto("pedido"), espera, cx)
             }
+            "criar_bot" => self.criar_bot_pela_conversa(chat, &texto("nome"), texto("instrucoes"), a["nesta_pasta"].as_bool().unwrap_or(false), cx),
+            "criar_fluxo" => self.criar_fluxo_pela_conversa(&texto("nome"), a["etapas"].as_array().map(Vec::as_slice).unwrap_or_default(), cx),
             "falar_no_canal" => {
                 // Só os citados recebem a fala de um chat: é entre eles que pode haver um solto.
                 let solto = self.time.achar_canal(&texto("canal")).is_some_and(|canal| {
@@ -357,7 +368,18 @@ impl Motor {
             linhas.push(String::new());
             linhas.extend(self.time.canais.iter().map(|c| {
                 let nomes: Vec<&str> = c.bots.iter().filter_map(|b| self.time.bot(b)).map(|b| b.nome.as_str()).collect();
-                format!("- canal \"{}\" | {}", c.nome, nomes.join(", "))
+                match self.lider_do_canal(c) {
+                    Some(lider) => format!("- canal \"{}\" | {} | líder: {}", c.nome, nomes.join(", "), lider.nome),
+                    None => format!("- canal \"{}\" | {}", c.nome, nomes.join(", ")),
+                }
+            }));
+        }
+        if !self.time.fluxos.is_empty() {
+            linhas.push(String::new());
+            linhas.extend(self.time.fluxos.iter().map(|f| {
+                let etapas: Vec<&str> = f.etapas.iter().map(|e| self.time.bot(&e.bot).map_or("(sem bot)", |b| b.nome.as_str())).collect();
+                let hora = f.horario.as_ref().filter(|_| f.com_hora).map(|h| format!(" | às {}", h.escrito())).unwrap_or_default();
+                format!("- fluxo \"{}\" | etapas: {}{hora}", f.nome, etapas.join(" → "))
             }));
         }
         linhas.join("\n")
@@ -370,7 +392,11 @@ impl Motor {
 
     /// `pedir_ao_bot`: o pedido entra na fila do chat do bot, e a resposta final dele volta para
     /// quem pediu (`fim_de_turno_do_time`). Quem pediu fica devendo a resposta dele até lá.
-    pub(super) fn pedir_ao_bot(&mut self, chat: &Chat, bot: &str, pedido: String, cx: &mut Context<Self>) -> Resposta {
+    ///
+    /// Com `espera` desligado é um aviso (ideia do OpenBot, `expectsReply: false`): o bot recebe e
+    /// trabalha, mas a resposta dele não volta, e quem mandou não fica esperando. É o que corta o
+    /// vaivém de "obrigado" entre dois bots.
+    pub(super) fn pedir_ao_bot(&mut self, chat: &Chat, bot: &str, pedido: String, espera: bool, cx: &mut Context<Self>) -> Resposta {
         let Some(alvo) = self.time.achar_bot(bot).cloned() else {
             return Resposta::erro(format!("Não existe o bot \"{bot}\". Use listar_bots."));
         };
@@ -384,20 +410,76 @@ impl Motor {
             Ok(destino) => destino,
             Err(erro) => return Resposta::erro(format!("Não abriu o chat do bot: {erro}")),
         };
-        let de = format!("pedido de \"{}\" (chat {})", self.nome_de_quem_fala(chat), chat.id);
+        let de = format!("{} de \"{}\" (chat {})", if espera { "pedido" } else { "aviso" }, self.nome_de_quem_fala(chat), chat.id);
         let nota = self.contar_ciclo(&chat.id, &destino);
         self.entregar_entrada(&destino, Entrada { de: Some(de), texto: pedido, remetente: Some(chat.id.clone()), nota, ..Default::default() }, cx);
         if nota {
             return Resposta::ok("Muitas mensagens seguidas entre vocês dois: esta NÃO foi entregue agora (entra quando o usuário falar com um dos dois). Não espere a resposta: termine o turno com o que você tem.");
         }
+        self.trazer_chat(&destino);
+        if !espera {
+            return Resposta::ok(format!("Aviso entregue ao bot \"{}\" (ou na fila dele). Nada volta para você: siga com o seu trabalho.", alvo.nome));
+        }
         // O que este chat deve a quem pediu a ele espera a resposta do colega.
         self.esperas_do_time.entry(chat.id.clone()).or_default().faltam += 1;
-        self.trazer_chat(&destino);
         Resposta::ok(format!(
             "Pedido entregue ao bot \"{}\" (ou na fila dele, se estiver ocupado). A resposta dele chega para você como uma mensagem nova, [de: resposta de …]. \
              Se depende dela, encerre este turno agora com uma linha: a sua resposta a quem pediu a você só segue depois, no turno em que a do colega chegar.",
             alvo.nome
         ))
+    }
+
+    /// `criar_bot`: um chat monta um bot a seu pedido (no OpenBot, um agente cria os outros). O
+    /// bot nasce como o da tela, pedindo permissão e sem reserva; o que solta um bot é só você.
+    fn criar_bot_pela_conversa(&mut self, chat: &Chat, nome: &str, instrucoes: String, nesta_pasta: bool, cx: &mut Context<Self>) -> Resposta {
+        if nome.is_empty() || instrucoes.is_empty() {
+            return Resposta::erro("Diga o nome e as instruções do bot.");
+        }
+        if self.time.achar_bot(nome).is_some() {
+            return Resposta::erro(format!("Já existe o bot \"{nome}\". Escolha outro nome."));
+        }
+        if self.time.bots.len() >= BOTS_PELA_CONVERSA {
+            return Resposta::erro("O time já tem bots demais para criar outro por aqui: o usuário cria pela tela dos bots.");
+        }
+        let id = self.novo_bot(cx);
+        let pasta = nesta_pasta.then(|| chat.cwd.clone());
+        let nome = uma_linha(nome, 40);
+        self.mudar_bot(&id, |b| (b.nome, b.instrucoes, b.pasta) = (nome.clone(), instrucoes, pasta), cx);
+        self.salvar_time();
+        Resposta::ok(format!("Bot \"{nome}\" criado. Ele pede permissão ao usuário antes de agir, e aparece na aba dos bots (o agente, o modelo e a permissão dele o usuário muda nas Configurações)."))
+    }
+
+    /// `criar_fluxo`: um chat monta um fluxo a seu pedido. Ele nasce sem hora marcada e não roda
+    /// sozinho: quem liga a hora ou clica em "Rodar agora" é você.
+    fn criar_fluxo_pela_conversa(&mut self, nome: &str, etapas: &[Value], cx: &mut Context<Self>) -> Resposta {
+        if nome.is_empty() || etapas.is_empty() {
+            return Resposta::erro("Diga o nome do fluxo e pelo menos uma etapa.");
+        }
+        if etapas.len() > ETAPAS_PELA_CONVERSA {
+            return Resposta::erro(format!("Um fluxo criado por aqui tem até {ETAPAS_PELA_CONVERSA} etapas."));
+        }
+        if self.time.fluxos.len() >= FLUXOS_PELA_CONVERSA {
+            return Resposta::erro("Já há fluxos demais para criar outro por aqui: o usuário cria pela tela dos bots.");
+        }
+        if self.time.fluxos.iter().any(|f| crate::bots::chave_do_nome(&f.nome) == crate::bots::chave_do_nome(nome)) {
+            return Resposta::erro(format!("Já existe o fluxo \"{nome}\". Escolha outro nome."));
+        }
+        let mut prontas = Vec::new();
+        for (n, etapa) in etapas.iter().enumerate() {
+            let (bot, pedido) = (etapa["bot"].as_str().unwrap_or_default(), etapa["pedido"].as_str().unwrap_or_default().trim());
+            let Some(bot) = self.time.achar_bot(bot) else {
+                return Resposta::erro(format!("A etapa {} cita o bot \"{bot}\", que não existe. Use listar_bots (ou crie o bot antes, com criar_bot).", n + 1));
+            };
+            if pedido.is_empty() {
+                return Resposta::erro(format!("A etapa {} está sem pedido.", n + 1));
+            }
+            prontas.push(Etapa { bot: bot.id.clone(), pedido: pedido.to_string(), aprovar: etapa["aprovar"].as_bool().unwrap_or(false) });
+        }
+        let id = self.novo_fluxo(cx);
+        let nome = uma_linha(nome, 60);
+        self.mudar_fluxo(&id, |f| (f.nome, f.etapas) = (nome.clone(), prontas), cx);
+        self.salvar_time();
+        Resposta::ok(format!("Fluxo \"{nome}\" criado, sem hora marcada. Ele não roda sozinho: o usuário abre o fluxo na aba dos bots e clica em Rodar agora, ou marca a hora."))
     }
 
     pub(super) fn falar_no_canal_de_um_chat(&mut self, chat: &Chat, canal: &str, texto: String, cx: &mut Context<Self>) -> Resposta {
@@ -436,8 +518,13 @@ impl Motor {
         self.salvar_time();
     }
 
-    /// Você fala no canal: a fala entra, e vai para os bots citados com @nome, ou para todos os
-    /// do canal. Como quando você escreve num chat, o freio de ciclo entre os bots dele recomeça.
+    /// O líder do canal: o bot marcado, se ainda está no canal.
+    pub fn lider_do_canal(&self, canal: &Canal) -> Option<&Bot> {
+        canal.lider.as_deref().filter(|l| canal.bots.iter().any(|b| b == l)).and_then(|l| self.time.bot(l))
+    }
+
+    /// Você fala no canal: a fala entra, e vai para os bots citados com @nome; sem citar ninguém,
+    /// para o líder (se o canal tem um) ou para todos os do canal. Como quando você escreve num chat, o freio de ciclo entre os bots dele recomeça.
     pub fn falar_no_canal(&mut self, canal: &str, texto: &str, cx: &mut Context<Self>) {
         if texto.trim().is_empty() {
             return;
@@ -458,11 +545,20 @@ impl Motor {
         };
         let do_canal: Vec<&Bot> = canal.bots.iter().filter_map(|b| self.time.bot(b)).collect();
         let mut alvos: Vec<String> = citados(texto, &do_canal).iter().map(|b| b.id.clone()).collect();
-        if alvos.is_empty() && chat_do_autor.is_none() {
-            alvos = do_canal.iter().map(|b| b.id.clone()).collect();
-        }
         let quem = if autor.is_empty() { "usuário" } else { autor };
-        let pedido = pedido_do_canal(&canal, quem, texto);
+        let mut pedido = pedido_do_canal(&canal, quem, texto);
+        if alvos.is_empty() && chat_do_autor.is_none() {
+            // Sem "@nome": com líder, só ele recebe (ideia do OpenBot: um responde ou passa adiante,
+            // em vez de cada bot do canal gastar um turno com a mesma fala). Sem líder, todos.
+            match self.lider_do_canal(&canal) {
+                Some(lider) => {
+                    let colegas: Vec<&str> = do_canal.iter().filter(|b| b.id != lider.id).map(|b| b.nome.as_str()).collect();
+                    pedido.push_str(&nota_do_lider(&colegas));
+                    alvos = vec![lider.id.clone()];
+                }
+                None => alvos = do_canal.iter().map(|b| b.id.clone()).collect(),
+            }
+        }
         if let Some(c) = self.time.canais.iter_mut().find(|c| c.id == canal_id) {
             c.falas.push(Fala { de: autor.to_string(), texto: texto.to_string(), quando: agora() });
             let sobra = c.falas.len().saturating_sub(crate::bots::FALAS_NO_CANAL);
@@ -539,6 +635,15 @@ impl Motor {
         if fluxo.corrida.as_ref().is_some_and(Corrida::viva) {
             return Err("Este fluxo já está rodando.".into());
         }
+        self.conferir_fluxo(&fluxo)?;
+        self.mudar_corrida(id, |f| f.corrida = Some(Corrida { etapa: 0, estado: EstadoDaCorrida::Rodando, saidas: Vec::new(), comecou_em: agora() }));
+        self.mandar_etapa(id, false, cx);
+        Ok(())
+    }
+
+    /// O fluxo pode andar: toda etapa tem bot e pedido. Uma passada (ou a continuação de uma) é
+    /// coisa sua: o freio de ciclo entre os bots dela recomeça.
+    fn conferir_fluxo(&mut self, fluxo: &Fluxo) -> Result<(), String> {
         if fluxo.etapas.is_empty() {
             return Err("O fluxo não tem etapas.".into());
         }
@@ -548,12 +653,26 @@ impl Motor {
         if let Some(n) = fluxo.etapas.iter().position(|e| e.pedido.trim().is_empty()) {
             return Err(format!("A etapa {} está sem pedido.", n + 1));
         }
-        // Uma passada nova é coisa sua: o freio de ciclo entre os bots dela recomeça.
         let chats: Vec<String> = fluxo.etapas.iter().filter_map(|e| self.time.bot(&e.bot)).filter_map(|b| b.chat.clone()).collect();
         for chat in chats {
             self.ciclos.zerar(&chat);
         }
-        self.mudar_corrida(id, |f| f.corrida = Some(Corrida { etapa: 0, estado: EstadoDaCorrida::Rodando, saidas: Vec::new(), comecou_em: agora() }));
+        Ok(())
+    }
+
+    /// Continua a passada que falhou ou foi parada, da etapa em que estava (ideia do OpenBot:
+    /// repetir só o passo que falhou, com o pedido como está agora, então o conserto vale). O que
+    /// as etapas de antes devolveram segue guardado; a etapa que pede aprovação pede de novo.
+    pub fn continuar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let fluxo = self.time.fluxo(id).cloned().ok_or("Esse fluxo não existe mais.")?;
+        let etapa = fluxo.corrida.as_ref().filter(|c| c.da_para_continuar(fluxo.etapas.len())).map(|c| c.etapa).ok_or("Não há passada para continuar.")?;
+        self.conferir_fluxo(&fluxo)?;
+        self.mudar_corrida(id, |f| {
+            if let Some(c) = f.corrida.as_mut() {
+                c.saidas.truncate(etapa);
+                c.estado = EstadoDaCorrida::Rodando;
+            }
+        });
         self.mandar_etapa(id, false, cx);
         Ok(())
     }
@@ -578,9 +697,9 @@ impl Motor {
         } else {
             match self.chat_do_bot(&etapa.bot, cx) {
                 Ok(chat) => {
-                    let anterior = fluxo.corrida.as_ref().and_then(|c| c.saidas.last().cloned());
+                    let saidas = fluxo.corrida.as_ref().map(|c| c.saidas.clone()).unwrap_or_default();
                     let de = format!("fluxo {} \"{}\"", fluxo.id, fluxo.nome);
-                    self.entregar_entrada(&chat, Entrada { de: Some(de), texto: pedido_da_etapa(&fluxo, n, anterior.as_deref()), ..Default::default() }, cx);
+                    self.entregar_entrada(&chat, Entrada { de: Some(de), texto: pedido_da_etapa(&fluxo, n, &saidas), ..Default::default() }, cx);
                     EstadoDaCorrida::Rodando
                 }
                 Err(erro) => EstadoDaCorrida::Falhou(erro),
@@ -591,6 +710,7 @@ impl Motor {
             if let Some(c) = f.corrida.as_mut() {
                 c.estado = estado;
             }
+            f.guardar_passada(agora());
         });
         if esperando {
             self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" espera você aprovar a etapa {}.", fluxo.nome, n + 1), true);
@@ -633,6 +753,7 @@ impl Motor {
             if let Some(c) = f.corrida.as_mut() {
                 c.estado = EstadoDaCorrida::Parada;
             }
+            f.guardar_passada(agora());
         });
         if let Some(chat) = chat.filter(|_| rodando) {
             let prefixo = format!("fluxo {id} ");
@@ -681,6 +802,7 @@ impl Motor {
                     }
                 }
             }
+            f.guardar_passada(agora());
         });
         if erro {
             self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" parou: a etapa {} falhou.", fluxo.nome, corrida.etapa + 1), true);
@@ -713,7 +835,10 @@ impl Motor {
         for id in da_hora {
             self.mudar_corrida(&id, |f| f.dia_da_ultima = Some(hoje));
             if let Err(erro) = self.rodar_fluxo(&id, cx) {
-                self.mudar_corrida(&id, |f| f.corrida = Some(Corrida { estado: EstadoDaCorrida::Falhou(erro), comecou_em: agora(), ..Default::default() }));
+                self.mudar_corrida(&id, |f| {
+                    f.corrida = Some(Corrida { estado: EstadoDaCorrida::Falhou(erro), comecou_em: agora(), ..Default::default() });
+                    f.guardar_passada(agora());
+                });
                 self.time_mudou(cx);
             }
         }
@@ -794,6 +919,7 @@ impl Motor {
         for fluxo in &mut time.fluxos {
             if let Some(corrida) = fluxo.corrida.as_mut().filter(|c| c.estado == EstadoDaCorrida::Rodando) {
                 corrida.estado = EstadoDaCorrida::Falhou("o Vitral fechou com a etapa no meio".into());
+                fluxo.guardar_passada(agora());
                 mudou = true;
             }
         }

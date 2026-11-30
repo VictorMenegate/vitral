@@ -35,8 +35,8 @@ use super::{
     dialogos::{com_til, nome_da_pasta},
 };
 use crate::{
-    bots::{Bot, Canal, EstadoDaCorrida, Etapa, Fluxo, Horario, Reserva},
-    modelo::{Agente, Execucao, hora_local},
+    bots::{Bot, Canal, EstadoDaCorrida, Etapa, Fluxo, Horario, Passada, Reserva},
+    modelo::{Agente, Execucao, data_curta, hora_local},
     motor::Motor,
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
 };
@@ -103,11 +103,25 @@ fn estado_do_fluxo(fluxo: &Fluxo, m: &Motor) -> SharedString {
     }
 }
 
+/// Quantas passadas do histórico de um fluxo a tela mostra.
+const PASSADAS_A_VISTA: usize = 8;
+
+/// Como uma passada do histórico acabou, e a cor disso.
+fn estado_da_passada(passada: &Passada) -> (SharedString, Hsla) {
+    let n = passada.etapa + 1;
+    match &passada.estado {
+        EstadoDaCorrida::Feita => (tr!("Terminou"), Cores::tenue()),
+        EstadoDaCorrida::Falhou(_) => (tr!("Falhou na etapa {n}", n = n), Cores::espera()),
+        _ => (tr!("Parado na etapa {n}", n = n), Cores::tenue()),
+    }
+}
+
 /// Para onde o rosto do bot olha: para o trabalho quando trabalha, para você quando espera.
 fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
     match bot.chat.as_deref().map(|c| m.execucao(c)) {
         Some(Execucao::Rodando { .. }) => Olhar::Trabalhando,
         Some(Execucao::EsperandoVoce) => Olhar::EsperandoVoce,
+        Some(Execucao::Erro(_)) => Olhar::ComErro,
         _ => Olhar::Parado,
     }
 }
@@ -539,6 +553,26 @@ impl TelaDoTime {
             })
             .collect();
         let vazio = canal.falas.is_empty().then(|| Self::dica(tr!("Nada ainda. Escreva acima: os bots do canal respondem aqui.")));
+        // Quem recebe a fala sem "@nome": todos, ou só o líder (que responde ou passa adiante).
+        let lider = m.lider_do_canal(canal);
+        let mut opcoes = vec![Opcao::new("", tr!("Todos respondem"))];
+        opcoes.extend(canal.bots.iter().filter_map(|b| m.time().bot(b)).map(|b| Opcao::new(b.id.clone(), b.nome.clone())));
+        let atual = lider.map(|b| b.id.clone()).unwrap_or_default();
+        let (motor_l, id_l) = (self.motor.clone(), id.clone());
+        let escolha_do_lider = menu_escolha(
+            "lider-do-canal",
+            Anchor::TopLeft,
+            opcoes,
+            &atual,
+            &atual,
+            move |valor, _, cx| motor_l.update(cx, |m, cx| m.mudar_canal(&id_l, |c| c.lider = Some(valor).filter(|v| !v.is_empty()), cx)),
+            window,
+            cx,
+        );
+        let dica_do_lider = match lider {
+            Some(bot) => tr!("A fala sem @nome vai só para {nome}, que responde ou passa a um colega.", nome = bot.nome.clone()),
+            None => tr!("A fala sem @nome vai para todos os bots do canal."),
+        };
         let id_x = id.clone();
         v_flex()
             .w_full()
@@ -559,6 +593,9 @@ impl TelaDoTime {
                     .child(h_flex().flex_wrap().gap(esp::E4).children(participantes))
                     .children(m.time().bots.is_empty().then(|| Self::dica(tr!("Crie um bot primeiro.")))),
             )
+            .children((canal.bots.len() > 1).then(|| {
+                v_flex().gap(esp::E4).child(h_flex().flex_wrap().gap(esp::E8).child(Self::rotulo(tr!("Líder"))).child(escolha_do_lider)).child(Self::dica(dica_do_lider))
+            }))
             .child(Input::new(fala))
             .children(vazio)
             .child(v_flex().gap(esp::E8).children(falas))
@@ -590,6 +627,19 @@ impl TelaDoTime {
                     .into_any_element(),
             );
         } else {
+            // A passada que falhou ou foi parada continua da etapa em que estava.
+            if let Some(n) = corrida.filter(|c| c.da_para_continuar(fluxo.etapas.len())).map(|c| c.etapa + 1) {
+                let alvo = id.clone();
+                acoes.push(
+                    botao_fantasma("continuar-fluxo", Some(Lucide::Play.into()), tr!("Continuar da etapa {n}", n = n), TamanhoBotao::Controle, window, cx)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Err(erro) = this.motor.update(cx, |m, cx| m.continuar_fluxo(&alvo, cx)) {
+                                window.push_notification(aviso(Tom::Erro, erro), cx);
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
             let alvo = id.clone();
             acoes.push(
                 botao_primario("rodar-fluxo", Some(Lucide::CirclePlay.into()), tr!("Rodar agora"), TamanhoBotao::Controle, window, cx)
@@ -727,6 +777,29 @@ impl TelaDoTime {
                     .into_any_element()
             })
             .collect();
+        // As passadas que já acabaram, a mais nova em cima.
+        let passadas: Vec<AnyElement> = fluxo
+            .passadas
+            .iter()
+            .rev()
+            .take(PASSADAS_A_VISTA)
+            .map(|p| {
+                let (estado, cor) = estado_da_passada(p);
+                v_flex()
+                    .gap(esp::E2)
+                    .child(
+                        h_flex()
+                            .gap(esp::E8)
+                            .child(div().flex_none().metadado().text_color(Cores::tenue()).child(format!("{} {}", data_curta(p.comecou_em), hora_local(p.comecou_em))))
+                            .child(div().flex_none().metadado().text_color(cor).child(estado))
+                            .child(div().flex_none().metadado().text_color(Cores::apagado()).child(super::componentes::duracao_curta(p.terminou_em.saturating_sub(p.comecou_em)))),
+                    )
+                    .children((!p.resumo.is_empty()).then(|| div().text_size(r(12.5)).line_height(r(18.)).text_color(Cores::tenue()).line_clamp(2).child(p.resumo.clone())))
+                    .into_any_element()
+            })
+            .collect();
+        let historico = (!passadas.is_empty()).then(|| v_flex().gap(esp::E8).child(Self::rotulo(tr!("Passadas"))).children(passadas));
+        let dica_das_etapas = (fluxo.etapas.len() > 1).then(|| Self::dica(tr!("Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.", marca = "{{1}}")));
         let (id_m, id_x) = (id.clone(), id.clone());
         v_flex()
             .w_full()
@@ -734,8 +807,9 @@ impl TelaDoTime {
             .gap(esp::E16)
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap(esp::E8)
-                    .child(div().flex_1().min_w_0().child(Input::new(nome)))
+                    .child(div().flex_1().min_w(r(160.)).child(Input::new(nome)))
                     .children(acoes)
                     .child(botao_perigo("apagar-fluxo", Some(Lucide::Trash.into()), tr!("Apagar"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(move |this, _, window, cx| {
                         this.motor.update(cx, |m, cx| m.apagar_fluxo(&id_x, cx));
@@ -778,6 +852,8 @@ impl TelaDoTime {
                     this.escolher(Some(Escolha::Fluxo(id_m.clone())), window, cx);
                 })))
             }))
+            .children(dica_das_etapas)
+            .children(historico)
             .into_any_element()
     }
 

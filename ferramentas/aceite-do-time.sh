@@ -9,7 +9,12 @@
 #   4. o navegador pede a sua licença: o chat que pergunta fica esperando, e o endereço da rede do
 #      próprio aparelho é recusado até para o bot solto;
 #   5. pedir a um bot solto, a mando de um chat que pergunta, também fica esperando você;
-#   6. a fala de um bot no canal citando outro chega a ele, e a resposta dele volta para o canal.
+#   6. a fala de um bot no canal citando outro chega a ele, e a resposta dele volta para o canal;
+#   7. a passada que acaba entra no histórico do fluxo;
+#   8. um chat cria um bot (que nasce pedindo permissão) e um fluxo (que nasce sem hora);
+#   9. o aviso (pedir_ao_bot com espera_resposta false) é entregue sem deixar ninguém esperando;
+#  10. a sua fala sem @nome num canal com líder vai só para o líder (digitada na janela, com o
+#      wtype; sem ele, esta conferência é pulada).
 #
 # Uso: ferramentas/aceite-do-time.sh <binario do vitral>   (precisa do cage, do curl e do python3)
 # Sai com 0 se tudo passou. Leva um minuto e meio.
@@ -25,7 +30,7 @@ t = sys.argv[1]
 bot = lambda i, nome, solto: {"id": i, "nome": nome, "instrucoes": "Bot de teste.", "pasta": t + "/loja", "agente": "claude", "solto": solto}
 time = {
     "bots": [bot("botlev0001", "Levantador", False), bot("botred0002", "Redator", True)],
-    "canais": [{"id": "cangeral01", "nome": "Geral", "bots": ["botlev0001", "botred0002"], "falas": []}],
+    "canais": [{"id": "cangeral01", "nome": "Geral", "bots": ["botlev0001", "botred0002"], "lider": "botred0002", "falas": []}],
     "fluxos": [
         {"id": "flurel0001", "nome": "Relatório", "com_hora": True, "horario": {"hora": 0, "minuto": 0},
          "etapas": [{"bot": "botlev0001", "pedido": "Levanta os números."}, {"bot": "botred0002", "pedido": "Escreve o resumo."}]},
@@ -34,14 +39,19 @@ time = {
     ],
 }
 json.dump(time, open(t + "/data/vitral/time.json", "w"), ensure_ascii=False)
+# Com uma pasta de trabalho escolhida, a janela não abre nas boas-vindas (que cobririam o canal).
+import os
+os.makedirs(t + "/config/vitral", exist_ok=True)
+json.dump({"pasta_de_trabalho": t + "/loja"}, open(t + "/config/vitral/config.json", "w"))
 PY
 cat > "$T/abrir.sh" <<ABRIR
 #!/bin/bash
 for v in \$(env | grep -o '^\(CLAUDE\|VITRAL\|ANTHROPIC\)[A-Z_0-9]*'); do unset "\$v"; done
 export WAYLAND_DISPLAY=/run/user/\$(id -u)/\$WAYLAND_DISPLAY
+echo "\$WAYLAND_DISPLAY" > "$T/wayland"
 export PATH="$RAIZ/ferramentas/claude-falso:\$PATH" CLAUDE_FALSO=1 CLAUDE_FALSO_VERSAO=2.1.328 CLAUDE_CONFIG_DIR=$T/claude
 export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_BIN_HOME=$T/bin XDG_STATE_HOME=$T/estado XDG_RUNTIME_DIR=$RUN
-export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1
+export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1 VITRAL_TELA=bots:canal
 cd "$RAIZ" && exec "$BIN" > "$T/app.log" 2>&1
 ABRIR
 chmod +x "$T/abrir.sh"
@@ -91,6 +101,24 @@ def chamar(chat, ferramenta, argumentos, prazo):
 texto = lambda r: (r or {}).get("content", [{}])[0].get("text", "") if isinstance(r, dict) else ""
 pergunta, solto = bots["Levantador"], bots["Redator"]
 
+import os, shutil
+falas = lambda: [f.get("de", "") for f in (o_time().get("canais") or [{}])[0].get("falas", [])]
+# 10: o líder do canal. A janela abriu no canal Geral, com o campo de escrever em foco (por isso
+# vem antes das outras: um pedido de licença depois traz outro chat para a frente).
+if shutil.which("wtype"):
+    antes = len(falas())
+    ambiente = dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip())
+    subprocess.run(["wtype", "bom dia time"], env=ambiente)
+    subprocess.run(["wtype", "-k", "Return"], env=ambiente)
+    espera(lambda: "Redator" in falas()[antes + 1:], 40)
+    time.sleep(8)  # se o Levantador também tivesse recebido, a resposta dele chegaria aqui
+    depois = falas()[antes:]
+    if not depois and shutil.which("grim"):
+        subprocess.run(["grim", "/tmp/vitral-aceite-lider.png"], env=ambiente)
+    confere("a fala sem @nome vai só para o líder do canal", depois[:1] == [""] and "Redator" in depois and "Levantador" not in depois, depois or "a fala não entrou no canal")
+else:
+    print("pulou a fala sem @nome vai só para o líder do canal (falta o wtype)")
+
 # 3: o time.
 lista = texto(chamar(solto, "listar_bots", {}, 10))
 confere("listar_bots mostra os bots e o canal", "Levantador" in lista and "Redator" in lista and "Geral" in lista, lista)
@@ -109,11 +137,32 @@ pedido = chamar(pergunta, "pedir_ao_bot", {"bot": "Redator", "pedido": "Escreve 
 confere("pedir a um bot solto espera a sua licença", pedido is None, pedido)
 
 # 6: o canal entre bots.
+do_canal = len(falas())
 falou = chamar(solto, "falar_no_canal", {"canal": "Geral", "texto": "@levantador quanto vendeu ontem?"}, 10)
 confere("o bot fala no canal", "canal" in texto(falou), falou)
-falas = lambda: [f.get("de", "") for f in (o_time().get("canais") or [{}])[0].get("falas", [])]
-espera(lambda: "Levantador" in falas(), 40)
-confere("o citado recebe a fala e a resposta dele volta para o canal", falas()[:1] == ["Redator"] and "Levantador" in falas(), falas())
+espera(lambda: "Levantador" in falas()[do_canal:], 40)
+confere("o citado recebe a fala e a resposta dele volta para o canal", falas()[do_canal:][:1] == ["Redator"] and "Levantador" in falas()[do_canal:], falas()[do_canal:])
+
+# 7: o histórico.
+passadas = lambda nome: [p.get("estado") for p in fluxo(nome).get("passadas", [])]
+confere("a passada que terminou e a que falhou estão no histórico", passadas("Relatório") == ["feita"] and len(passadas("No meio")) == 1 and "falhou" in passadas("No meio")[0], [passadas("Relatório"), passadas("No meio")])
+
+# 8: o bot e o fluxo criados por um chat.
+criou = texto(chamar(solto, "criar_bot", {"nome": "Conferente", "instrucoes": "Confere os números antes de sair."}, 10))
+novo = next((b for b in o_time().get("bots", []) if b["nome"] == "Conferente"), None)
+confere("um chat cria um bot, que nasce pedindo permissão", "criado" in criou and novo is not None and not novo.get("solto"), [criou, novo])
+repetido = chamar(solto, "criar_bot", {"nome": "conferente", "instrucoes": "Outro."}, 10)
+confere("o nome de bot repetido é recusado", bool(repetido) and repetido.get("isError") is True, repetido)
+etapas = [{"bot": "Levantador", "pedido": "Levanta."}, {"bot": "Conferente", "pedido": "Confere {{1}}.", "aprovar": True}]
+criou = texto(chamar(solto, "criar_fluxo", {"nome": "Conferência", "etapas": etapas}, 10))
+feito = fluxo("Conferência")
+confere("um chat cria um fluxo, que nasce sem hora e sem rodar", "criado" in criou and len(feito.get("etapas", [])) == 2 and not feito.get("com_hora") and not feito.get("corrida") and feito["etapas"][1].get("aprovar") is True, [criou, feito])
+sem_bot = chamar(solto, "criar_fluxo", {"nome": "Outro", "etapas": [{"bot": "Ninguém", "pedido": "x"}]}, 10)
+confere("o fluxo com um bot que não existe é recusado", bool(sem_bot) and sem_bot.get("isError") is True and not fluxo("Outro"), sem_bot)
+
+# 9: o aviso.
+aviso = texto(chamar(solto, "pedir_ao_bot", {"bot": "Conferente", "pedido": "Só para saber: saiu a versão.", "espera_resposta": False}, 10))
+confere("o aviso é entregue e nada volta", "Aviso entregue" in aviso, aviso)
 
 print()
 print("PASSOU" if not falhas else f"FALHOU: {len(falhas)} de {len(falhas)} conferências acima")

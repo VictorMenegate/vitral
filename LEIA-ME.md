@@ -2643,9 +2643,13 @@ do Vitral, guardados no cartão.
 
 Um time de agentes no computador, no jeito do OpenBot (`src/bots.rs`, `src/motor/bots.rs` e
 `src/ui/bots.rs`; dono, 27/11/2026: "quero fazer um tipo o OpenBot", "faz tudo sem ser o app de
-celular", "pede permissão com opção"). O item **Bots** da lista abre a tela do time no lugar das
-conversas, como as Ideias: à esquerda os bots, os canais e os fluxos, cada grupo com o **+**; à
-direita, o escolhido. Fica em `time.json`, na pasta de dados (os campos que esta versão não
+celular", "pede permissão com opção"). O item **Bots** da lista troca a lista de conversas pela
+**aba dos bots** (dono, 30/11/2026: "os bots têm que estar mais separados das conversas"): os
+bots com o rosto e o estado de cada um (trabalhando, esperando você, com erro, respondeu), os
+canais e os fluxos, cada grupo com o **+**. Clicar num bot abre a conversa dele; num canal ou
+num fluxo, a tela dele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
+bot (nome, instruções, agente, modelo, pasta, reserva, permissão) ficam em **Configurações >
+Bots** (o lápis da aba). Fica em `time.json`, na pasta de dados (os campos que esta versão não
 conhece são regravados como vieram; ilegível, o arquivo é copiado ao lado e o time abre vazio).
 
 Em 13/11/2026 o dono cortou o Mestre, as rotinas e os ajudantes por não usar. Isto traz parte
@@ -2661,19 +2665,26 @@ ele ter montado.
 - **Rosto:** cada bot tem o dele (`src/ui/componentes/rosto.rs`; dono, 30/11/2026: "um rostinho,
   tipo algo bem simples como uns olhos e shaders diferentes e o formato do logo"): o quadrado de
   cantos redondos do botão do logo, com a malha dele numa cor e num desenho que saem do id do bot,
-  e dois olhos. Olha para baixo e aperta os olhos quando trabalha; olha para você quando espera.
+  e dois olhos. Olha para baixo e aperta os olhos quando trabalha; olha para você quando espera;
+  fecha os olhos num traço quando o último turno deu erro.
 - **Permissão:** **Roda sem perguntar** solta o bot (o modo sem perguntas do agente). **Pede
   permissão** pede mesmo com o Vitral inteiro em "Sem perguntar", que é como ele vem de fábrica:
   aí o chat do bot fica em "Aceitar edições" (as edições na pasta passam, o resto pergunta). O
   modo escolhido à mão no chat dele vale por cima. Acordar um bot solto a mando de um chat que
   pergunta (`pedir_ao_bot`, ou citá-lo no canal) pede a sua licença antes (`motor/licenca.rs`).
+- **Montar pela conversa:** `criar_bot` e `criar_fluxo` deixam um chat montar o time a seu pedido
+  ("cria um bot que confere os números", "monta um fluxo que…"). O bot nasce pedindo permissão,
+  sem reserva, na pasta vazia dele ou na do chat que o criou; o fluxo nasce sem hora e não roda
+  sozinho. Soltar um bot, marcar hora e rodar continuam só com você. Há um teto (12 bots, 20
+  fluxos, 8 etapas por fluxo criado assim) e o nome repetido é recusado.
 - **Passar tarefa:** todo chat tem `listar_bots`, `pedir_ao_bot` e `falar_no_canal`. O pedido
   entra na fila do chat do bot como `[de: pedido de …]`, e a resposta final dele volta sozinha
   para quem pediu, como `[de: resposta de …]`. Quem pede a um colega no meio de um trabalho
   (uma etapa, uma fala do canal) fica devendo a resposta desse trabalho até a do colega chegar: o
   que segue para quem pediu a ele é o texto do turno em que ela chega, não o "pedi ao fulano".
   Vale o freio de ciclo dos chats (a sétima mensagem seguida entre os mesmos dois espera você
-  falar), e ele recomeça quando você fala no canal ou roda um fluxo.
+  falar), e ele recomeça quando você fala no canal ou roda um fluxo. Com `espera_resposta` falso,
+  o pedido é um **aviso** (`[de: aviso de …]`): o bot recebe, nada volta e ninguém fica esperando.
 - **Um pedido por turno:** a fila do chat separa as origens (um canal, um fluxo, um pedido): cada
   turno responde a uma só, e as outras esperam a vez.
 - **Reserva:** o agente e o modelo para onde o bot passa quando o plano bate o limite e não há
@@ -2682,17 +2693,23 @@ ele ter montado.
   está nela, com o **Voltar agora**; sozinho, volta ao agente dele depois de 5 h.
 - **Canal:** uma conversa em que você escreve e os bots do canal respondem. Com `@nome` (sem
   ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
-  todos. Cada bot recebe as últimas 8 falas junto, e a resposta final do turno dele entra no
+  todos, ou só para o **líder**, se o canal tem um (o menu Líder da tela): ele responde ou passa
+  a um colega citando-o na resposta, em vez de cada bot gastar um turno com a mesma fala. Cada
+  bot recebe as últimas 8 falas junto, e a resposta final do turno dele entra no
   canal. A fala de um bot só chama outro se o citar. O canal guarda as últimas 400 falas e mostra
   as 120 mais novas, a mais nova em cima.
 - **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o pedido da etapa e o que a
-  anterior devolveu. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
+  anterior devolveu. No pedido, `{{1}}` (ou `{{etapa 1}}`) vira o resultado da etapa 1, para citar
+  qualquer etapa de antes e não só a anterior. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
   o ponto âmbar, e o aviso do sistema sai com a janela em segundo plano). **Rodar agora** começa
   uma passada; **Parar** a encerra (interrompe o bot se ele está na etapa; se a etapa ainda
   esperava na fila dele, só a tira da fila). Com a passada andando, o bot de cada etapa não troca.
   A **hora marcada** roda uma vez por dia, todo dia ou só nos dias úteis, na hora do computador;
   marcada para um momento que hoje já passou, começa no dia seguinte, e a tela diz quando roda.
-  Com o Vitral fechado na hora, roda ao abrir no mesmo dia.
+  Com o Vitral fechado na hora, roda ao abrir no mesmo dia. A passada que falhou ou foi parada
+  ganha o **Continuar da etapa N**: repete só aquela etapa, com o pedido como está agora, e as
+  de antes ficam com o que já devolveram. A tela guarda as últimas 20 **passadas** (quando, como
+  acabou, quanto durou e o começo do resultado) e mostra as 8 mais novas.
 - **O turno que não termina:** o Parar no chat do bot e o processo que cai avisam o canal, a
   etapa e quem pediu ("o turno foi interrompido"); ao abrir o app, a passada que tinha ficado
   "rodando" vira falha, para o Rodar agora e a hora marcada voltarem a valer.
@@ -2701,11 +2718,25 @@ O que liga um turno a quem o pediu é o `de` da entrada da fila ("canal <id> …
 "pedido de …"): no fim do turno, `fim_de_turno_do_time` lê as entradas dele e leva o texto final
 para o canal, para o fluxo ou para o chat que pediu.
 
+**O que veio do estudo do OpenBot (30/11/2026).** O dono pediu "baixa o open bot pra entender
+como ele funciona e fazer melhorias aqui". O código dele (`nightly-labs/openbot`, Electron +
+TypeScript) é PolyForm Noncommercial: só as ideias vieram, nenhuma linha. Entraram o líder do
+canal, o aviso sem resposta, continuar da etapa que falhou, o histórico de passadas, `{{N}}` no
+pedido, criar bot e fluxo pela conversa e o rosto com erro. Ficaram de fora, para ele decidir:
+fluxo em grafo com condição e etapas em paralelo, respostas com campos tipados, gatilho por
+webhook e por intervalo, a hora perdida de dias anteriores virar uma passada ao abrir, lista de
+vários modelos reserva com volta na hora que o provedor informa, memória por bot revisada por um
+modelo barato, e o usuário assumir a aba do navegador para digitar senha. O que o Vitral tem e
+ele não: licença por site no navegador, bloqueio da rede do aparelho e o conteúdo da página
+marcado como não confiável.
+
 **O aceite de ponta a ponta:** `ferramentas/aceite-do-time.sh <binario>` abre o Vitral de verdade
 num compositor sem tela (`cage`), com dados só do teste e o agente de mentira, e confere em um
 minuto e meio o que os testes de unidade não alcançam (não há teste que monte o motor inteiro): o
 fluxo com hora marcada que roda e termina, a passada no meio que vira falha ao abrir, as
-ferramentas do time, a licença do navegador e a do bot solto, e a fala entre bots no canal. A
+ferramentas do time, a licença do navegador e a do bot solto, a fala entre bots no canal, o
+histórico de passadas, o bot e o fluxo criados por um chat, o aviso e a fala sem `@nome` indo só
+para o líder (digitada na janela com o `wtype`; sem ele, essa é pulada). São 17 conferências. A
 tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 
 ## Navegador embutido

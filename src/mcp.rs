@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -268,8 +268,8 @@ fn definicao(nome: &str) -> Option<Value> {
         ),
         "listar_bots" => ferramenta(
             "listar_bots",
-            "Lista o time que o usuário montou no Vitral: os bots (nome, agente, se está livre e o que cada um faz) e os \
-             canais (nome e quem participa).",
+            "Lista o time que o usuário montou no Vitral: os bots (nome, agente, se está livre e o que cada um faz), os \
+             canais (nome, quem participa e o líder) e os fluxos (nome e o bot de cada etapa).",
             json!({}),
             &[],
         ),
@@ -277,10 +277,12 @@ fn definicao(nome: &str) -> Option<Value> {
             "pedir_ao_bot",
             "Passa um pedido a um bot do time (o nome de listar_bots). Ele trabalha no chat dele, e a resposta final \
              dele chega para você como uma mensagem nova: encerre o turno depois de pedir, e responda a quem pediu a \
-             você no turno em que ela chegar. Use quando a tarefa é do papel de outro bot.",
+             você no turno em que ela chegar. Use quando a tarefa é do papel de outro bot. Para só avisar, sem precisar \
+             de resposta, mande com espera_resposta false: nada volta, e você segue o seu trabalho.",
             json!({
                 "bot": { "type": "string", "description": "nome do bot" },
                 "pedido": { "type": "string", "description": "o pedido completo, com todo o contexto (o bot não vê esta conversa)" },
+                "espera_resposta": { "type": "boolean", "description": "false para um aviso: a resposta do bot não volta para você (padrão: true)" },
             }),
             &["bot", "pedido"],
         ),
@@ -293,6 +295,39 @@ fn definicao(nome: &str) -> Option<Value> {
                 "texto": texto_obrigatorio(),
             }),
             &["canal", "texto"],
+        ),
+        "criar_bot" => ferramenta(
+            "criar_bot",
+            "Cria um bot no time do usuário. Só quando o usuário pedir (\"cria um bot que…\", \"monta um time para…\"). \
+             O bot nasce pedindo permissão antes de agir, com o agente padrão; o usuário ajusta o resto nas Configurações.",
+            json!({
+                "nome": { "type": "string", "description": "curto, sem repetir o de outro bot (é por ele que o bot é citado: @nome)" },
+                "instrucoes": { "type": "string", "description": "o papel do bot: o que ele é, como trabalha, o que confere e o que nunca faz" },
+                "nesta_pasta": { "type": "boolean", "description": "true para o bot trabalhar na pasta deste chat; sem isso, numa pasta vazia só dele" },
+            }),
+            &["nome", "instrucoes"],
+        ),
+        "criar_fluxo" => ferramenta(
+            "criar_fluxo",
+            "Cria um fluxo: etapas em sequência, cada uma de um bot (o nome de listar_bots). Só quando o usuário pedir. \
+             Cada etapa recebe o que a anterior devolveu; o pedido pode citar o resultado de qualquer etapa de antes \
+             com {{1}}, {{2}}… O fluxo nasce sem hora marcada e não roda sozinho: quem roda ou marca a hora é o usuário.",
+            json!({
+                "nome": { "type": "string" },
+                "etapas": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "bot": { "type": "string", "description": "nome do bot que faz a etapa" },
+                            "pedido": { "type": "string", "description": "o que o bot faz nesta etapa, completo" },
+                            "aprovar": { "type": "boolean", "description": "true para a etapa esperar o usuário aprovar antes de começar (use antes de publicar, enviar ou apagar algo)" },
+                        },
+                        "required": ["bot", "pedido"],
+                    },
+                },
+            }),
+            &["nome", "etapas"],
         ),
         "navegador_abrir" => ferramenta(
             "navegador_abrir",
@@ -350,7 +385,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

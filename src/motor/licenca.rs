@@ -22,7 +22,7 @@ pub(super) enum AcaoGuardada {
     /// (`None`: o chat roda sem perguntar).
     Navegador { chat: String, ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
     /// `pedir_ao_bot` de um chat que pergunta para um bot que roda sem perguntar.
-    PedirAoBot { chat: String, bot: String, pedido: String, resposta: Sender<Resposta> },
+    PedirAoBot { chat: String, bot: String, pedido: String, espera: bool, resposta: Sender<Resposta> },
     /// `falar_no_canal` de um chat que pergunta, citando um bot que roda sem perguntar.
     FalarNoCanal { chat: String, canal: String, texto: String, resposta: Sender<Resposta> },
 }
@@ -116,9 +116,9 @@ impl Motor {
     /// Roda a ação (já permitida, ou que não precisava perguntar).
     fn fazer(&mut self, acao: AcaoGuardada, cx: &mut Context<Self>) {
         match acao {
-            AcaoGuardada::PedirAoBot { chat, bot, pedido, resposta } => {
+            AcaoGuardada::PedirAoBot { chat, bot, pedido, espera, resposta } => {
                 let feito = match self.chat_mut(&chat).map(Chat::copia_sem_itens) {
-                    Some(chat) => self.pedir_ao_bot(&chat, &bot, pedido, cx),
+                    Some(chat) => self.pedir_ao_bot(&chat, &bot, pedido, espera, cx),
                     None => Resposta::erro("O chat que pediu não existe mais."),
                 };
                 let _ = resposta.try_send(feito);

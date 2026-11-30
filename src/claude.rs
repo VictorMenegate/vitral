@@ -2623,6 +2623,7 @@ fn resumo_do_vitral(nome: &str, entrada: &Value) -> Option<String> {
         "navegador_ler" | "navegador_captura" => campo("site"),
         "pedir_ao_bot" => campo("bot"),
         "falar_no_canal" => campo("canal"),
+        "criar_bot" | "criar_fluxo" => campo("nome"),
         "propor_divisao" => {
             let partes = entrada["partes"].as_array()?;
             let mut projetos: Vec<String> = Vec::new();

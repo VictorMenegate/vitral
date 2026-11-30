@@ -1300,12 +1300,14 @@ impl Janela {
                 let (olhar, estado): (Olhar, SharedString) = match b.chat.as_deref().map(|c| motor.execucao(c)) {
                     Some(Execucao::Rodando { .. }) => (Olhar::Trabalhando, tr!("trabalhando")),
                     Some(Execucao::EsperandoVoce) => (Olhar::EsperandoVoce, tr!("esperando você")),
-                    Some(Execucao::Erro(_)) => (Olhar::Parado, tr!("com erro")),
+                    Some(Execucao::Erro(_)) => (Olhar::ComErro, tr!("com erro")),
+                    // Respondeu e você ainda não leu.
+                    _ if b.chat.as_deref().and_then(|c| motor.chat_gravado(c)).is_some_and(|c| motor.nao_lido(c)) => (Olhar::Parado, tr!("respondeu")),
                     _ => (Olhar::Parado, SharedString::default()),
                 };
                 let aberto = conversa_a_vista && b.chat.is_some() && b.chat == self.selecionado;
                 let (janela, id) = (ctx.janela.clone(), b.id.clone());
-                linha(format!("bot-da-lista-{}", b.id), rosto_do_bot(&b.id, 22., olhar).into_any_element(), b.nome.clone(), estado, olhar == Olhar::EsperandoVoce, aberto)
+                linha(format!("bot-da-lista-{}", b.id), rosto_do_bot(&b.id, 22., olhar).into_any_element(), b.nome.clone(), estado, matches!(olhar, Olhar::EsperandoVoce | Olhar::ComErro), aberto)
                     .on_click(move |_, window, cx| {
                         let _ = janela.update(cx, |this, cx| this.abrir_bot(&id, window, cx));
                     })

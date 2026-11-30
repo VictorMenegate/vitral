@@ -4,8 +4,8 @@
 //! matiz da receita girado) e o desenho dele (outro instante da malha), e no lugar da marca, dois
 //! olhos. Tudo sai do id do bot: o mesmo bot tem sempre o mesmo rosto.
 //!
-//! Os olhos dizem como ele está: parados, olhando para baixo e apertados quando trabalha, e
-//! redondos e para cima quando espera você. O rosto é uma imagem feita uma vez por bot, tamanho e
+//! Os olhos dizem como ele está: parados, olhando para baixo e apertados quando trabalha,
+//! redondos e para cima quando espera você, e fechados num traço quando o turno dele deu erro. O rosto é uma imagem feita uma vez por bot, tamanho e
 //! olhar (`metal::pintar_imagem_guardada`): não anima.
 
 use gpui_kit::*;
@@ -19,6 +19,8 @@ pub enum Olhar {
     Parado,
     Trabalhando,
     EsperandoVoce,
+    /// O último turno dele acabou em erro: os olhos fechados, num traço.
+    ComErro,
 }
 
 /// O que o id do bot decide do rosto dele.
@@ -56,6 +58,7 @@ pub fn pintar_rosto(lado: usize, feicao: &Feicao, olhar: Olhar) -> Vec<u8> {
         Olhar::Parado => (feicao.largura / 2., feicao.altura / 2., 0.48, 0.),
         Olhar::Trabalhando => (feicao.largura / 2., feicao.altura * 0.31, 0.56, 0.03),
         Olhar::EsperandoVoce => (feicao.largura * 0.62, feicao.largura * 0.74, 0.44, 0.),
+        Olhar::ComErro => (feicao.largura * 0.66, feicao.largura * 0.17, 0.52, 0.),
     };
     let (meia_largura, meia_altura) = (meia_largura * l, meia_altura * l);
     for centro_x in [0.5 - feicao.afastamento + de_lado, 0.5 + feicao.afastamento + de_lado] {
@@ -122,21 +125,25 @@ mod testes {
         let trabalhando = pintar_rosto(lado, &a, Olhar::Trabalhando);
         assert!(ponto(&trabalhando, lado, 0.5 - a.afastamento, 0.48 - a.altura * 0.4).0 < 215);
         assert!(trabalhando != rosto_a && pintar_rosto(lado, &a, Olhar::EsperandoVoce) != rosto_a);
+        // Com erro, os olhos fecham num traço: claro no meio do olho, a malha logo acima e abaixo.
+        let fechado = pintar_rosto(lado, &a, Olhar::ComErro);
+        assert!(ponto(&fechado, lado, 0.5 - a.afastamento, 0.52).0 > 235);
+        assert!(ponto(&fechado, lado, 0.5 - a.afastamento, 0.52 - a.altura * 0.45).0 < 215 && ponto(&fechado, lado, 0.5 - a.afastamento, 0.52 + a.altura * 0.45).0 < 215);
     }
 
     /// Grava uma folha de rostos num PNG para olhar: `VITRAL_ROSTOS=/tmp/rostos.png cargo test
-    /// rostos_em_png -- --ignored`. Seis bots, os três olhares de cada um.
+    /// rostos_em_png -- --ignored`. Seis bots, os quatro olhares de cada um.
     #[test]
     #[ignore]
     fn rostos_em_png() {
         let Ok(destino) = std::env::var("VITRAL_ROSTOS") else { return };
         let (lado, vao) = (96usize, 16usize);
         let sementes = ["botlev0001", "botred0002", "a1b2c3d4e5", "revisor", "0f9e8d7c6b", "testador-de-tela"];
-        let (largura, altura) = (sementes.len() * (lado + vao) + vao, 3 * (lado + vao) + vao);
+        let (largura, altura) = (sementes.len() * (lado + vao) + vao, 4 * (lado + vao) + vao);
         let mut rgba = vec![20u8; largura * altura * 4];
         rgba.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[13, 14, 20, 255]));
         for (coluna, semente) in sementes.iter().enumerate() {
-            for (linha, olhar) in [Olhar::Parado, Olhar::Trabalhando, Olhar::EsperandoVoce].into_iter().enumerate() {
+            for (linha, olhar) in [Olhar::Parado, Olhar::Trabalhando, Olhar::EsperandoVoce, Olhar::ComErro].into_iter().enumerate() {
                 let rosto = pintar_rosto(lado, &feicao(semente), olhar);
                 for (i, p) in rosto.chunks_exact(4).enumerate() {
                     let (x, y) = (vao + coluna * (lado + vao) + i % lado, vao + linha * (lado + vao) + i / lado);

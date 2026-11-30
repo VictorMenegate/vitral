@@ -88,14 +88,15 @@ como uma mensagem [de: resposta de …], e é a sua resposta DESSE turno que seg
         "\n\nComo o trabalho chega: [de: pedido de …] é um pedido de outro chat, e a sua resposta final volta sozinha para \
 quem pediu; [de: canal …] é uma fala num canal, e a sua resposta final vai para o canal; [de: fluxo …] é uma etapa \
 de um fluxo, e a sua resposta final é o resultado da etapa. Nos três casos, não mande a resposta por outra \
-ferramenta: termine o turno com ela.",
+ferramenta: termine o turno com ela. [de: aviso de …] é só para você saber ou fazer: a sua resposta não volta para \
+ninguém, então não responda nem agradeça por outra ferramenta.",
     );
     texto
 }
 
 /// O que os outros chats recebem quando há um time: que ele existe e como pedir a um bot.
 pub fn do_time(nomes: &str) -> String {
-    format!("O usuário montou um time de bots no Vitral: {nomes}. Se ele pedir, pedir_ao_bot passa um pedido a um deles (listar_bots diz o que cada um faz; a resposta volta como uma mensagem [de: resposta de …]).")
+    format!("O usuário montou um time de bots no Vitral: {nomes}. Se ele pedir, pedir_ao_bot passa um pedido a um deles (listar_bots diz o que cada um faz; a resposta volta como uma mensagem [de: resposta de …]). Se ele pedir para montar um bot ou um fluxo, criar_bot e criar_fluxo fazem isso.")
 }
 
 /// "Nenhuma", ou o começo do texto entre aspas e o tamanho: o que a linha das Configurações diz.
