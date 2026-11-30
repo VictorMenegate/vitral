@@ -1,6 +1,6 @@
 # Vitral: uma ADE de código aberto para agentes de IA que programam
 
-> English: [README.md](README.md) · Manual: [Português](LEIA-ME.md), [English](docs/MANUAL.en.md)
+> English: [README.md](README.md) · Español: [README.es.md](README.es.md) · Manual: [Português](LEIA-ME.md), [English](docs/MANUAL.en.md)
 
 **O Vitral é uma ADE, um Ambiente de Desenvolvimento Agêntico** (Agentic Development Environment).
 É um app de desktop feito em volta dos agentes de IA que programam, e não em volta de um editor de
