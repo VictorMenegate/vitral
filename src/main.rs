@@ -166,6 +166,9 @@ fn main() {
             // Procura versão nova em segundo plano; na versão instalada, o reinício vai para o link `atual`.
             atualizacao::iniciar(aviso, dados.pasta.clone(), cx);
             let motor = cx.new(|cx| motor::Motor::new(dados, aberto, cx));
+            // A língua da interface, antes da primeira janela: o que ela monta já na abertura (os
+            // campos da tela que a abertura pede, com o texto de dica deles) sai na língua certa.
+            i18n::definir(i18n::da_configuracao(&motor.read(cx).config.lingua));
             // As cores escolhidas na Aparência, antes da primeira janela.
             if tema::definir_paleta(&motor.read(cx).config.paleta) {
                 tema::reaplicar_cores(cx);

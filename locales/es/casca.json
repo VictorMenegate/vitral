@@ -521,11 +521,19 @@
  "{quantas} etapas rodando juntas": "{quantas} etapas corriendo juntas",
  "Só se": "Solo si",
  "Campos": "Campos",
- "aprovado = sim": "aprovado = sim",
- "aprovado: sim/não, total: número": "aprovado: sim/não, total: número",
+ "aprovado = sim": "aprobado = sí",
+ "aprovado: sim/não, total: número": "aprobado: sí/no, total: número",
  "Adicionar reserva": "Agregar reserva",
  "O que o {agente} usa sem escolher": "Lo que {agente} usa si no eliges",
  "Escolhido antes": "Elegido antes",
  "Quando o plano bate o limite, o bot passa para a próxima da lista e repete o turno.": "Cuando el plan llega al límite, el bot pasa a la siguiente de la lista y repite el turno.",
- "A IA nova vale no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "La IA nueva vale en el próximo turno del bot. Cambiar la carpeta abre un chat nuevo para él."
+ "A IA nova vale no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "La IA nueva vale en el próximo turno del bot. Cambiar la carpeta abre un chat nuevo para él.",
+ "o nome de campo \"{nome}\" tem de ser uma palavra só": "el nombre de campo \"{nome}\" tiene que ser una sola palabra",
+ "o campo \"{nome}\" está repetido": "el campo \"{nome}\" está repetido",
+ "o tipo de \"{nome}\" é texto, número, sim/não ou as opções separadas por |": "el tipo de \"{nome}\" es texto, número, sí/no o las opciones separadas por |",
+ "a condição é \"campo = valor\" (ou !=, >, <, >=, <=, contém, não contém)": "la condición es \"campo = valor\" (o !=, >, <, >=, <=, contiene, no contiene)",
+ "a condição é \"campo = valor\"": "la condición es \"campo = valor\"",
+ "Etapa {n}: {erro}": "Etapa {n}: {erro}",
+ "sim": "sí",
+ "não": "no"
 }

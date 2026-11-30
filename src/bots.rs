@@ -358,7 +358,7 @@ impl Fluxo {
     pub fn erro_de_escrita(&self) -> Option<String> {
         self.etapas.iter().enumerate().find_map(|(n, e)| {
             let erro = ler_campos(&e.campos).err().or_else(|| if e.se.trim().is_empty() { None } else { ler_condicao(&e.se).err() })?;
-            Some(format!("Etapa {}: {erro}", n + 1))
+            Some(crate::tr!("Etapa {n}: {erro}", n = n + 1, erro = erro).to_string())
         })
     }
 
@@ -555,18 +555,20 @@ pub fn ler_campos(texto: &str) -> Result<Vec<(String, Tipo)>, String> {
         let (nome, tipo) = parte.split_once(':').unwrap_or((parte, "texto"));
         let nome = nome.trim().to_lowercase();
         if nome.is_empty() || !nome.chars().all(|c| c.is_alphanumeric() || c == '_') || nome.chars().all(|c| c.is_ascii_digit()) {
-            return Err(format!("o nome de campo \"{nome}\" tem de ser uma palavra só"));
+            return Err(crate::tr!("o nome de campo \"{nome}\" tem de ser uma palavra só", nome = nome).to_string());
         }
         if campos.iter().any(|(n, _)| *n == nome) {
-            return Err(format!("o campo \"{nome}\" está repetido"));
+            return Err(crate::tr!("o campo \"{nome}\" está repetido", nome = nome).to_string());
         }
         let tipo = tipo.trim();
+        // Os nomes dos tipos nas três línguas da interface: quem vê a tela em inglês escreve
+        // "number" e "yes/no".
         let tipo = match chave_do_nome(tipo).as_str() {
-            "" | "texto" => Tipo::Texto,
-            "numero" => Tipo::Numero,
-            "simnao" | "simounao" => Tipo::SimNao,
+            "" | "texto" | "text" => Tipo::Texto,
+            "numero" | "number" => Tipo::Numero,
+            "simnao" | "simounao" | "yesno" | "yesorno" | "sino" => Tipo::SimNao,
             _ if tipo.contains('|') => Tipo::Opcao(tipo.split('|').map(|o| o.trim().to_lowercase()).filter(|o| !o.is_empty()).collect()),
-            _ => return Err(format!("o tipo de \"{nome}\" é texto, número, sim/não ou as opções separadas por |")),
+            _ => return Err(crate::tr!("o tipo de \"{nome}\" é texto, número, sim/não ou as opções separadas por |", nome = nome).to_string()),
         };
         campos.push((nome, tipo));
     }
@@ -581,7 +583,7 @@ pub fn campos_no_pedido(campos: &[(String, Tipo)]) -> String {
 
 fn sim_ou_nao(texto: &str) -> Option<bool> {
     match chave_do_nome(texto).as_str() {
-        "sim" | "true" | "s" | "yes" => Some(true),
+        "sim" | "true" | "s" | "yes" | "y" | "si" => Some(true),
         "nao" | "false" | "n" | "no" => Some(false),
         _ => None,
     }
@@ -636,8 +638,14 @@ fn campo_escrito(valor: &Value) -> String {
 }
 
 /// Os campos que uma etapa devolveu, numa linha: "aprovado: sim · total: 7".
+/// Na língua da interface: é o que a tela mostra embaixo da etapa.
 pub fn campos_escritos(campos: &Map<String, Value>) -> String {
-    campos.iter().map(|(nome, valor)| format!("{nome}: {}", uma_linha(&campo_escrito(valor), 60))).collect::<Vec<_>>().join(" · ")
+    let escrito = |valor: &Value| match valor {
+        Value::Bool(true) => crate::tr!("sim").to_string(),
+        Value::Bool(false) => crate::tr!("não").to_string(),
+        outro => campo_escrito(outro),
+    };
+    campos.iter().map(|(nome, valor)| format!("{nome}: {}", uma_linha(&escrito(valor), 60))).collect::<Vec<_>>().join(" · ")
 }
 
 /// O que uma referência do pedido ou da condição vale nesta passada: "2" é o texto da etapa 2,
@@ -660,17 +668,17 @@ pub fn valor_da_referencia(referencia: &str, corrida: &Corrida) -> Option<String
 }
 
 /// Os operadores de uma condição, na ordem em que são procurados (o "!=" antes do "=").
-const OPERADORES: &[&str] = &[" não contém ", " nao contem ", " contém ", " contem ", "!=", ">=", "<=", "=", ">", "<"];
+const OPERADORES: &[&str] = &[" não contém ", " nao contem ", " not contains ", " no contiene ", " contém ", " contem ", " contains ", " contiene ", "!=", ">=", "<=", "=", ">", "<"];
 
 /// Uma condição escrita ("aprovado = sim") em referência, operador e valor.
 pub fn ler_condicao(se: &str) -> Result<(String, &'static str, String), String> {
     let se = se.trim();
     let baixo = se.to_lowercase();
-    let (onde, operador) = OPERADORES.iter().filter_map(|o| baixo.find(o).map(|onde| (onde, *o))).min_by_key(|(onde, o)| (*onde, std::cmp::Reverse(o.len()))).ok_or("a condição é \"campo = valor\" (ou !=, >, <, >=, <=, contém, não contém)")?;
+    let (onde, operador) = OPERADORES.iter().filter_map(|o| baixo.find(o).map(|onde| (onde, *o))).min_by_key(|(onde, o)| (*onde, std::cmp::Reverse(o.len()))).ok_or_else(|| crate::tr!("a condição é \"campo = valor\" (ou !=, >, <, >=, <=, contém, não contém)").to_string())?;
     // O `baixo` pode ter mais bytes que o original (maiúscula acentuada): o corte é feito nele.
     let (referencia, valor) = (baixo[..onde].trim().to_string(), baixo[onde + operador.len()..].trim().trim_matches('"').to_string());
     if referencia.is_empty() || valor.is_empty() {
-        return Err("a condição é \"campo = valor\"".into());
+        return Err(crate::tr!("a condição é \"campo = valor\"").to_string());
     }
     Ok((referencia, operador.trim(), valor))
 }
@@ -693,8 +701,8 @@ pub fn vale(se: &str, corrida: &Corrida) -> Result<bool, String> {
     Ok(match operador {
         "=" => iguais,
         "!=" => !iguais,
-        "contém" | "contem" => chave_do_nome(&a).contains(&chave_do_nome(&b)),
-        "não contém" | "nao contem" => !chave_do_nome(&a).contains(&chave_do_nome(&b)),
+        "contém" | "contem" | "contains" | "contiene" => chave_do_nome(&a).contains(&chave_do_nome(&b)),
+        "não contém" | "nao contem" | "not contains" | "no contiene" => !chave_do_nome(&a).contains(&chave_do_nome(&b)),
         comparar => {
             let (x, y) = numeros.ok_or_else(|| format!("a condição compara \"{referencia}\" com um número, e ela vale \"{}\"", uma_linha(&achado, 40)))?;
             match comparar {
@@ -956,6 +964,8 @@ mod testes {
         let campos = ler_campos("Aprovado: sim/não, total: número; tipo: troca|defeito, obs").unwrap();
         assert_eq!(campos, [("aprovado".to_string(), Tipo::SimNao), ("total".into(), Tipo::Numero), ("tipo".into(), Tipo::Opcao(vec!["troca".into(), "defeito".into()])), ("obs".into(), Tipo::Texto)]);
         assert!(ler_campos("").unwrap().is_empty());
+        // Os tipos em inglês e em espanhol, como quem vê a tela nessas línguas escreve.
+        assert_eq!(ler_campos("ok: yes/no, total: number, nota: text, listo: sí/no").unwrap(), [("ok".to_string(), Tipo::SimNao), ("total".into(), Tipo::Numero), ("nota".into(), Tipo::Texto), ("listo".into(), Tipo::SimNao)]);
         assert!(ler_campos("dois nomes: texto").is_err() && ler_campos("a, a").is_err() && ler_campos("a: data").is_err() && ler_campos("1: texto").is_err());
         let dados = |json: &str| serde_json::from_str::<Map<String, Value>>(json).unwrap();
         let certos = validar_campos(&campos, &dados(r#"{"aprovado": "Sim", "Total": "12,5", "tipo": "Defeito", "obs": " ok ", "a_mais": 1}"#)).unwrap();
@@ -977,6 +987,7 @@ mod testes {
         assert!(sim("") && sim("aprovado = sim") && !sim("aprovado = não") && sim("Aprovado != NÃO"));
         // Só o nome é o da etapa mais recente; com o número, o daquela etapa.
         assert!(sim("total < 100") && sim("1.total > 100") && sim("1.total >= 120") && !sim("2.total <= 79.5"));
+        assert!(sim("aprovado = yes") && sim("1 contains urgente") && sim("1 not contains cancelado") && sim("1 contiene urgente"));
         assert!(sim("tipo = Troca") && sim("1 contém urgente") && sim("1 não contém cancelado") && sim("entrada = loja") && sim("2 = \"ok\""));
         assert!(vale("sumiu = 1", &corrida).unwrap_err().contains("nenhuma etapa anterior"));
         assert!(vale("tipo > 3", &corrida).unwrap_err().contains("número"));
