@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -311,7 +311,9 @@ fn definicao(nome: &str) -> Option<Value> {
             "criar_fluxo",
             "Cria um fluxo: etapas em sequência, cada uma de um bot (o nome de listar_bots). Só quando o usuário pedir. \
              Cada etapa recebe o que a anterior devolveu; o pedido pode citar o resultado de qualquer etapa de antes \
-             com {{1}}, {{2}}… O fluxo nasce sem hora marcada e não roda sozinho: quem roda ou marca a hora é o usuário.",
+             com {{1}}, {{2}}… (e um campo com {{2.total}}). Etapas com junto rodam ao mesmo tempo que a anterior; \
+             com se, só rodam quando a condição vale. O fluxo nasce sem hora marcada e não roda sozinho: quem roda ou \
+             marca a hora é o usuário.",
             json!({
                 "nome": { "type": "string" },
                 "etapas": {
@@ -322,12 +324,37 @@ fn definicao(nome: &str) -> Option<Value> {
                             "bot": { "type": "string", "description": "nome do bot que faz a etapa" },
                             "pedido": { "type": "string", "description": "o que o bot faz nesta etapa, completo" },
                             "aprovar": { "type": "boolean", "description": "true para a etapa esperar o usuário aprovar antes de começar (use antes de publicar, enviar ou apagar algo)" },
+                            "junto": { "type": "boolean", "description": "true para rodar ao mesmo tempo que a etapa anterior (a etapa depois do grupo espera todas)" },
+                            "campos": { "type": "string", "description": "os campos que a resposta desta etapa tem de trazer, além do texto: \"aprovado: sim/não, total: número, tipo: troca|defeito, obs\"" },
+                            "se": { "type": "string", "description": "condição para a etapa rodar, sobre campos de etapas de antes: \"aprovado = sim\", \"2.total > 100\", \"1 contém urgente\" (=, !=, >, <, >=, <=, contém, não contém); senão ela é pulada" },
                         },
                         "required": ["bot", "pedido"],
                     },
                 },
             }),
             &["nome", "etapas"],
+        ),
+        "responder_etapa" => ferramenta(
+            "responder_etapa",
+            "Entrega os campos que a etapa de fluxo em que você está pede (o pedido da etapa diz quais). São conferidos na \
+             hora; se voltarem recusados, conserte e chame de novo. Depois termine o turno com o resultado em texto.",
+            json!({
+                "campos": { "type": "object", "description": "{\"nome do campo\": valor}: sim/não como true ou false, número como número" },
+            }),
+            &["campos"],
+        ),
+        "lembrar" => ferramenta(
+            "lembrar",
+            "Só para bots do time: guarda uma lembrança na sua memória de bot, que volta no seu prompt nas próximas \
+             conversas. Uma frase por lembrança: uma preferência do usuário, um fato do trabalho, um erro a não repetir.",
+            json!({ "texto": texto_obrigatorio() }),
+            &["texto"],
+        ),
+        "esquecer" => ferramenta(
+            "esquecer",
+            "Só para bots do time: tira uma lembrança da sua memória de bot, pelo número dela ou por um trecho que só ela tem.",
+            json!({ "qual": { "type": "string", "description": "o número da lembrança ou um trecho dela" } }),
+            &["qual"],
         ),
         "navegador_abrir" => ferramenta(
             "navegador_abrir",
@@ -396,7 +423,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

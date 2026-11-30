@@ -2714,6 +2714,28 @@ ele ter montado.
   ganha o **Continuar da etapa N**: repete só aquela etapa, com o pedido como está agora, e as
   de antes ficam com o que já devolveram. A tela guarda as últimas 20 **passadas** (quando, como
   acabou, quanto durou e o começo do resultado) e mostra as 8 mais novas.
+- **Etapas juntas, condição e campos** (30/11/2026, o que ficou de fora do estudo do OpenBot):
+  **Junto com a anterior** põe a etapa para rodar ao mesmo tempo que a de antes; as seguidas
+  assim formam um grupo, a etapa depois dele espera todas e recebe o que cada uma devolveu. A
+  aprovação de um grupo é a da primeira etapa dele. **Campos** ("urgente: sim/não, total:
+  número, tipo: troca|defeito, obs") são o que a resposta da etapa tem de trazer além do texto:
+  o pedido diz quais, o bot os entrega por `responder_etapa`, o Vitral confere na hora (o tipo
+  errado volta para ele consertar) e a etapa que termina sem eles faz o fluxo falhar. **Só se**
+  ("urgente = sim", "2.total > 100", "1 contém urgente"; =, !=, >, <, >=, <=, contém, não
+  contém) é conferido pelo Vitral, sem modelo, antes de a etapa começar: a que não vale é
+  pulada. No pedido, `{{2.total}}` e `{{total}}` viram o campo, e `{{entrada}}` o que o gatilho
+  passou. A condição ou os campos mal escritos aparecem em vermelho e o fluxo não roda. É uma
+  lista com ramos, não um grafo: não há laço nem editor de nós.
+- **Mais gatilhos:** **A cada** roda o fluxo de tanto em tanto tempo (de 5 min a uma semana); a
+  primeira passada é um intervalo depois de ligar. A hora de um dia anterior que passou em branco
+  com o Vitral fechado vira UMA passada ao abrir, por mais dias que tenham sido (a de hoje
+  continua valendo). E `vitral --fluxo <nome> [entrada]` roda o fluxo no app aberto, de um
+  script, do cron ou de outro programa: é o lugar do webhook do OpenBot sem abrir porta, pelo
+  mesmo canal com senha que o `vitral <pasta>` usa. O que não roda vira um aviso na janela.
+- **Memória do bot:** cada bot tem a dele (até 8000 letras), que vai no prompt de sistema do chat
+  dele. Ele guarda com `lembrar` e tira com `esquecer`; a cada 10 turnos, com ele livre, recebe
+  o pedido de rever a memória das últimas conversas. Você lê e corrige em Configurações > Bots
+  (uma lembrança por linha).
 - **O turno que não termina:** o Parar no chat do bot e o processo que cai avisam o canal, a
   etapa e quem pediu ("o turno foi interrompido"); ao abrir o app, a passada que tinha ficado
   "rodando" vira falha, para o Rodar agora e a hora marcada voltarem a valer.
@@ -2728,10 +2750,12 @@ TypeScript) é PolyForm Noncommercial: só as ideias vieram, nenhuma linha. Entr
 canal, o aviso sem resposta, continuar da etapa que falhou, o histórico de passadas, `{{N}}` no
 pedido, criar bot e fluxo pela conversa e o rosto com erro; depois, a pedido dele ("pode fazer o
 5 e o 3"), várias reservas em ordem com a volta na hora que o provedor informa e você assumir a
-página do navegador. Ficaram de fora, para ele decidir: fluxo em grafo com condição e etapas em
-paralelo, respostas com campos tipados, gatilho por webhook e por intervalo, a hora perdida de
-dias anteriores virar uma passada ao abrir, e memória por bot revisada por um modelo barato. O que o Vitral tem e
-ele não: licença por site no navegador, bloqueio da rede do aparelho e o conteúdo da página
+página do navegador; e, no fim ("pode fazer o resto que ficou de fora"), etapas juntas,
+condição, campos, intervalo, a hora perdida, o gatilho por comando e a memória do bot. Ficou
+diferente do OpenBot de propósito: o fluxo é uma lista com ramos, não um grafo desenhado; o
+webhook virou `vitral --fluxo` (sem porta aberta); a memória é revista pelo próprio bot no
+modelo dele, não por um modelo barato à parte. O que o Vitral tem e ele não: licença por site
+no navegador, bloqueio da rede do aparelho e o conteúdo da página
 marcado como não confiável.
 
 **O aceite de ponta a ponta:** `ferramentas/aceite-do-time.sh <binario>` abre o Vitral de verdade
@@ -2742,7 +2766,8 @@ ferramentas do time, a licença do navegador e a do bot solto, a fala entre bots
 histórico de passadas, o bot e o fluxo criados por um chat, o aviso e a fala sem `@nome` indo só
 para o líder (digitada na janela com o `wtype`; sem ele, essa é pulada), e o pedido de ajuda no
 navegador (recusado sem página; com uma página servida pelo próprio roteiro, o chat fica
-esperando você). São 19 conferências. A
+esperando você), as etapas juntas com campos e condição, o `vitral --fluxo` com entrada e a
+memória do bot. São 27 conferências. A
 tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 
 ## Navegador embutido

@@ -18,6 +18,11 @@
 #  11. navegador_pedir_ajuda: sem página aberta é recusado; com uma página (servida daqui mesmo),
 #      o chat fica esperando você e o navegador vem para a frente (pulada sem navegador na
 #      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim).
+#  12. o fluxo com etapas juntas, campos e condição: as duas juntas rodam ao mesmo tempo, os
+#      campos entregues por responder_etapa são conferidos, a etapa cuja condição não vale é
+#      pulada e a que vale roda; a etapa que pede campos e não os entrega faz o fluxo falhar;
+#  13. `vitral --fluxo <nome> <entrada>` roda o fluxo no app aberto, com a entrada no pedido;
+#  14. lembrar e esquecer mexem na memória do bot.
 #
 # Uso: ferramentas/aceite-do-time.sh <binario do vitral>   (precisa do cage, do curl e do python3)
 # Sai com 0 se tudo passou. Leva um minuto e meio.
@@ -37,6 +42,13 @@ time = {
     "fluxos": [
         {"id": "flurel0001", "nome": "Relatório", "com_hora": True, "horario": {"hora": 0, "minuto": 0},
          "etapas": [{"bot": "botlev0001", "pedido": "Levanta os números."}, {"bot": "botred0002", "pedido": "Escreve o resumo."}]},
+        {"id": "flutria003", "nome": "Triagem", "etapas": [
+            {"bot": "botlev0001", "pedido": "Levanta. [demora]", "campos": "urgente: sim/não, total: número"},
+            {"bot": "botred0002", "pedido": "Confere. [demora]", "junto": True},
+            {"bot": "botred0002", "pedido": "Avisa a equipe.", "se": "urgente = sim"},
+            {"bot": "botlev0001", "pedido": "Arquiva {{1.total}}.", "se": "total > 100"}]},
+        {"id": "flusemc004", "nome": "Sem campos", "etapas": [{"bot": "botred0002", "pedido": "Responde.", "campos": "ok: sim/não"}]},
+        {"id": "flucmd0005", "nome": "Pelo comando", "etapas": [{"bot": "botred0002", "pedido": "Trata {{entrada}}."}]},
         {"id": "flumeio002", "nome": "No meio", "etapas": [{"bot": "botlev0001", "pedido": "Confere."}],
          "corrida": {"etapa": 0, "estado": "rodando", "saidas": [], "comecou_em": 1}},
     ],
@@ -57,6 +69,9 @@ export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache X
 export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1 VITRAL_TELA=bots:canal
 cd "$RAIZ" && exec "$BIN" > "$T/app.log" 2>&1
 ABRIR
+# O mesmo ambiente, para a segunda chamada do vitral (o gatilho `--fluxo`) achar o app aberto.
+# (O abrir.sh já tem os caminhos escritos por extenso: troca-se só o fim da linha do exec.)
+sed -e 's|^\(cd .* exec [^>]*\) > .*$|\1 "$@"|' -e '/^echo .*wayland"$/d' "$T/abrir.sh" > "$T/comando.sh" && chmod +x "$T/comando.sh"
 chmod +x "$T/abrir.sh"
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 XDG_RUNTIME_DIR=/run/user/$(id -u) cage -- "$T/abrir.sh" >"$T/cage.log" 2>&1 &
 CAGE=$!
@@ -166,6 +181,41 @@ confere("o fluxo com um bot que não existe é recusado", bool(sem_bot) and sem_
 # 9: o aviso.
 aviso = texto(chamar(solto, "pedir_ao_bot", {"bot": "Conferente", "pedido": "Só para saber: saiu a versão.", "espera_resposta": False}, 10))
 confere("o aviso é entregue e nada volta", "Aviso entregue" in aviso, aviso)
+
+# 12: juntas, campos e condição. O Rodar agora é da tela; aqui a passada começa pelo comando.
+def comando(*argumentos):
+    return subprocess.run([t + "/comando.sh", *argumentos], capture_output=True, text=True, timeout=30, env=dict(os.environ, WAYLAND_DISPLAY=os.path.basename(open(t + "/wayland").read().strip())))
+corrida = lambda nome: fluxo(nome).get("corrida") or {}
+comando("--fluxo", "Triagem")
+espera(lambda: sorted(corrida("Triagem").get("pendentes", [])) == [0, 1], 20)
+confere("as duas etapas marcadas rodam juntas", sorted(corrida("Triagem").get("pendentes", [])) == [0, 1], corrida("Triagem"))
+recusa = chamar(pergunta, "responder_etapa", {"campos": {"urgente": "talvez", "total": 7}}, 10)
+confere("o campo de tipo errado é recusado na hora", bool(recusa) and recusa.get("isError") is True and "sim ou não" in texto(recusa), recusa)
+aceito = texto(chamar(pergunta, "responder_etapa", {"campos": {"urgente": "sim", "total": 7}}, 10))
+espera(lambda: corrida("Triagem").get("campos", {}).get("0"), 10)  # o time vai ao disco na passada seguinte
+confere("os campos certos são guardados", "guardados" in aceito and corrida("Triagem").get("campos", {}).get("0") == {"urgente": True, "total": 7.0}, [aceito, corrida("Triagem").get("campos")])
+espera(lambda: estado("Triagem") == "feita", 60)
+c = corrida("Triagem")
+confere("a etapa cuja condição vale roda e a outra é pulada", estado("Triagem") == "feita" and c.get("puladas") == [3] and len(c.get("saidas", [])) == 4 and c["saidas"][2] and not c["saidas"][3], c)
+comando("--fluxo", "Sem campos")
+espera(lambda: isinstance(estado("Sem campos"), dict), 30)
+confere("a etapa que pede campos e não os entrega faz o fluxo falhar", isinstance(estado("Sem campos"), dict) and "responder_etapa" in estado("Sem campos").get("falhou", ""), estado("Sem campos"))
+
+# 13: o gatilho de fora, com a entrada.
+saiu = comando("--fluxo", "pelo comando", "pedido 42")
+espera(lambda: estado("Pelo comando") == "feita", 40)
+c = corrida("Pelo comando")
+# (O agente de mentira só anota o fim da mensagem: o pedido com a entrada se confere no chat do bot.)
+import glob
+no_pedido = any("Trata pedido 42." in open(a, encoding="utf-8").read() for a in glob.glob(t + "/data/vitral/chats/*.json"))
+confere("vitral --fluxo roda o fluxo no app aberto, com a entrada", estado("Pelo comando") == "feita" and c.get("entrada") == "pedido 42" and no_pedido, [saiu.returncode, saiu.stderr[-200:], c.get("entrada"), no_pedido])
+
+# 14: a memória do bot.
+guardou = texto(chamar(solto, "lembrar", {"texto": "O dono quer respostas curtas."}, 10))
+memoria = lambda: next((b.get("memoria", []) for b in o_time().get("bots", []) if b["nome"] == "Redator"), None)
+confere("lembrar guarda na memória do bot", "Guardado" in guardou and memoria() == ["O dono quer respostas curtas."], [guardou, memoria()])
+saiu_da_memoria = texto(chamar(solto, "esquecer", {"qual": "respostas curtas"}, 10))
+confere("esquecer tira a lembrança", "Saiu" in saiu_da_memoria and memoria() == [], [saiu_da_memoria, memoria()])
 
 # 11: a ajuda no navegador. Fica por último: deixa o chat do Redator esperando você.
 sem_pagina = chamar(solto, "navegador_pedir_ajuda", {"motivo": "entrar com a sua conta"}, 10)

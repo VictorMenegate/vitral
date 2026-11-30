@@ -23,7 +23,7 @@
 //!   está na reserva, e volta ao agente dele depois de `VOLTA_DA_RESERVA`.
 
 use super::*;
-use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Horario, Time, citados, nota_do_lider, pedido_da_etapa, pedido_do_canal, uma_linha};
+use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Horario, INTERVALO_MINIMO, Time, chave_do_nome, citados, ler_campos, nota_do_lider, pedido_da_etapa, pedido_do_canal, uma_linha, validar_campos, vale};
 
 /// O modo de permissão de um bot solto.
 const SEM_PERGUNTAR: &str = "bypassPermissions";
@@ -37,12 +37,16 @@ const FOLGA_DA_VOLTA: u64 = 60;
 const BOTS_PELA_CONVERSA: usize = 12;
 const FLUXOS_PELA_CONVERSA: usize = 20;
 const ETAPAS_PELA_CONVERSA: usize = 8;
+/// De quantos em quantos turnos o chat de um bot é chamado a rever a memória dele.
+const REVER_A_MEMORIA_A_CADA: u32 = 10;
 
 /// De quem é a entrada, pelo `de` dela.
 #[derive(Debug, PartialEq)]
 enum Origem<'a> {
     Canal(&'a str),
-    Fluxo(&'a str),
+    /// O fluxo e a etapa dele (0 é a primeira; `None` nas entradas de antes de as etapas
+    /// rodarem juntas).
+    Fluxo(&'a str, Option<usize>),
     /// O pedido de outro chat a um bot (`pedir_ao_bot`): a resposta volta para quem pediu.
     Pedido,
 }
@@ -52,7 +56,10 @@ fn origem_da_entrada(de: &str) -> Option<Origem<'_>> {
         return resto.split_whitespace().next().map(Origem::Canal);
     }
     if let Some(resto) = de.strip_prefix("fluxo ") {
-        return resto.split_whitespace().next().map(Origem::Fluxo);
+        let mut palavras = resto.split_whitespace();
+        let id = palavras.next()?;
+        let etapa = (palavras.next() == Some("etapa")).then(|| palavras.next()?.parse::<usize>().ok()?.checked_sub(1)).flatten();
+        return Some(Origem::Fluxo(id, etapa));
     }
     de.starts_with("pedido ").then_some(Origem::Pedido)
 }
@@ -182,9 +189,10 @@ impl Motor {
             canal.lider.take_if(|l| l.as_str() == id);
         }
         for fluxo in &mut self.time.fluxos {
-            let na_etapa = fluxo.corrida.as_ref().filter(|c| c.viva()).and_then(|c| fluxo.etapas.get(c.etapa)).is_some_and(|e| e.bot == id);
+            let na_etapa = fluxo.corrida.as_ref().filter(|c| c.viva()).is_some_and(|c| fluxo.grupo(c.etapa).any(|n| fluxo.etapas[n].bot == id));
             if na_etapa && let Some(c) = fluxo.corrida.as_mut() {
                 c.estado = EstadoDaCorrida::Falhou("o bot da etapa foi apagado".into());
+                c.pendentes.clear();
                 fluxo.guardar_passada(agora());
             }
         }
@@ -298,7 +306,7 @@ impl Motor {
                         resumo => format!("- {}: {resumo}", b.nome),
                     })
                     .collect();
-                crate::prompts::do_bot(&bot.nome, &bot.instrucoes, &colegas.join("\n"))
+                crate::prompts::do_bot(&bot.nome, &bot.instrucoes, &colegas.join("\n"), &bot.memoria_escrita())
             }
             None => crate::prompts::do_time(&self.time.bots.iter().map(|b| b.nome.as_str()).collect::<Vec<_>>().join(", ")),
         })
@@ -330,6 +338,8 @@ impl Motor {
                 self.pedir_ao_bot(chat, &texto("bot"), texto("pedido"), espera, cx)
             }
             "criar_bot" => self.criar_bot_pela_conversa(chat, &texto("nome"), texto("instrucoes"), a["nesta_pasta"].as_bool().unwrap_or(false), cx),
+            "responder_etapa" => self.responder_etapa(chat, &a["campos"], cx),
+            "lembrar" | "esquecer" => self.memoria_do_bot(chat, &chamada.ferramenta, &texto(if chamada.ferramenta == "lembrar" { "texto" } else { "qual" }), cx),
             "criar_fluxo" => self.criar_fluxo_pela_conversa(&texto("nome"), a["etapas"].as_array().map(Vec::as_slice).unwrap_or_default(), cx),
             "falar_no_canal" => {
                 // Só os citados recebem a fala de um chat: é entre eles que pode haver um solto.
@@ -478,7 +488,11 @@ impl Motor {
             if pedido.is_empty() {
                 return Resposta::erro(format!("A etapa {} está sem pedido.", n + 1));
             }
-            prontas.push(Etapa { bot: bot.id.clone(), pedido: pedido.to_string(), aprovar: etapa["aprovar"].as_bool().unwrap_or(false) });
+            let texto = |chave: &str| etapa[chave].as_str().unwrap_or_default().trim().to_string();
+            prontas.push(Etapa { bot: bot.id.clone(), pedido: pedido.to_string(), aprovar: etapa["aprovar"].as_bool().unwrap_or(false), junto: n > 0 && etapa["junto"].as_bool().unwrap_or(false), se: texto("se"), campos: texto("campos") });
+        }
+        if let Some(erro) = (Fluxo { etapas: prontas.clone(), ..Default::default() }).erro_de_escrita() {
+            return Resposta::erro(format!("{erro}. Conserte e chame criar_fluxo de novo."));
         }
         let id = self.novo_fluxo(cx);
         let nome = uma_linha(nome, 60);
@@ -611,16 +625,29 @@ impl Motor {
         use chrono::{Datelike as _, Timelike as _};
         let local = crate::modelo::no_fuso_local(agora() as i64);
         let (minutos, hoje) = (local.hour() * 60 + local.minute(), (local.year(), local.ordinal()));
+        let ontem = local.date_naive().pred_opt().map(|d| (d.year(), d.ordinal()));
         self.mudar_fluxo(
             id,
             |f| {
+                // A hora "perdida" é só a de um dia em que ela já estava marcada: ligar agora um
+                // fluxo que rodou semana passada não conta os dias de antes como perdidos.
+                if com_hora && let Some(ontem) = ontem {
+                    f.dia_da_ultima = Some(f.dia_da_ultima.filter(|d| *d >= ontem).unwrap_or(ontem));
+                }
                 if com_hora && horario.minutos() <= minutos {
                     f.dia_da_ultima = Some(hoje);
                 }
-                (f.com_hora, f.horario) = (com_hora, Some(horario));
+                (f.com_hora, f.horario, f.a_cada) = (com_hora, Some(horario), None);
             },
             cx,
         );
+    }
+
+    /// Liga o intervalo: o fluxo passa a rodar de tanto em tanto tempo, e a primeira passada é
+    /// daqui a um intervalo (não agora, com você ainda montando).
+    pub fn marcar_intervalo_do_fluxo(&mut self, id: &str, minutos: u32, cx: &mut Context<Self>) {
+        let ligado_em = agora();
+        self.mudar_fluxo(id, |f| (f.com_hora, f.a_cada, f.ultima_em) = (true, Some(minutos.max(INTERVALO_MINIMO)), Some(ligado_em)), cx);
     }
 
     pub fn apagar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -636,18 +663,42 @@ impl Motor {
 
     /// Começa uma passada do fluxo, da primeira etapa.
     pub fn rodar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        self.rodar_fluxo_com(id, String::new(), cx)
+    }
+
+    /// Começa uma passada com o que o gatilho passou (o `{{entrada}}` dos pedidos).
+    pub fn rodar_fluxo_com(&mut self, id: &str, entrada: String, cx: &mut Context<Self>) -> Result<(), String> {
         let fluxo = self.time.fluxo(id).cloned().ok_or("Esse fluxo não existe mais.")?;
         if fluxo.corrida.as_ref().is_some_and(Corrida::viva) {
             return Err("Este fluxo já está rodando.".into());
         }
         self.conferir_fluxo(&fluxo)?;
-        self.mudar_corrida(id, |f| f.corrida = Some(Corrida { etapa: 0, estado: EstadoDaCorrida::Rodando, saidas: Vec::new(), comecou_em: agora() }));
-        self.mandar_etapa(id, false, cx);
+        self.mudar_corrida(id, |f| f.corrida = Some(Corrida { estado: EstadoDaCorrida::Rodando, comecou_em: agora(), entrada, ..Default::default() }));
+        self.mandar_grupo(id, false, cx);
         Ok(())
     }
 
-    /// O fluxo pode andar: toda etapa tem bot e pedido. Uma passada (ou a continuação de uma) é
-    /// coisa sua: o freio de ciclo entre os bots dela recomeça.
+    /// O gatilho de fora: `vitral --fluxo <nome> [entrada]`, de um script, do cron ou de outro
+    /// programa (o lugar do webhook do OpenBot, sem abrir porta nenhuma: vai pelo mesmo canal
+    /// entre o comando e o app aberto, com a senha dele). O que não roda vira um aviso na janela.
+    pub fn rodar_fluxo_pelo_nome(&mut self, nome: &str, entrada: Option<String>, cx: &mut Context<Self>) {
+        let chave = chave_do_nome(nome);
+        let id = self.time.fluxos.iter().find(|f| f.id == nome).or_else(|| self.time.fluxos.iter().find(|f| !chave.is_empty() && chave_do_nome(&f.nome) == chave)).map(|f| f.id.clone());
+        let resultado = match id {
+            Some(id) => self.rodar_fluxo_com(&id, entrada.unwrap_or_default(), cx),
+            None => Err("não existe um fluxo com esse nome.".to_string()),
+        };
+        if let Err(erro) = resultado {
+            let texto = format!("O fluxo \"{nome}\" não rodou pelo comando: {erro}");
+            self.registrar("fluxo", "vitral", "", &texto);
+            self.avisos_ao_abrir.push(texto);
+        }
+        cx.notify();
+    }
+
+    /// O fluxo pode andar: toda etapa tem bot e pedido, e os campos e as condições estão bem
+    /// escritos. Uma passada (ou a continuação de uma) é coisa sua: o freio de ciclo entre os
+    /// bots dela recomeça.
     fn conferir_fluxo(&mut self, fluxo: &Fluxo) -> Result<(), String> {
         if fluxo.etapas.is_empty() {
             return Err("O fluxo não tem etapas.".into());
@@ -658,6 +709,9 @@ impl Motor {
         if let Some(n) = fluxo.etapas.iter().position(|e| e.pedido.trim().is_empty()) {
             return Err(format!("A etapa {} está sem pedido.", n + 1));
         }
+        if let Some(erro) = fluxo.erro_de_escrita() {
+            return Err(erro);
+        }
         let chats: Vec<String> = fluxo.etapas.iter().filter_map(|e| self.time.bot(&e.bot)).filter_map(|b| b.chat.clone()).collect();
         for chat in chats {
             self.ciclos.zerar(&chat);
@@ -667,18 +721,21 @@ impl Motor {
 
     /// Continua a passada que falhou ou foi parada, da etapa em que estava (ideia do OpenBot:
     /// repetir só o passo que falhou, com o pedido como está agora, então o conserto vale). O que
-    /// as etapas de antes devolveram segue guardado; a etapa que pede aprovação pede de novo.
+    /// as etapas de antes devolveram segue guardado; as que rodam juntas repetem juntas, e a
+    /// etapa que pede aprovação pede de novo.
     pub fn continuar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let fluxo = self.time.fluxo(id).cloned().ok_or("Esse fluxo não existe mais.")?;
-        let etapa = fluxo.corrida.as_ref().filter(|c| c.da_para_continuar(fluxo.etapas.len())).map(|c| c.etapa).ok_or("Não há passada para continuar.")?;
+        if !fluxo.corrida.as_ref().is_some_and(|c| c.da_para_continuar(fluxo.etapas.len())) {
+            return Err("Não há passada para continuar.".into());
+        }
         self.conferir_fluxo(&fluxo)?;
         self.mudar_corrida(id, |f| {
             if let Some(c) = f.corrida.as_mut() {
-                c.saidas.truncate(etapa);
+                c.voltar_ao_grupo();
                 c.estado = EstadoDaCorrida::Rodando;
             }
         });
-        self.mandar_etapa(id, false, cx);
+        self.mandar_grupo(id, false, cx);
         Ok(())
     }
 
@@ -688,40 +745,121 @@ impl Motor {
         }
     }
 
-    /// Entrega a etapa em curso ao bot dela, ou para na aprovação se a etapa a pede e ela ainda
-    /// não veio.
-    fn mandar_etapa(&mut self, id: &str, aprovada: bool, cx: &mut Context<Self>) {
+    /// A passada acabou (terminou ou falhou): o estado, o histórico e o aviso.
+    fn fechar_corrida(&mut self, id: &str, estado: EstadoDaCorrida, cx: &mut Context<Self>) {
         let Some(fluxo) = self.time.fluxo(id).cloned() else {
             return;
         };
-        let Some((n, etapa)) = fluxo.corrida.as_ref().and_then(|c| fluxo.etapas.get(c.etapa).map(|e| (c.etapa, e.clone()))) else {
-            return;
+        let aviso = match &estado {
+            EstadoDaCorrida::Feita => Some((format!("O fluxo \"{}\" terminou.", fluxo.nome), false)),
+            EstadoDaCorrida::Falhou(_) => Some((format!("O fluxo \"{}\" parou: a etapa {} falhou.", fluxo.nome, fluxo.corrida.as_ref().map_or(0, |c| c.etapa) + 1), true)),
+            _ => None,
         };
-        let estado = if etapa.aprovar && !aprovada {
-            EstadoDaCorrida::EsperandoVoce
-        } else {
-            match self.chat_do_bot(&etapa.bot, cx) {
-                Ok(chat) => {
-                    let saidas = fluxo.corrida.as_ref().map(|c| c.saidas.clone()).unwrap_or_default();
-                    let de = format!("fluxo {} \"{}\"", fluxo.id, fluxo.nome);
-                    self.entregar_entrada(&chat, Entrada { de: Some(de), texto: pedido_da_etapa(&fluxo, n, &saidas), ..Default::default() }, cx);
-                    EstadoDaCorrida::Rodando
-                }
-                Err(erro) => EstadoDaCorrida::Falhou(erro),
-            }
-        };
-        let esperando = estado == EstadoDaCorrida::EsperandoVoce;
         self.mudar_corrida(id, |f| {
             if let Some(c) = f.corrida.as_mut() {
                 c.estado = estado;
+                c.pendentes.clear();
             }
             f.guardar_passada(agora());
         });
-        if esperando {
-            self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" espera você aprovar a etapa {}.", fluxo.nome, n + 1), true);
+        if let Some((texto, urgente)) = aviso {
+            self.avisar_do_fluxo(&fluxo, &texto, urgente);
         }
         self.time_mudou(cx);
         self.salvar_time();
+    }
+
+    /// Entrega o grupo em curso (a etapa, ou as que rodam juntas) aos bots dele. Antes confere a
+    /// condição de cada etapa, sem modelo: a que não vale é pulada, e o grupo todo pulado passa
+    /// ao seguinte. Para na aprovação se a primeira do grupo a pede e ela ainda não veio.
+    fn mandar_grupo(&mut self, id: &str, mut aprovado: bool, cx: &mut Context<Self>) {
+        loop {
+            let Some(fluxo) = self.time.fluxo(id).cloned() else {
+                return;
+            };
+            let Some(corrida) = fluxo.corrida.clone() else {
+                return;
+            };
+            let grupo = fluxo.grupo(corrida.etapa);
+            if grupo.is_empty() {
+                // Acabaram as etapas: as últimas foram puladas. A última fica como a etapa em que
+                // a passada acabou.
+                self.mudar_corrida(id, |f| {
+                    if let Some(c) = f.corrida.as_mut() {
+                        c.etapa = fluxo.etapas.len().saturating_sub(1);
+                    }
+                });
+                self.fechar_corrida(id, EstadoDaCorrida::Feita, cx);
+                return;
+            }
+            let mut rodam: Vec<usize> = Vec::new();
+            for n in grupo.clone() {
+                match vale(&fluxo.etapas[n].se, &corrida) {
+                    Ok(true) => rodam.push(n),
+                    Ok(false) => {}
+                    Err(erro) => {
+                        self.fechar_corrida(id, EstadoDaCorrida::Falhou(format!("etapa {}: {erro}", n + 1)), cx);
+                        return;
+                    }
+                }
+            }
+            let puladas: Vec<usize> = grupo.clone().filter(|n| !rodam.contains(n)).collect();
+            let pular = |c: &mut Corrida| {
+                for n in &puladas {
+                    c.guardar_saida(*n, String::new());
+                    if !c.puladas.contains(n) {
+                        c.puladas.push(*n);
+                    }
+                }
+            };
+            if rodam.is_empty() {
+                self.mudar_corrida(id, |f| {
+                    if let Some(c) = f.corrida.as_mut() {
+                        pular(c);
+                        c.etapa = grupo.end;
+                    }
+                });
+                aprovado = false;
+                continue;
+            }
+            if fluxo.etapas[grupo.start].aprovar && !aprovado {
+                self.mudar_corrida(id, |f| {
+                    if let Some(c) = f.corrida.as_mut() {
+                        c.estado = EstadoDaCorrida::EsperandoVoce;
+                    }
+                });
+                self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" espera você aprovar a etapa {}.", fluxo.nome, grupo.start + 1), true);
+                self.time_mudou(cx);
+                self.salvar_time();
+                return;
+            }
+            let mut falha = None;
+            for &n in &rodam {
+                match self.chat_do_bot(&fluxo.etapas[n].bot, cx) {
+                    Ok(chat) => {
+                        let de = format!("fluxo {} etapa {} \"{}\"", fluxo.id, n + 1, fluxo.nome);
+                        self.entregar_entrada(&chat, Entrada { de: Some(de), texto: pedido_da_etapa(&fluxo, n, &corrida), ..Default::default() }, cx);
+                    }
+                    Err(erro) => {
+                        falha = Some(erro);
+                        break;
+                    }
+                }
+            }
+            if let Some(erro) = falha {
+                self.fechar_corrida(id, EstadoDaCorrida::Falhou(erro), cx);
+                return;
+            }
+            self.mudar_corrida(id, |f| {
+                if let Some(c) = f.corrida.as_mut() {
+                    pular(c);
+                    (c.estado, c.pendentes) = (EstadoDaCorrida::Rodando, rodam);
+                }
+            });
+            self.time_mudou(cx);
+            self.salvar_time();
+            return;
+        }
     }
 
     /// O aviso do sistema de um fluxo, com a janela em segundo plano (pelo chat do bot da etapa).
@@ -735,16 +873,16 @@ impl Motor {
         }
     }
 
-    /// Você aprovou a etapa que esperava: ela vai para o bot.
+    /// Você aprovou a etapa que esperava: ela (e as que rodam junto) vai para os bots.
     pub fn aprovar_etapa(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.time.fluxo(id).and_then(|f| f.corrida.as_ref()).is_some_and(|c| c.estado == EstadoDaCorrida::EsperandoVoce) {
-            self.mandar_etapa(id, true, cx);
+            self.mandar_grupo(id, true, cx);
         }
     }
 
-    /// Para a passada, e o fluxo não segue. Se o bot está no turno DA ETAPA, ele é interrompido;
-    /// se a etapa ainda esperava na fila dele (atrás de outro trabalho), ela só sai da fila: o que
-    /// o bot está fazendo para outro não é cortado.
+    /// Para a passada, e o fluxo não segue. O bot que está no turno DA ETAPA é interrompido; a
+    /// etapa que ainda esperava na fila dele (atrás de outro trabalho) só sai da fila: o que o
+    /// bot está fazendo para outro não é cortado.
     pub fn parar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(fluxo) = self.time.fluxo(id).cloned() else {
             return;
@@ -752,21 +890,29 @@ impl Motor {
         let Some(corrida) = fluxo.corrida.as_ref().filter(|c| c.viva()) else {
             return;
         };
-        let rodando = corrida.estado == EstadoDaCorrida::Rodando;
-        let chat = fluxo.etapas.get(corrida.etapa).and_then(|e| self.time.bot(&e.bot)).and_then(|b| b.chat.clone());
+        let mut chats: Vec<String> = Vec::new();
+        if corrida.estado == EstadoDaCorrida::Rodando {
+            for chat in corrida.pendentes.iter().filter_map(|n| fluxo.etapas.get(*n)).filter_map(|e| self.time.bot(&e.bot)).filter_map(|b| b.chat.clone()) {
+                if !chats.contains(&chat) {
+                    chats.push(chat);
+                }
+            }
+        }
         self.mudar_corrida(id, |f| {
             if let Some(c) = f.corrida.as_mut() {
                 c.estado = EstadoDaCorrida::Parada;
+                c.pendentes.clear();
             }
             f.guardar_passada(agora());
         });
-        if let Some(chat) = chat.filter(|_| rodando) {
-            let prefixo = format!("fluxo {id} ");
-            let da_etapa = |e: &Entrada| e.de.as_deref().is_some_and(|de| de.starts_with(&prefixo));
+        let prefixo = format!("fluxo {id} ");
+        let da_etapa = |e: &Entrada| e.de.as_deref().is_some_and(|de| de.starts_with(&prefixo));
+        for chat in chats {
             let no_turno = matches!(self.execucao(&chat), Execucao::Rodando { .. } | Execucao::EsperandoVoce) && self.ultima_entrada.get(&chat).is_some_and(|(_, m)| m.iter().any(da_etapa));
             if no_turno {
                 self.parar(&chat, cx);
-            } else if let Some(fila) = self.filas.get_mut(&chat) {
+            }
+            if let Some(fila) = self.filas.get_mut(&chat) {
                 fila.retain(|e| !da_etapa(e));
                 if fila.is_empty() {
                     self.filas.remove(&chat);
@@ -778,67 +924,132 @@ impl Motor {
         self.salvar_time();
     }
 
-    /// O turno da etapa acabou: o resultado fica guardado e a etapa seguinte começa (ou o fluxo
-    /// termina, ou falha).
-    fn etapa_terminou(&mut self, id: &str, chat: &str, erro: bool, texto: &str, cx: &mut Context<Self>) {
+    /// O turno de uma etapa acabou: o resultado fica guardado e, quando o grupo dela termina, o
+    /// seguinte começa (ou o fluxo termina). A etapa que tinha campos a devolver e não os
+    /// devolveu falha, como a que deu erro.
+    fn etapa_terminou(&mut self, id: &str, etapa: Option<usize>, chat: &str, erro: bool, texto: &str, cx: &mut Context<Self>) {
         let Some(fluxo) = self.time.fluxo(id).cloned() else {
             return;
         };
         let Some(corrida) = fluxo.corrida.as_ref().filter(|c| c.estado == EstadoDaCorrida::Rodando) else {
             return;
         };
-        // Só o chat do bot da etapa em curso fecha a etapa.
-        let da_etapa = fluxo.etapas.get(corrida.etapa).and_then(|e| self.time.bot(&e.bot)).and_then(|b| b.chat.as_deref()) == Some(chat);
+        // Só o chat do bot de uma etapa que está com os bots fecha a etapa.
+        let n = etapa.unwrap_or(corrida.etapa);
+        let da_etapa = corrida.pendentes.contains(&n) && fluxo.etapas.get(n).and_then(|e| self.time.bot(&e.bot)).and_then(|b| b.chat.as_deref()) == Some(chat);
         if !da_etapa {
             return;
         }
-        let ultima = corrida.etapa + 1 >= fluxo.etapas.len();
         let saida = texto.trim().to_string();
+        let sem_campos = !erro && ler_campos(&fluxo.etapas[n].campos).is_ok_and(|c| !c.is_empty()) && !corrida.campos.contains_key(&n);
+        if erro || sem_campos {
+            let motivo = if erro { uma_linha(&saida, 200) } else { format!("a etapa {} terminou sem devolver os campos (responder_etapa)", n + 1) };
+            self.fechar_corrida(id, EstadoDaCorrida::Falhou(motivo), cx);
+            return;
+        }
+        let grupo = fluxo.grupo(corrida.etapa);
+        let acabou_o_grupo = corrida.pendentes.iter().all(|p| *p == n);
         self.mudar_corrida(id, |f| {
             if let Some(c) = f.corrida.as_mut() {
-                if erro {
-                    c.estado = EstadoDaCorrida::Falhou(uma_linha(&saida, 200));
-                } else {
-                    c.saidas.push(saida);
-                    if ultima {
-                        c.estado = EstadoDaCorrida::Feita;
-                    } else {
-                        c.etapa += 1;
-                    }
+                c.guardar_saida(n, saida);
+                c.pendentes.retain(|p| *p != n);
+                if acabou_o_grupo {
+                    c.etapa = grupo.end;
                 }
             }
-            f.guardar_passada(agora());
         });
-        if erro {
-            self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" parou: a etapa {} falhou.", fluxo.nome, corrida.etapa + 1), true);
-        } else if ultima {
-            self.avisar_do_fluxo(&fluxo, &format!("O fluxo \"{}\" terminou.", fluxo.nome), false);
+        if acabou_o_grupo && grupo.end >= fluxo.etapas.len() {
+            // A última fica como a etapa em que a passada acabou.
+            self.mudar_corrida(id, |f| {
+                if let Some(c) = f.corrida.as_mut() {
+                    c.etapa = fluxo.etapas.len() - 1;
+                }
+            });
+            self.fechar_corrida(id, EstadoDaCorrida::Feita, cx);
+        } else if acabou_o_grupo {
+            self.mandar_grupo(id, false, cx);
         } else {
-            self.mandar_etapa(id, false, cx);
+            self.time_mudou(cx);
+            self.salvar_time();
         }
-        self.time_mudou(cx);
-        self.salvar_time();
     }
 
-    /// Os fluxos cuja hora marcada chegou começam (um por dia cada; com o app fechado na hora, ao
-    /// abrir no mesmo dia). Chamada pela rotina de 15 s.
+    /// `responder_etapa`: o bot entrega os campos da etapa de fluxo em que está (o turno dele veio
+    /// de uma entrada `fluxo <id> etapa <n>`). São conferidos na hora contra o que a etapa pede, e
+    /// o erro volta para ele consertar no mesmo turno.
+    fn responder_etapa(&mut self, chat: &Chat, campos: &Value, cx: &mut Context<Self>) -> Resposta {
+        let da_etapa = self.ultima_entrada.get(&chat.id).and_then(|(_, entradas)| {
+            entradas.iter().filter_map(|e| e.de.as_deref()).find_map(|de| match origem_da_entrada(de) {
+                Some(Origem::Fluxo(id, Some(n))) => Some((id.to_string(), n)),
+                _ => None,
+            })
+        });
+        let Some((id, n)) = da_etapa.filter(|_| matches!(self.execucao(&chat.id), Execucao::Rodando { .. } | Execucao::EsperandoVoce)) else {
+            return Resposta::erro("Você não está numa etapa de fluxo agora: responder_etapa só vale no turno de uma etapa que pede campos.");
+        };
+        let pedidos = self.time.fluxo(&id).and_then(|f| f.etapas.get(n)).and_then(|e| ler_campos(&e.campos).ok()).unwrap_or_default();
+        if pedidos.is_empty() {
+            return Resposta::erro("Esta etapa não pede campos: termine o turno com o resultado em texto.");
+        }
+        let Some(dados) = campos.as_object() else {
+            return Resposta::erro("Mande os campos em `campos`, como um objeto: {\"nome\": valor}.");
+        };
+        match validar_campos(&pedidos, dados) {
+            Ok(certos) => {
+                self.mudar_corrida(&id, |f| {
+                    if let Some(c) = f.corrida.as_mut() {
+                        c.campos.insert(n, certos);
+                    }
+                });
+                self.time_mudou(cx);
+                Resposta::ok("Campos guardados. Agora termine o turno com o resultado da etapa em texto.")
+            }
+            Err(erro) => Resposta::erro(format!("Campos recusados: {erro}. Conserte e chame responder_etapa de novo.")),
+        }
+    }
+
+    /// Os fluxos cuja hora marcada ou cujo intervalo chegou começam. Chamada pela rotina de 15 s.
+    /// A hora: uma passada por dia; com o app fechado na hora, ao abrir no mesmo dia. A hora de
+    /// um dia anterior que passou em branco (o app ficou fechado) vira UMA passada ao abrir, por
+    /// mais dias que tenham passado (ideia do OpenBot), e a de hoje continua valendo.
     pub(super) fn fluxos_da_hora(&mut self, cx: &mut Context<Self>) {
         use chrono::{Datelike as _, Timelike as _};
         if self.somente_leitura.is_some() {
             return;
         }
-        let local = crate::modelo::no_fuso_local(agora() as i64);
-        let (dia_da_semana, minutos, hoje) = (local.weekday().num_days_from_monday() as u8, local.hour() * 60 + local.minute(), (local.year(), local.ordinal()));
-        let da_hora: Vec<String> = self
+        enum Marca {
+            Dia((i32, u32)),
+            Intervalo,
+        }
+        let segundos = agora();
+        let local = crate::modelo::no_fuso_local(segundos as i64);
+        let (dia_da_semana, minutos, data) = (local.weekday().num_days_from_monday() as u8, local.hour() * 60 + local.minute(), local.date_naive());
+        let hoje = (data.year(), data.ordinal());
+        let ontem = data.pred_opt().map(|d| (d.year(), d.ordinal()));
+        let da_hora: Vec<(String, Marca)> = self
             .time
             .fluxos
             .iter()
             .filter(|f| f.com_hora && !f.corrida.as_ref().is_some_and(Corrida::viva))
-            .filter(|f| f.horario.as_ref().is_some_and(|h| h.chegou(dia_da_semana, minutos, f.dia_da_ultima == Some(hoje))))
-            .map(|f| f.id.clone())
+            .filter_map(|f| {
+                if f.a_cada.is_some() {
+                    return f.intervalo_chegou(segundos).then(|| (f.id.clone(), Marca::Intervalo));
+                }
+                let horario = f.horario.as_ref()?;
+                let rodou_hoje = f.dia_da_ultima == Some(hoje);
+                if horario.chegou(dia_da_semana, minutos, rodou_hoje) {
+                    return Some((f.id.clone(), Marca::Dia(hoje)));
+                }
+                let ultima = f.dia_da_ultima.filter(|_| !rodou_hoje).and_then(|(ano, dia)| chrono::NaiveDate::from_yo_opt(ano, dia))?;
+                let dias_desde = u32::try_from((data - ultima).num_days()).ok()?;
+                (horario.perdeu(dias_desde, dia_da_semana)).then(|| ontem.map(|ontem| (f.id.clone(), Marca::Dia(ontem)))).flatten()
+            })
             .collect();
-        for id in da_hora {
-            self.mudar_corrida(&id, |f| f.dia_da_ultima = Some(hoje));
+        for (id, marca) in da_hora {
+            self.mudar_corrida(&id, |f| match marca {
+                Marca::Dia(dia) => f.dia_da_ultima = Some(dia),
+                Marca::Intervalo => f.ultima_em = Some(segundos),
+            });
             if let Err(erro) = self.rodar_fluxo(&id, cx) {
                 self.mudar_corrida(&id, |f| {
                     f.corrida = Some(Corrida { estado: EstadoDaCorrida::Falhou(erro), comecou_em: agora(), ..Default::default() });
@@ -856,6 +1067,47 @@ impl Motor {
     /// resposta, ela fica guardada. Diz se o turno era do time (aí ele não ganha a revisão do
     /// outro agente nem a da memória por cima, que rodariam antes da etapa seguinte do mesmo bot).
     pub(super) fn fim_de_turno_do_time(&mut self, chat_id: &str, erro: bool, texto: &str, cx: &mut Context<Self>) -> bool {
+        let do_time = self.entregar_o_turno_do_time(chat_id, erro, texto, cx);
+        self.rever_a_memoria_do_bot(chat_id, erro, cx);
+        do_time
+    }
+
+    /// `lembrar` e `esquecer`: a memória do bot do chat (só o chat de um bot tem uma).
+    fn memoria_do_bot(&mut self, chat: &Chat, ferramenta: &str, texto: &str, cx: &mut Context<Self>) -> Resposta {
+        let Some(bot) = chat.bot.as_deref().and_then(|id| self.time.bots.iter_mut().find(|b| b.id == id)) else {
+            return Resposta::erro("Só o chat de um bot do time tem memória de bot.");
+        };
+        let feito = if ferramenta == "lembrar" { bot.lembrar(texto).map(|n| format!("Guardado na sua memória (lembrança {n}).")) } else { bot.esquecer(texto).map(|saiu| format!("Saiu da sua memória: {saiu}")) };
+        match feito {
+            Ok(texto) => {
+                self.time_mudou(cx);
+                self.salvar_time();
+                Resposta::ok(texto)
+            }
+            Err(erro) => Resposta::erro(erro),
+        }
+    }
+
+    /// De tantos em tantos turnos, o chat de um bot recebe o pedido de rever a memória dele. Só
+    /// com o bot livre: sem nada na fila e sem dever resposta a ninguém.
+    fn rever_a_memoria_do_bot(&mut self, chat_id: &str, erro: bool, cx: &mut Context<Self>) {
+        let Some(bot) = self.chat_gravado(chat_id).and_then(|c| c.bot.clone()).filter(|b| self.time.bot(b).is_some()) else {
+            return;
+        };
+        let da_revisao = self.ultima_entrada.get(chat_id).is_some_and(|(_, entradas)| entradas.iter().any(|e| e.texto == crate::prompts::REVER_A_MEMORIA_DO_BOT));
+        if erro || da_revisao || self.somente_leitura.is_some() {
+            return;
+        }
+        let turnos = self.turnos_do_bot.entry(bot.clone()).or_default();
+        *turnos += 1;
+        if *turnos < REVER_A_MEMORIA_A_CADA || self.na_fila(chat_id) > 0 || self.esperas_do_time.contains_key(chat_id) {
+            return;
+        }
+        self.turnos_do_bot.remove(&bot);
+        self.entregar_entrada(chat_id, Entrada { de: Some("Vitral".into()), texto: crate::prompts::REVER_A_MEMORIA_DO_BOT.into(), ..Default::default() }, cx);
+    }
+
+    fn entregar_o_turno_do_time(&mut self, chat_id: &str, erro: bool, texto: &str, cx: &mut Context<Self>) -> bool {
         let Some((_, entradas)) = self.ultima_entrada.get(chat_id).cloned() else {
             return false;
         };
@@ -901,7 +1153,7 @@ impl Motor {
                         self.por_no_canal(&canal.to_string(), &quem, &fala, Some(chat_id), cx);
                     }
                 }
-                Some(Origem::Fluxo(fluxo)) => self.etapa_terminou(&fluxo.to_string(), chat_id, erro, texto, cx),
+                Some(Origem::Fluxo(fluxo, etapa)) => self.etapa_terminou(&fluxo.to_string(), etapa, chat_id, erro, texto, cx),
                 Some(Origem::Pedido) => {
                     if let Some(volta) = devida.remetente.as_deref().filter(|r| self.chat_gravado(r).is_some_and(|c| !c.arquivado)) {
                         let corpo = if erro { format!("Não consegui fazer o que você pediu: {}", uma_linha(texto, 300)) } else { texto.trim().to_string() };
@@ -927,6 +1179,7 @@ impl Motor {
         for fluxo in &mut time.fluxos {
             if let Some(corrida) = fluxo.corrida.as_mut().filter(|c| c.estado == EstadoDaCorrida::Rodando) {
                 corrida.estado = EstadoDaCorrida::Falhou("o Vitral fechou com a etapa no meio".into());
+                corrida.pendentes.clear();
                 fluxo.guardar_passada(agora());
                 mudou = true;
             }
@@ -1009,7 +1262,9 @@ mod testes {
     #[test]
     fn a_origem_sai_do_de_da_entrada() {
         assert_eq!(origem_da_entrada("canal a1b2 \"Geral\""), Some(Origem::Canal("a1b2")));
-        assert_eq!(origem_da_entrada("fluxo f9 \"Relatório da manhã\""), Some(Origem::Fluxo("f9")));
+        assert_eq!(origem_da_entrada("fluxo f9 \"Relatório da manhã\""), Some(Origem::Fluxo("f9", None)));
+        assert_eq!(origem_da_entrada("fluxo f9 etapa 3 \"Relatório da manhã\""), Some(Origem::Fluxo("f9", Some(2))));
+        assert_eq!(origem_da_entrada("fluxo f9 etapa 0 \"x\""), Some(Origem::Fluxo("f9", None)));
         assert_eq!(origem_da_entrada("pedido de \"Revisor\" (chat x1)"), Some(Origem::Pedido));
         // A resposta a um pedido não é outro pedido (senão os dois responderiam sem parar), e a
         // mensagem comum entre chats não é do time.

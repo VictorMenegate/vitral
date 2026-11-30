@@ -509,5 +509,18 @@
  "Reservas": "Reservas",
  "Tirar a reserva": "Quitar la reserva",
  "Quando o plano bate o limite, o bot passa para a próxima reserva da lista e repete o turno.": "Cuando el plan llega al límite, el bot pasa a la siguiente reserva de la lista y repite el turno.",
- "Na reserva desde {hora}. Volta sozinho às {volta}.": "En la reserva desde {hora}. Vuelve solo a las {volta}."
+ "Na reserva desde {hora}. Volta sozinho às {volta}.": "En la reserva desde {hora}. Vuelve solo a las {volta}.",
+ "Nada ainda. Uma lembrança por linha.": "Nada todavía. Un recuerdo por línea.",
+ "O que o bot guardou para as próximas conversas. Ele revê sozinho a cada 10 turnos.": "Lo que el bot guardó para las próximas conversaciones. Lo revisa solo cada 10 turnos.",
+ "A cada": "Cada",
+ "Roda a cada {tempo}. Com o Vitral fechado, roda uma vez ao abrir.": "Corre cada {tempo}. Con Vitral cerrado, corre una vez al abrir.",
+ "Roda pelo botão ou pelo comando {comando}": "Corre con el botón o con el comando {comando}",
+ "Junto com a anterior": "Junto con la anterior",
+ "pulada": "omitida",
+ "Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1 e {campo}, um campo dela.": "Cada etapa recibe lo que devolvió la anterior. En el pedido, {marca} se vuelve el resultado de la etapa 1 y {campo}, un campo de ella.",
+ "{quantas} etapas rodando juntas": "{quantas} etapas corriendo juntas",
+ "Só se": "Solo si",
+ "Campos": "Campos",
+ "aprovado = sim": "aprovado = sim",
+ "aprovado: sim/não, total: número": "aprovado: sim/não, total: número"
 }

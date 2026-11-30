@@ -35,7 +35,7 @@ use super::{
     dialogos::{com_til, nome_da_pasta},
 };
 use crate::{
-    bots::{Bot, Canal, EstadoDaCorrida, Etapa, Fluxo, Horario, Passada, RESERVAS_NO_MAXIMO, Reserva},
+    bots::{Bot, Canal, EstadoDaCorrida, Etapa, Fluxo, Horario, Passada, RESERVAS_NO_MAXIMO, Reserva, campos_escritos, intervalo_escrito, ler_intervalo},
     modelo::{Agente, Execucao, data_curta, hora_local},
     motor::Motor,
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
@@ -62,9 +62,9 @@ pub(super) enum Modo {
 /// Os campos de texto do escolhido: nascem ao escolher e escrevem no motor a cada tecla.
 enum Campos {
     Nada,
-    Bot { nome: Entity<InputState>, instrucoes: Entity<TextareaState>, modelo: Entity<InputState>, reservas: Vec<Entity<InputState>> },
+    Bot { nome: Entity<InputState>, instrucoes: Entity<TextareaState>, memoria: Entity<TextareaState>, modelo: Entity<InputState>, reservas: Vec<Entity<InputState>> },
     Canal { nome: Entity<InputState>, fala: Entity<InputState> },
-    Fluxo { nome: Entity<InputState>, hora: Entity<InputState>, pedidos: Vec<Entity<TextareaState>> },
+    Fluxo { nome: Entity<InputState>, hora: Entity<InputState>, intervalo: Entity<InputState>, pedidos: Vec<Entity<TextareaState>>, condicoes: Vec<Entity<InputState>>, campos: Vec<Entity<InputState>> },
 }
 
 pub(super) struct TelaDoTime {
@@ -92,9 +92,12 @@ fn estado_do_fluxo(fluxo: &Fluxo, m: &Motor) -> SharedString {
     };
     let (n, total) = (corrida.etapa + 1, fluxo.etapas.len());
     match &corrida.estado {
+        EstadoDaCorrida::Rodando if corrida.pendentes.len() > 1 => tr!("{quantas} etapas rodando juntas", quantas = corrida.pendentes.len()),
         EstadoDaCorrida::Rodando => {
-            let bot = fluxo.etapas.get(corrida.etapa).and_then(|e| m.time().bot(&e.bot)).map(|b| b.nome.clone()).unwrap_or_default();
-            tr!("Etapa {n} de {total} com {bot}", n = n, total = total, bot = bot)
+            // A que está com o bot: no grupo em que só uma rodou, não é a primeira dele.
+            let etapa = corrida.pendentes.first().copied().unwrap_or(corrida.etapa);
+            let bot = fluxo.etapas.get(etapa).and_then(|e| m.time().bot(&e.bot)).map(|b| b.nome.clone()).unwrap_or_default();
+            tr!("Etapa {n} de {total} com {bot}", n = etapa + 1, total = total, bot = bot)
         }
         EstadoDaCorrida::EsperandoVoce => tr!("Etapa {n} espera você aprovar", n = n),
         EstadoDaCorrida::Feita => tr!("Terminou"),
@@ -191,6 +194,9 @@ impl TelaDoTime {
                             .default_value(bot.instrucoes.clone())
                     });
                     let modelo = linha(bot.modelo.clone().unwrap_or_default(), tr!("O padrão do agente"), window, cx);
+                    let memoria = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(tr!("Nada ainda. Uma lembrança por linha.")).default_value(bot.memoria.join("\n")));
+                    let e = id.clone();
+                    self.ligar_texto(&memoria, window, cx, move |m, t, cx| m.mudar_bot(&e, |x| x.memoria = t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(), cx));
                     let (a, b, c) = (id.clone(), id.clone(), id.clone());
                     self.ligar(&nome, window, cx, move |m, t, cx| m.mudar_bot(&a, |x| x.nome = t, cx));
                     self.ligar_texto(&instrucoes, window, cx, move |m, t, cx| m.mudar_bot(&b, |x| x.instrucoes = t, cx));
@@ -213,7 +219,7 @@ impl TelaDoTime {
                         });
                         reservas.push(campo);
                     }
-                    Campos::Bot { nome, instrucoes, modelo, reservas }
+                    Campos::Bot { nome, instrucoes, memoria, modelo, reservas }
                 }
             },
             Some(Escolha::Canal(id)) => match self.motor.read(cx).time().canal(id).cloned() {
@@ -254,6 +260,46 @@ impl TelaDoTime {
                             m.marcar_hora_do_fluxo(&b, com_hora, Horario { hora, minuto, dias }, cx);
                         }
                     });
+                    let intervalo = linha(fluxo.a_cada.map(intervalo_escrito).unwrap_or_else(|| "30 min".into()), "30 min".into(), window, cx);
+                    let i = id.clone();
+                    self.ligar(&intervalo, window, cx, move |m, t, cx| {
+                        // Só o intervalo escrito por inteiro vale ("3" a caminho de "30 min" não é nada).
+                        if let Some(minutos) = ler_intervalo(&t)
+                            && m.time().fluxo(&i).is_some_and(|f| f.com_hora && f.a_cada.is_some_and(|a| a != minutos))
+                        {
+                            m.mudar_fluxo(&i, |f| f.a_cada = Some(minutos), cx);
+                        }
+                    });
+                    let (mut condicoes, mut campos_das_etapas) = (Vec::new(), Vec::new());
+                    for (n, etapa) in fluxo.etapas.iter().enumerate() {
+                        let se = linha(etapa.se.clone(), tr!("aprovado = sim"), window, cx);
+                        let campos = linha(etapa.campos.clone(), tr!("aprovado: sim/não, total: número"), window, cx);
+                        let (d, e) = (id.clone(), id.clone());
+                        self.ligar(&se, window, cx, move |m, t, cx| {
+                            m.mudar_fluxo(
+                                &d,
+                                |x| {
+                                    if let Some(etapa) = x.etapas.get_mut(n) {
+                                        etapa.se = t.trim().to_string();
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                        self.ligar(&campos, window, cx, move |m, t, cx| {
+                            m.mudar_fluxo(
+                                &e,
+                                |x| {
+                                    if let Some(etapa) = x.etapas.get_mut(n) {
+                                        etapa.campos = t.trim().to_string();
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                        condicoes.push(se);
+                        campos_das_etapas.push(campos);
+                    }
                     let mut pedidos = Vec::new();
                     for (n, etapa) in fluxo.etapas.iter().enumerate() {
                         let pedido = cx.new(|cx| {
@@ -273,7 +319,7 @@ impl TelaDoTime {
                         });
                         pedidos.push(pedido);
                     }
-                    Campos::Fluxo { nome, hora, pedidos }
+                    Campos::Fluxo { nome, hora, intervalo, pedidos, condicoes, campos: campos_das_etapas }
                 }
             },
         };
@@ -369,7 +415,7 @@ impl TelaDoTime {
     }
 
     fn tela_do_bot(&self, bot: &Bot, campos: &Campos, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let Campos::Bot { nome, instrucoes, modelo, reservas } = campos else {
+        let Campos::Bot { nome, instrucoes, memoria, modelo, reservas } = campos else {
             return div().into_any_element();
         };
         let id = bot.id.clone();
@@ -505,6 +551,13 @@ impl TelaDoTime {
                     }))),
             )
             .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Instruções"))).child(Textarea::new(instrucoes)))
+            .child(
+                v_flex()
+                    .gap(esp::E4)
+                    .child(Self::rotulo(tr!("Memória")))
+                    .child(Textarea::new(memoria))
+                    .child(Self::dica(tr!("O que o bot guardou para as próximas conversas. Ele revê sozinho a cada 10 turnos."))),
+            )
             .child(
                 h_flex()
                     .flex_wrap()
@@ -653,7 +706,7 @@ impl TelaDoTime {
     }
 
     fn tela_do_fluxo(&self, fluxo: &Fluxo, campos: &Campos, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let Campos::Fluxo { nome, hora, pedidos } = campos else {
+        let Campos::Fluxo { nome, hora, intervalo, pedidos, condicoes, campos: campos_das_etapas } = campos else {
             return div().into_any_element();
         };
         let id = fluxo.id.clone();
@@ -703,14 +756,20 @@ impl TelaDoTime {
         }
         // A hora marcada: sem hora, todo dia ou só nos dias úteis.
         let uteis = fluxo.horario.as_ref().is_some_and(|h| h.dias == [0, 1, 2, 3, 4]);
-        let quando = match (fluxo.com_hora, uteis) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => 2,
+        let quando = match (fluxo.com_hora, fluxo.a_cada.is_some(), uteis) {
+            (false, ..) => 0,
+            (true, true, _) => 3,
+            (true, false, false) => 1,
+            (true, false, true) => 2,
         };
         let (motor_h, id_h) = (self.motor.clone(), id.clone());
-        let escolha_da_hora = ControleSegmentado::new("hora-do-fluxo", [Segmento::new(tr!("Sem hora")), Segmento::new(tr!("Todo dia")), Segmento::new(tr!("Dias úteis"))], quando, move |n, _, cx| {
+        let escolha_da_hora = ControleSegmentado::new("hora-do-fluxo", [Segmento::new(tr!("Sem hora")), Segmento::new(tr!("Todo dia")), Segmento::new(tr!("Dias úteis")), Segmento::new(tr!("A cada"))], quando, move |n, _, cx| {
             motor_h.update(cx, |m, cx| {
+                if n == 3 {
+                    let minutos = m.time().fluxo(&id_h).and_then(|f| f.a_cada).unwrap_or(30);
+                    m.marcar_intervalo_do_fluxo(&id_h, minutos, cx);
+                    return;
+                }
                 let mut horario = m.time().fluxo(&id_h).and_then(|f| f.horario.clone()).unwrap_or(Horario { hora: 8, minuto: 0, dias: Vec::new() });
                 horario.dias = if n == 2 { vec![0, 1, 2, 3, 4] } else { Vec::new() };
                 m.marcar_hora_do_fluxo(&id_h, n > 0, horario, cx);
@@ -758,6 +817,23 @@ impl TelaDoTime {
                     cx,
                 )
                 };
+                // "Junto": roda ao mesmo tempo que a anterior (a primeira não tem anterior).
+                let junto = (n > 0 && !viva).then(|| {
+                    let (motor_j, id_j, marcado) = (self.motor.clone(), id.clone(), etapa.junto);
+                    botao_fantasma(SharedString::from(format!("junto-da-etapa-{n}")), Some(if marcado { Lucide::CircleCheckBig } else { Lucide::Circle }.into()), tr!("Junto com a anterior"), TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| {
+                        motor_j.update(cx, |m, cx| {
+                            m.mudar_fluxo(
+                                &id_j,
+                                |f| {
+                                    if let Some(e) = f.etapas.get_mut(n) {
+                                        e.junto = !marcado;
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                    })
+                });
                 let (motor_a, id_a) = (self.motor.clone(), id.clone());
                 let chave_a: SharedString = format!("aprovar-da-etapa-{n}").into();
                 let aprovar = ControleSegmentado::new(chave_a, [Segmento::new(tr!("Segue direto")), Segmento::new(tr!("Espera você"))], usize::from(etapa.aprovar), move |qual, _, cx| {
@@ -793,7 +869,8 @@ impl TelaDoTime {
                     }))
                 });
                 // O que a etapa devolveu na última passada.
-                let saida = corrida.and_then(|c| c.saidas.get(n)).map(|s| {
+                let devolvidos = corrida.and_then(|c| c.campos.get(&n)).filter(|c| !c.is_empty()).map(|c| div().metadado().text_color(Cores::tenue()).child(campos_escritos(c)));
+                let saida = corrida.and_then(|c| c.saidas.get(n)).filter(|s| !s.is_empty()).map(|s| {
                     div()
                         .px(esp::E12)
                         .py(esp::E8)
@@ -805,7 +882,16 @@ impl TelaDoTime {
                         .line_clamp(8)
                         .child(s.clone())
                 });
-                let agora = corrida.filter(|c| c.viva() && c.etapa == n).map(|_| div().metadado().text_color(Cores::destaque_texto()).child(if esperando { tr!("espera você") } else { tr!("rodando") }));
+                let agora = corrida.and_then(|c| {
+                    if esperando && c.etapa == n {
+                        Some((tr!("espera você"), Cores::destaque_texto()))
+                    } else if c.estado == EstadoDaCorrida::Rodando && c.pendentes.contains(&n) {
+                        Some((tr!("rodando"), Cores::destaque_texto()))
+                    } else {
+                        c.puladas.contains(&n).then(|| (tr!("pulada"), Cores::tenue()))
+                    }
+                });
+                let agora = agora.map(|(texto, cor)| div().metadado().text_color(cor).child(texto));
                 v_flex()
                     .gap(esp::E8)
                     .p(esp::E12)
@@ -817,13 +903,24 @@ impl TelaDoTime {
                             .gap(esp::E8)
                             .child(Self::rotulo(tr!("Etapa {n}", n = n + 1)))
                             .child(bot)
-                            .child(aprovar)
+                            // A que roda junto não tem aprovação própria: vale a da primeira do grupo.
+                            .children((!etapa.junto).then_some(aprovar))
+                            .children(junto)
                             .children(agora)
                             .child(div().flex_1())
                             .children(tirar),
                     )
                     .children(pedidos.get(n).map(Textarea::new))
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(esp::E8)
+                            // Com rótulo: o campo preenchido perde a dica de dentro.
+                            .children(condicoes.get(n).map(|campo| h_flex().flex_1().min_w(r(240.)).gap(esp::E8).child(div().flex_none().metadado().text_color(Cores::tenue()).child(tr!("Só se"))).child(div().flex_1().child(Input::new(campo).small()))))
+                            .children(campos_das_etapas.get(n).map(|campo| h_flex().flex_1().min_w(r(240.)).gap(esp::E8).child(div().flex_none().metadado().text_color(Cores::tenue()).child(tr!("Campos"))).child(div().flex_1().child(Input::new(campo).small())))),
+                    )
                     .children(saida)
+                    .children(devolvidos)
                     .into_any_element()
             })
             .collect();
@@ -849,7 +946,7 @@ impl TelaDoTime {
             })
             .collect();
         let historico = (!passadas.is_empty()).then(|| v_flex().gap(esp::E8).child(Self::rotulo(tr!("Passadas"))).children(passadas));
-        let dica_das_etapas = (fluxo.etapas.len() > 1).then(|| Self::dica(tr!("Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.", marca = "{{1}}")));
+        let dica_das_etapas = (fluxo.etapas.len() > 1).then(|| Self::dica(tr!("Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1 e {campo}, um campo dela.", marca = "{{1}}", campo = "{{1.total}}")));
         let (id_m, id_x) = (id.clone(), id.clone());
         v_flex()
             .w_full()
@@ -867,6 +964,8 @@ impl TelaDoTime {
                     }))),
             )
             .child(div().metadado().text_color(if esperando { Cores::espera() } else { Cores::tenue() }).child(estado_do_fluxo(fluxo, m)))
+            // A condição ou os campos mal escritos: o fluxo não roda até consertar.
+            .children(fluxo.erro_de_escrita().map(|erro| div().metadado().text_color(Cores::vermelho()).child(erro)))
             .child(
                 v_flex()
                     .gap(esp::E4)
@@ -876,9 +975,10 @@ impl TelaDoTime {
                             .gap(esp::E8)
                             .child(Self::rotulo(tr!("Hora marcada")))
                             .child(escolha_da_hora)
-                            .children(fluxo.com_hora.then(|| div().w(r(88.)).child(Input::new(hora).small()))),
+                            .children(fluxo.com_hora.then(|| div().w(r(88.)).child(Input::new(if fluxo.a_cada.is_some() { intervalo } else { hora }).small()))),
                     )
-                    .child(Self::dica(match fluxo.horario.as_ref().filter(|_| fluxo.com_hora) {
+                    .child(Self::dica(match fluxo.horario.as_ref().filter(|_| fluxo.com_hora && fluxo.a_cada.is_none()) {
+                        _ if fluxo.com_hora && fluxo.a_cada.is_some() => tr!("Roda a cada {tempo}. Com o Vitral fechado, roda uma vez ao abrir.", tempo = intervalo_escrito(fluxo.a_cada.unwrap_or_default())),
                         Some(horario) => {
                             use chrono::{Datelike as _};
                             let local = crate::modelo::no_fuso_local(crate::modelo::agora() as i64);
@@ -889,7 +989,7 @@ impl TelaDoTime {
                                 dias => tr!("Roda em {dias} dias, às {hora}.", dias = dias, hora = horario.escrito()),
                             }
                         }
-                        None => tr!("Uma vez por dia, na hora do computador. Com o Vitral fechado na hora, roda ao abrir no mesmo dia."),
+                        None => tr!("Roda pelo botão ou pelo comando {comando}", comando = format!("vitral --fluxo \"{}\"", fluxo.nome)),
                     })),
             )
             .children(etapas)

@@ -69,13 +69,20 @@ pub fn com_instrucoes(prompt: String, instrucoes: &str) -> String {
 
 /// O que o chat de um bot recebe a mais no prompt de sistema: quem ele é, as instruções que o
 /// dono escreveu para ele, os colegas e como o trabalho chega e sai.
-pub fn do_bot(nome: &str, instrucoes: &str, colegas: &str) -> String {
+pub fn do_bot(nome: &str, instrucoes: &str, colegas: &str, memoria: &str) -> String {
     let mut texto = format!("Neste chat você é o bot \"{nome}\", do time que o usuário montou no Vitral.");
     let instrucoes = instrucoes.trim();
     if !instrucoes.is_empty() {
         texto.push_str("\n\nAs suas instruções, escritas pelo usuário:\n");
         texto.push_str(instrucoes);
     }
+    texto.push_str("\n\nA sua memória de bot (o que você guardou de outras conversas; só você a lê):\n");
+    texto.push_str(if memoria.is_empty() { "(vazia)" } else { memoria });
+    texto.push_str(
+        "\nUse lembrar para guardar o que vale para as próximas vezes (uma preferência do usuário, um fato do trabalho que você \
+não tinha, um erro a não repetir) e esquecer para tirar o que deixou de valer. Não guarde o andamento de uma tarefa nem o que \
+já está nas suas instruções.",
+    );
     if !colegas.is_empty() {
         texto.push_str("\n\nOs outros bots do time:\n");
         texto.push_str(colegas);
@@ -89,10 +96,18 @@ como uma mensagem [de: resposta de …], e é a sua resposta DESSE turno que seg
 quem pediu; [de: canal …] é uma fala num canal, e a sua resposta final vai para o canal; [de: fluxo …] é uma etapa \
 de um fluxo, e a sua resposta final é o resultado da etapa. Nos três casos, não mande a resposta por outra \
 ferramenta: termine o turno com ela. [de: aviso de …] é só para você saber ou fazer: a sua resposta não volta para \
-ninguém, então não responda nem agradeça por outra ferramenta.",
+ninguém, então não responda nem agradeça por outra ferramenta. Se a etapa de um fluxo pedir campos, entregue-os por \
+responder_etapa antes de terminar o turno.",
     );
     texto
 }
+
+/// O pedido que o chat de um bot recebe de tempos em tempos para rever a memória dele (ideia do
+/// OpenBot: a memória é revista sozinha, sem depender de o bot lembrar de guardar).
+pub const REVER_A_MEMORIA_DO_BOT: &str = "Revise a sua memória de bot (a lista no seu prompt). Das últimas conversas deste chat, guarde com \
+lembrar só o que vale para as próximas vezes: uma preferência do usuário, um fato do trabalho que você não tinha, um erro a não repetir. \
+Tire com esquecer o que deixou de valer ou está repetido. Não guarde o andamento de uma tarefa nem o que já está nas suas instruções. \
+Não faça mais nada neste turno. Se não há nada a mudar, responda só \"Nada a guardar.\"";
 
 /// O que os outros chats recebem quando há um time: que ele existe e como pedir a um bot.
 pub fn do_time(nomes: &str) -> String {

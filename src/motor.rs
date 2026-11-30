@@ -296,6 +296,8 @@ pub struct Motor {
     /// O que cada chat deve a quem lhe pediu, guardado enquanto ele espera um colega responder
     /// (`motor/bots.rs`). Só na memória: ao abrir, as passadas que ficaram no meio viram paradas.
     esperas_do_time: HashMap<String, bots::EsperaDoColega>,
+    /// Quantos turnos o chat de cada bot fez desde a última revisão da memória dele.
+    turnos_do_bot: HashMap<String, u32>,
     /// O navegador embutido (`crate::navegador`): nasce na primeira vez que alguém o pede.
     navegador: Option<std::sync::Arc<crate::navegador::Navegador>>,
     /// Pedidos de abertura (`vitral <pasta>`, `--nova`, os de outra abertura pelo socket) que a
@@ -735,6 +737,7 @@ impl Motor {
             time,
             time_sujo,
             esperas_do_time: HashMap::new(),
+            turnos_do_bot: HashMap::new(),
             navegador: None,
             dados,
             config,
@@ -860,7 +863,11 @@ impl Motor {
     }
 
     /// Um pedido de abertura para a janela atender (ela observa o motor).
-    pub fn pedir_abertura(&mut self, abertura: crate::instancia::Abertura, cx: &mut Context<Self>) {
+    pub fn pedir_abertura(&mut self, mut abertura: crate::instancia::Abertura, cx: &mut Context<Self>) {
+        // `vitral --fluxo <nome>`: o motor roda o fluxo; a janela não tem o que abrir.
+        if let Some((nome, entrada)) = abertura.fluxo.take() {
+            self.rodar_fluxo_pelo_nome(&nome, entrada, cx);
+        }
         if !abertura.vazia() {
             self.aberturas.push(abertura);
             cx.notify();
