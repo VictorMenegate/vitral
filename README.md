@@ -68,6 +68,12 @@ stop the work, and agents that can work together. That is what Vitral is.
   interval, and a command line trigger: `vitral --fluxo "Report" "order 42"`. A run that failed
   continues from the step where it stopped, and the history keeps the last runs.
 
+![A channel with three bots, each with its own face: you ask what is missing for a launch, the lead bot hands the work to the writer and the reviewer, and their answers come back to the channel](docs/imagens/bots-canal.png)
+
+![A workflow with a weekly schedule: each step has a bot, a request, a condition and the fields its answer must return, and shows what it returned on the last run](docs/imagens/fluxo.png)
+
+![The settings of a bot: its instructions, its memory, the AI it runs on and a backup AI for when the plan hits its limit](docs/imagens/ia-do-bot.png)
+
 ### A browser for agents
 
 Agents open pages, read them, click and fill forms in a browser inside Vitral, and you watch it
@@ -76,6 +82,8 @@ what a page says reaches the agent marked as third-party text. When only you can
 a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes
 through the model. It needs a Chromium-based browser installed (Chrome, Chromium, Edge, Brave or
 Helium); on Linux, Vitral talks to it through a private pipe, with no port open.
+
+![The built-in browser showing a shop checkout page with a discount code applied, next to the chat list](docs/imagens/navegador.png)
 
 ### Voice
 
@@ -224,7 +232,8 @@ libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev`.
 
 `CLAUDE_FALSO=1` swaps the agent for a fake one that does not call any model, for testing, and
 `ferramentas/aceite-do-time.sh <binary>` runs the end-to-end check of bots, channels, workflows and
-the browser.
+the browser. `ferramentas/prints-readme.sh <binary>` takes the images of this README again, from the
+real app with demo data.
 
 ## More documentation
 

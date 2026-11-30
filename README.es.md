@@ -70,6 +70,12 @@ Vitral.
   intervalo, y un disparador desde la línea de comandos: `vitral --fluxo "Informe" "pedido 42"`. La
   ejecución que falló continúa desde la etapa en que se detuvo, y el historial guarda las últimas.
 
+![Un canal con tres bots, cada uno con su cara: preguntas qué falta para un lanzamiento, el bot líder le pasa el trabajo al redactor y al revisor, y sus respuestas vuelven al canal](docs/imagens/bots-canal.png)
+
+![Un flujo con horario semanal: cada etapa tiene un bot, un pedido, una condición y los campos que debe traer su respuesta, y muestra lo que devolvió en la última ejecución](docs/imagens/fluxo.png)
+
+![La configuración de un bot: sus instrucciones, su memoria, la IA en la que corre y una IA de reserva para cuando el plan llega al límite](docs/imagens/ia-do-bot.png)
+
 ### Un navegador para los agentes
 
 Los agentes abren páginas, las leen, hacen clic y llenan formularios en un navegador dentro de
@@ -79,6 +85,8 @@ tú puedes seguir (una contraseña, un código, un CAPTCHA), el agente lo pide, 
 frente y lo que escribes nunca pasa por el modelo. Necesita un navegador basado en Chromium
 instalado (Chrome, Chromium, Edge, Brave o Helium); en Linux, Vitral habla con él por un canal
 privado, sin ningún puerto abierto.
+
+![El navegador integrado mostrando la página de pago de una tienda con un código de descuento aplicado, junto a la lista de chats](docs/imagens/navegador.png)
 
 ### Voz
 
@@ -232,7 +240,8 @@ libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev`.
 
 `CLAUDE_FALSO=1` cambia el agente por uno falso, que no llama a ningún modelo, para probar, y
 `ferramentas/aceite-do-time.sh <binario>` ejecuta la prueba de punta a punta de los bots, los
-canales, los flujos y el navegador.
+canales, los flujos y el navegador. `ferramentas/prints-readme.sh <binario>` vuelve a tomar las
+imágenes de este README, de la app real con datos de demostración.
 
 ## Más documentación
 
