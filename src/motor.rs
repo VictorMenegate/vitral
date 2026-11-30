@@ -19,6 +19,7 @@ mod importacao;
 mod conversas;
 mod ideias;
 mod bots;
+mod licenca;
 mod agendadas;
 pub mod gasto;
 mod memoria;
@@ -4961,16 +4962,9 @@ impl Motor {
             }
             Err(chamada) => chamada,
         };
-        // O navegador embutido responde da thread dele, quando a página carregar.
+        // O navegador embutido: por site, com a sua licença (`motor/licenca.rs`).
         if chamada.ferramenta.starts_with("navegador_") {
-            let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
-            let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
-                let _ = resposta.try_send(match resultado {
-                    Ok(texto) => Resposta::ok(mcp::cortar_resposta(texto)),
-                    Err(erro) => Resposta::erro(erro),
-                });
-            });
-            self.navegador().pedir(crate::navegador::Pedido::Ferramenta { nome: ferramenta, argumentos, responder });
+            self.ferramenta_do_navegador(&chat, chamada, cx);
             return;
         }
         let a = &chamada.argumentos;

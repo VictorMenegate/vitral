@@ -1,0 +1,168 @@
+//! A licença do dono para o que o próprio Vitral faz a pedido de um chat: abrir um site no
+//! navegador embutido e, em `motor/bots.rs`, acordar um bot que roda sem perguntar.
+//!
+//! As ferramentas `mcp__vitral__*` vão liberadas de antemão para o agente (`--allowedTools`), para
+//! a mensagem entre chats não virar um pedido de permissão a cada uso. A primeira versão do
+//! navegador herdou isso, e a revisão de 30/11/2026 mostrou o furo: qualquer chat abria qualquer
+//! endereço, até da rede de casa, sem perguntar. Aqui o motor pergunta ele mesmo, pelo mesmo
+//! cartão das outras permissões (`PedidoPermissao`), para qualquer agente:
+//!
+//! - o chat em "Sem perguntar" (ou o bot solto) passa direto, como em tudo;
+//! - o navegador se libera por SITE: "Permitir" vale para aquela chamada, e "Não perguntar de
+//!   novo" guarda a regra `site:<servidor>` na conversa (`modelo::regra_de_permissao`);
+//! - o cartão responde por um canal que este módulo escuta: permitido, a ação guardada roda;
+//!   negado, o agente recebe a recusa com o que você escreveu.
+
+use super::*;
+use crate::navegador::{Pedido, endereco_completo, site_do_endereco, so_do_aparelho};
+
+/// O que fica esperando a sua resposta.
+pub(super) enum AcaoGuardada {
+    /// Uma ferramenta `navegador_*`: o site de que ela trata e os que o chat já tem liberados
+    /// (`None`: o chat roda sem perguntar).
+    Navegador { ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
+}
+
+impl AcaoGuardada {
+    fn recusar(self, motivo: &str) {
+        match self {
+            AcaoGuardada::Navegador { resposta, .. } => {
+                let _ = resposta.try_send(Resposta::erro(format!("O usuário não permitiu: {motivo}")));
+            }
+        }
+    }
+}
+
+/// Os sites que a conversa já liberou (as regras `site:` do "Não perguntar de novo").
+pub(super) fn sites_liberados(chat: &Chat) -> Vec<String> {
+    chat.permitidas.iter().filter_map(|regra| regra.strip_prefix("site:")).map(str::to_string).collect()
+}
+
+impl Motor {
+    /// Uma ferramenta `navegador_*` de um chat: roda já se o site está liberado (ou o chat não
+    /// pergunta), senão pede a você.
+    pub(super) fn ferramenta_do_navegador(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) {
+        let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
+        // O site de que o pedido trata: o do endereço pedido, ou o da página que está aberta.
+        let alvo = if ferramenta == "navegador_abrir" {
+            match endereco_completo(argumentos["url"].as_str().unwrap_or_default()) {
+                Some(url) => url,
+                None => {
+                    let _ = resposta.try_send(Resposta::erro("Só abro páginas da web (http ou https)."));
+                    return;
+                }
+            }
+        } else {
+            self.navegador().estado().url
+        };
+        let site = site_do_endereco(&alvo);
+        if site.as_deref().is_some_and(so_do_aparelho) {
+            let _ = resposta.try_send(Resposta::erro("Esse endereço é da rede do próprio aparelho: não abro."));
+            return;
+        }
+        let sem_perguntar = self.permissao_de(chat) == "bypassPermissions";
+        let liberados = sites_liberados(chat);
+        let precisa = !sem_perguntar && site.as_ref().is_some_and(|s| !liberados.contains(s));
+        // O que o cartão mostra: os argumentos e o site (que é também de onde sai a regra).
+        let mut entrada = argumentos.clone();
+        if let Some(campos) = entrada.as_object_mut() {
+            if ferramenta == "navegador_abrir" {
+                campos.insert("url".into(), json!(alvo));
+            }
+            if let Some(site) = &site {
+                campos.insert("site".into(), json!(site));
+            }
+        }
+        let nome = format!("mcp__vitral__{ferramenta}");
+        let acao = AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
+        if precisa {
+            self.pedir_licenca(chat, &nome, entrada, acao, cx);
+        } else {
+            self.fazer(acao);
+        }
+    }
+
+    /// Abre o cartão de permissão do pedido e guarda a ação até você responder.
+    pub(super) fn pedir_licenca(&mut self, chat: &Chat, ferramenta: &str, entrada: Value, acao: AcaoGuardada, cx: &mut Context<Self>) {
+        let (responder, respondido) = smol::channel::bounded::<Resposta>(1);
+        let pedido = texto_do_pedido(ferramenta, &entrada);
+        self.permissoes.push(PedidoPermissao { id: novo_id(), chat: chat.id.clone(), ferramenta: ferramenta.to_string(), entrada, motivo_do_hook: None, chamada: None, resposta: responder });
+        self.execucao.insert(chat.id.clone(), Execucao::EsperandoVoce);
+        self.registrar("permissao", &chat.id, &chat.id, &pedido);
+        if !self.janela_ativa {
+            self.notificar(chat, &pedido, true);
+        }
+        cx.spawn(async move |motor, cx| {
+            // O cartão responde como responde ao Claude Code: `{"behavior": "allow" | "deny", …}`.
+            // Sem resposta (o turno foi parado e o pedido saiu), a ação é recusada.
+            let decisao = respondido.recv().await.ok().and_then(|r| serde_json::from_str::<Value>(&r.texto).ok());
+            let _ = motor.update(cx, |m, cx| {
+                match decisao {
+                    Some(d) if d["behavior"] == "allow" => m.fazer(acao.permitida()),
+                    Some(d) => acao.recusar(d["message"].as_str().unwrap_or("sem explicação")),
+                    None => acao.recusar("o pedido foi cancelado"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Roda a ação (já permitida, ou que não precisava perguntar).
+    fn fazer(&mut self, acao: AcaoGuardada) {
+        match acao {
+            AcaoGuardada::Navegador { ferramenta, argumentos, liberados, resposta, .. } => {
+                let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
+                    let _ = resposta.try_send(match resultado {
+                        Ok(texto) => Resposta::ok(mcp::cortar_resposta(texto)),
+                        Err(erro) => Resposta::erro(erro),
+                    });
+                });
+                self.navegador().pedir(Pedido::Ferramenta { nome: ferramenta, argumentos, liberados, responder });
+            }
+        }
+    }
+}
+
+impl AcaoGuardada {
+    /// A ação depois do seu "Permitir": o site dela vale para esta chamada.
+    fn permitida(self) -> Self {
+        match self {
+            AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados, resposta } => {
+                let liberados = liberados.map(|mut l| {
+                    l.extend(site.clone());
+                    l
+                });
+                AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados, resposta }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::sites_liberados;
+    use crate::modelo::{Chat, regra_de_permissao};
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn o_navegador_se_libera_por_site() {
+        let pasta = Path::new("/tmp");
+        // Abrir, ler, clicar e escrever no mesmo site caem na mesma regra.
+        let regra = |ferramenta: &str, entrada| regra_de_permissao(&format!("mcp__vitral__{ferramenta}"), &entrada, pasta);
+        assert_eq!(regra("navegador_abrir", json!({"url": "https://loja.exemplo/a", "site": "loja.exemplo"})).as_deref(), Some("site:loja.exemplo"));
+        assert_eq!(regra("navegador_clicar", json!({"alvo": "3", "site": "loja.exemplo"})).as_deref(), Some("site:loja.exemplo"));
+        assert_eq!(regra("navegador_ler", json!({"site": "outro.exemplo"})).as_deref(), Some("site:outro.exemplo"));
+        // Sem site (a página em branco) não há regra para guardar.
+        assert_eq!(regra("navegador_ler", json!({})), None);
+        // As outras ferramentas do Vitral continuam com a regra por nome.
+        assert_eq!(regra("listar_chats", json!({})).as_deref(), Some("ferramenta:mcp__vitral__listar_chats"));
+        let mut chat = Chat::novo("c1".into(), "x", PathBuf::from("/tmp"));
+        chat.permitidas = vec!["edicoes".into(), "site:loja.exemplo".into(), "bash:ls".into(), "site:localhost:3000".into()];
+        assert_eq!(sites_liberados(&chat), ["loja.exemplo", "localhost:3000"]);
+        assert!(chat.permite("mcp__vitral__navegador_clicar", &json!({"alvo": "1", "site": "loja.exemplo"})));
+        assert!(!chat.permite("mcp__vitral__navegador_abrir", &json!({"url": "https://x.io/", "site": "x.io"})));
+    }
+}

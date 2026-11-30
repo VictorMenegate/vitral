@@ -674,6 +674,9 @@ pub fn regra_de_permissao(
             let comando = entrada["command"].as_str()?.trim();
             (!comando.is_empty()).then(|| format!("bash:{comando}"))
         }
+        // O navegador embutido se libera por site, e não por ferramenta: liberar "ler" não libera
+        // ler qualquer página (`motor::licenca`). Sem site (a página em branco), não há regra.
+        nome if nome.starts_with("mcp__vitral__navegador_") => entrada["site"].as_str().filter(|s| !s.is_empty()).map(|site| format!("site:{site}")),
         _ => Some(format!("ferramenta:{ferramenta}")),
     }
 }
