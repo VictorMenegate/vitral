@@ -782,8 +782,41 @@ fn pintar_relogio(b: Bounds<Pixels>, cor: Hsla, desde: f64, window: &mut Window,
 
 thread_local! {
     /// Os lugares dos anéis de cada painel, na janela, com a cor: zerados a cada desenho das
-    /// mensagens dele (`limpar_aneis`), preenchidos no prepaint.
-    static ANEIS: std::cell::RefCell<std::collections::HashMap<u64, Vec<(Bounds<Pixels>, Hsla, Forma)>>> = Default::default();
+    /// mensagens dele (`limpar_aneis`), preenchidos no prepaint. Cada lugar tem o número dele
+    /// (a ordem em que nasceu no desenho): a lista da conversa mede e posiciona um bloco mais de
+    /// uma vez no mesmo quadro (quando o conteúdo cresce e ela rola para o fim), e sem o número o
+    /// lugar de antes da rolagem ficava junto do certo, com um segundo ponto pulsando em cima da
+    /// mensagem de cima (dono, 30/11/2026: "o ponto tá ficando em cima da mensagem").
+    static ANEIS: std::cell::RefCell<std::collections::HashMap<u64, LugaresDoPainel>> = Default::default();
+}
+
+/// Os lugares de um painel: quantos já nasceram neste desenho e onde cada um ficou por último.
+#[derive(Default)]
+struct LugaresDoPainel {
+    nascidos: usize,
+    lugares: Vec<(usize, Bounds<Pixels>, Hsla, Forma)>,
+}
+
+/// Um lugar novo no painel (no desenho): o número dele.
+fn nascer(painel: u64) -> usize {
+    ANEIS.with(|a| {
+        let mut todos = a.borrow_mut();
+        let painel = todos.entry(painel).or_default();
+        painel.nascidos += 1;
+        painel.nascidos
+    })
+}
+
+/// Onde o lugar `numero` ficou neste prepaint: o de antes (do mesmo quadro) é trocado.
+fn marcar(painel: u64, numero: usize, limites: Bounds<Pixels>, cor: Hsla, forma: Forma) {
+    ANEIS.with(|a| {
+        let mut todos = a.borrow_mut();
+        let lugares = &mut todos.entry(painel).or_default().lugares;
+        match lugares.iter_mut().find(|l| l.0 == numero) {
+            Some(lugar) => *lugar = (numero, limites, cor, forma),
+            None => lugares.push((numero, limites, cor, forma)),
+        }
+    });
 }
 
 /// O que a vista dos anéis pinta num lugar: o anel girando, o ponto que pulsa com o halo (o estado
@@ -798,30 +831,33 @@ pub enum Forma {
 
 /// Começo do desenho das mensagens de um painel: os lugares de antes saem.
 pub fn limpar_aneis(painel: u64) {
-    ANEIS.with(|a| a.borrow_mut().remove(&painel));
+    // Só os lugares saem; a contagem dos números segue (os anéis das chamadas de cima já
+    // nasceram neste desenho, antes desta limpeza, e o número deles tem de continuar único).
+    ANEIS.with(|a| {
+        if let Some(painel) = a.borrow_mut().get_mut(&painel) {
+            painel.lugares.clear();
+        }
+    });
 }
 
 /// O lugar de um anel girando dentro da conversa: vazio, do tamanho dele; `AneisDaConversa` pinta
 /// o anel ali.
 pub fn lugar_do_anel(painel: u64, cor: Hsla, lado: f32) -> Div {
-    div().flex_none().size(r(lado)).on_prepaint(move |limites, _, _| {
-        ANEIS.with(|a| a.borrow_mut().entry(painel).or_default().push((limites, cor, Forma::Anel)));
-    })
+    let numero = nascer(painel);
+    div().flex_none().size(r(lado)).on_prepaint(move |limites, _, _| marcar(painel, numero, limites, cor, Forma::Anel))
 }
 
 /// O lugar do ponto que pulsa (a etapa ativa da trilha): `AneisDaConversa` o pinta ali.
 pub fn lugar_do_ponto(painel: u64, cor: Hsla, lado: f32) -> Div {
-    div().flex_none().size(r(lado)).on_prepaint(move |limites, _, _| {
-        ANEIS.with(|a| a.borrow_mut().entry(painel).or_default().push((limites, cor, Forma::Ponto)));
-    })
+    let numero = nascer(painel);
+    div().flex_none().size(r(lado)).on_prepaint(move |limites, _, _| marcar(painel, numero, limites, cor, Forma::Ponto))
 }
 
 /// O lugar do relógio com décimos ("3,2 s"), contado desde `desde`: a vista dos anéis escreve o
 /// número a cada batida, sem redesenhar a conversa. `largura` em px a 100%.
 pub fn lugar_do_relogio(painel: u64, cor: Hsla, desde: f64, largura: f32) -> Div {
-    div().flex_none().w(r(largura)).h(r(16.)).on_prepaint(move |limites, _, _| {
-        ANEIS.with(|a| a.borrow_mut().entry(painel).or_default().push((limites, cor, Forma::Relogio { desde })));
-    })
+    let numero = nascer(painel);
+    div().flex_none().w(r(largura)).h(r(16.)).on_prepaint(move |limites, _, _| marcar(painel, numero, limites, cor, Forma::Relogio { desde }))
 }
 
 /// "3,2 s", "1 min 04 s": o tempo do relógio da trilha, com décimos no primeiro minuto.
@@ -862,7 +898,7 @@ impl RenderOnce for AneisDaConversa {
                     if !ativo {
                         return;
                     }
-                    let aneis = ANEIS.with(|a| a.borrow().get(&painel).cloned().unwrap_or_default());
+                    let aneis: Vec<(Bounds<Pixels>, Hsla, Forma)> = ANEIS.with(|a| a.borrow().get(&painel).map(|p| p.lugares.iter().map(|(_, b, cor, forma)| (*b, *cor, *forma)).collect()).unwrap_or_default());
                     // A fase do pulso do ponto: 1,4 s por batida.
                     let pulso = ((giro - parado) / TAU).rem_euclid(1.);
                     for (b, cor, forma) in aneis.into_iter().filter(|(b, ..)| limites.intersects(b)) {

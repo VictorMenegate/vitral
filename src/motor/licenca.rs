@@ -76,6 +76,8 @@ impl Motor {
             }
         }
         let nome = format!("mcp__vitral__{ferramenta}");
+        // A lista ganha o item do navegador enquanto um chat o usa.
+        cx.notify();
         let acao = AcaoGuardada::Navegador { chat: chat.id.clone(), ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
         if precisa {
             self.pedir_licenca(chat, &nome, entrada, acao, cx);

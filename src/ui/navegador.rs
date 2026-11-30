@@ -110,7 +110,10 @@ impl TelaDoNavegador {
         });
         let foco = endereco.read(cx).focus_handle(cx);
         window.focus(&foco, cx);
-        TelaDoNavegador { motor, janela, navegador, dono: String::new(), endereco, foco: cx.focus_handle(), vista: Vista::default(), area: Rc::new(Cell::new(Bounds::default())), _assinaturas: vec![ao_enter], _relogio: relogio }
+        // Com um chat usando o navegador, a tela abre na aba dele: é para ver o que o bot vê.
+        let dono = navegador.donos().into_iter().find(|d| !d.is_empty()).unwrap_or_default();
+        navegador.olhar(Some(&dono));
+        TelaDoNavegador { motor, janela, navegador, dono, endereco, foco: cx.focus_handle(), vista: Vista::default(), area: Rc::new(Cell::new(Bounds::default())), _assinaturas: vec![ao_enter], _relogio: relogio }
     }
 
     /// Há foto nova, a página mudou de endereço ou uma aba abriu ou fechou: a tela redesenha, e o

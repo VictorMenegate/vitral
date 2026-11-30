@@ -3159,6 +3159,11 @@ impl Motor {
         self.navegador.get_or_insert_with(|| std::sync::Arc::new(crate::navegador::Navegador::novo(pasta.join("perfil"), pasta.join("capturas")))).clone()
     }
 
+    /// Algum chat tem uma página aberta no navegador embutido (a lista mostra o item dele).
+    pub fn navegador_em_uso(&self) -> bool {
+        self.navegador.as_ref().is_some_and(|n| n.donos().iter().any(|dono| !dono.is_empty()))
+    }
+
     pub fn permissao_de(&self, chat: &Chat) -> String {
         // O modo escolhido no chat vale; sem ele, o bot solto roda sem perguntar.
         chat.permissao

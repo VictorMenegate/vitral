@@ -1232,12 +1232,16 @@ impl Janela {
                     let _ = janela.update(cx, |this, cx| this.abrir_time(window, cx));
                 }
             }))
-            // O navegador embutido: a página que você e os bots abrem.
-            .child(linha("lista-navegador", Lucide::Compass, tr!("Navegador"), no_navegador).on_click({
-                let janela = ctx.janela.clone();
-                move |_, window: &mut Window, cx: &mut App| {
-                    let _ = janela.update(cx, |this, cx| this.abrir_navegador(window, cx));
-                }
+            // O navegador embutido não é um lugar fixo da lista (dono, 30/11/2026: "não é pra virar
+            // aba, é pra ser usado só quando precisa"): o item só aparece enquanto um chat tem
+            // uma página aberta nele (ou com a tela dele à vista), para você ver o que o bot vê.
+            .children((no_navegador || motor.navegador_em_uso()).then(|| {
+                linha("lista-navegador", Lucide::Compass, tr!("Navegador"), no_navegador).on_click({
+                    let janela = ctx.janela.clone();
+                    move |_, window: &mut Window, cx: &mut App| {
+                        let _ = janela.update(cx, |this, cx| this.abrir_navegador(window, cx));
+                    }
+                })
             }))
     }
 

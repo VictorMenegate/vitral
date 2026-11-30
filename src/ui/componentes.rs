@@ -12,6 +12,7 @@ pub mod fundo_vivo;
 mod malha;
 pub mod orbe;
 pub mod metal;
+pub mod rosto;
 pub mod vista_viva;
 mod paineis;
 mod superficies;

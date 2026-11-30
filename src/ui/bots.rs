@@ -23,7 +23,10 @@ use gpui_kit::*;
 
 use super::{
     Janela,
-    componentes::{ControleSegmentado, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario, icone},
+    componentes::{
+        ControleSegmentado, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario, icone,
+        rosto::{Olhar, rosto_do_bot},
+    },
     configuracoes::{Opcao, menu_escolha},
     dialogos::{com_til, nome_da_pasta},
 };
@@ -86,6 +89,15 @@ fn estado_do_fluxo(fluxo: &Fluxo, m: &Motor) -> SharedString {
         EstadoDaCorrida::Feita => tr!("Terminou"),
         EstadoDaCorrida::Falhou(erro) => tr!("Falhou na etapa {n}: {erro}", n = n, erro = erro),
         EstadoDaCorrida::Parada => tr!("Parado na etapa {n}", n = n),
+    }
+}
+
+/// Para onde o rosto do bot olha: para o trabalho quando trabalha, para você quando espera.
+fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
+    match bot.chat.as_deref().map(|c| m.execucao(c)) {
+        Some(Execucao::Rodando { .. }) => Olhar::Trabalhando,
+        Some(Execucao::EsperandoVoce) => Olhar::EsperandoVoce,
+        _ => Olhar::Parado,
     }
 }
 
@@ -280,7 +292,8 @@ impl TelaDoTime {
                 .child(div().flex_1().metadado().text_color(Cores::tenue()).child(titulo))
                 .child(botao_icone(id, Lucide::Plus, dica, TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| criar(this, window, cx))))
         };
-        let linha = |escolha: Escolha, simbolo: Lucide, nome: String, detalhe: SharedString, alerta: bool| {
+        let simbolo = |simbolo: Lucide| div().flex_none().text_color(Cores::tenue()).child(icone(simbolo, 14., window)).into_any_element();
+        let linha = |escolha: Escolha, marca: AnyElement, nome: String, detalhe: SharedString, alerta: bool| {
             let escolhido = self.escolha.as_ref() == Some(&escolha);
             let id: SharedString = format!("linha-do-time-{escolha:?}").into();
             h_flex()
@@ -293,16 +306,21 @@ impl TelaDoTime {
                 .cursor_pointer()
                 .when(escolhido, |s| s.bg(Cores::selecao()))
                 .when(!escolhido, |s| s.hover(|s| s.bg(Cores::hover())))
-                .child(div().flex_none().text_color(Cores::tenue()).child(icone(simbolo, 14., window)))
+                .child(marca)
                 .child(div().flex_1().min_w_0().truncate().text_size(r(13.)).text_color(Cores::texto()).child(if nome.trim().is_empty() { tr!("Sem nome").to_string() } else { nome }))
                 .child(div().flex_none().max_w(r(96.)).truncate().metadado().text_color(if alerta { Cores::espera() } else { Cores::apagado() }).child(detalhe))
                 .on_click(cx.listener(move |this, _, window, cx| this.escolher(Some(escolha.clone()), window, cx)))
         };
-        let bots: Vec<AnyElement> = time.bots.iter().map(|b| linha(Escolha::Bot(b.id.clone()), Lucide::Bot, b.nome.clone(), estado_do_bot(b, m), false).into_any_element()).collect();
+        // Cada bot com o rosto dele (a malha do logo na cor dele, com os olhos).
+        let bots: Vec<AnyElement> = time
+            .bots
+            .iter()
+            .map(|b| linha(Escolha::Bot(b.id.clone()), rosto_do_bot(&b.id, 18., olhar_do_bot(b, m)).into_any_element(), b.nome.clone(), estado_do_bot(b, m), false).into_any_element())
+            .collect();
         let canais: Vec<AnyElement> = time
             .canais
             .iter()
-            .map(|c| linha(Escolha::Canal(c.id.clone()), Lucide::MessagesSquare, c.nome.clone(), c.falas.len().to_string().into(), false).into_any_element())
+            .map(|c| linha(Escolha::Canal(c.id.clone()), simbolo(Lucide::MessagesSquare), c.nome.clone(), c.falas.len().to_string().into(), false).into_any_element())
             .collect();
         let fluxos: Vec<AnyElement> = time
             .fluxos
@@ -316,7 +334,7 @@ impl TelaDoTime {
                     _ if f.com_hora => f.horario.as_ref().map(Horario::escrito).unwrap_or_default().into(),
                     _ => SharedString::default(),
                 };
-                linha(Escolha::Fluxo(f.id.clone()), Lucide::Workflow, f.nome.clone(), detalhe, esperando).into_any_element()
+                linha(Escolha::Fluxo(f.id.clone()), simbolo(Lucide::Workflow), f.nome.clone(), detalhe, esperando).into_any_element()
             })
             .collect();
         v_flex()
@@ -335,6 +353,12 @@ impl TelaDoTime {
                     .gap(esp::E8)
                     .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::Bot, 18., window)))
                     .child(div().flex_1().text_size(r(18.)).line_height(r(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(tr!("Bots")))
+                    // O navegador embutido não tem item na lista (dono, 30/11/2026: "não é pra
+                    // virar aba, é pra ser usado só quando precisa"): abre daqui, ou pelo item que
+                    // aparece enquanto um chat o usa.
+                    .child(botao_icone("abrir-navegador", Lucide::Compass, tr!("Abrir o navegador"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| {
+                        let _ = this.janela.update(cx, |j, cx| j.abrir_navegador(window, cx));
+                    })))
                     .child(botao_icone("fechar-time", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.fechar(window, cx)))),
             )
             .child(secao(tr!("Bots"), "novo-bot", tr!("Novo bot"), |this, window, cx| {
@@ -462,6 +486,7 @@ impl TelaDoTime {
             .child(
                 h_flex()
                     .gap(esp::E8)
+                    .child(rosto_do_bot(&bot.id, 40., olhar_do_bot(bot, m)))
                     .child(div().flex_1().min_w_0().child(Input::new(nome)))
                     .child(
                         botao_primario("conversar-com-o-bot", Some(Lucide::MessageSquare.into()), tr!("Conversar"), TamanhoBotao::Controle, window, cx)
@@ -564,6 +589,8 @@ impl TelaDoTime {
                     .child(
                         h_flex()
                             .gap(esp::E8)
+                            // A fala de um bot leva o rosto dele (o bot apagado fica só com o nome).
+                            .children(m.time().achar_bot(&f.de).filter(|_| !de_voce).map(|b| rosto_do_bot(&b.id, 18., Olhar::Parado)))
                             .child(div().rotulo().text_color(if de_voce { Cores::texto() } else { Cores::destaque_texto() }).child(if de_voce { tr!("Você").to_string() } else { f.de.clone() }))
                             .child(div().metadado().text_color(Cores::apagado()).child(hora_local(f.quando))),
                     )
