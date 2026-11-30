@@ -857,11 +857,25 @@ pub(super) struct Opcao {
     pub nome: SharedString,
     pub descricao: Option<SharedString>,
     pub simbolo: Option<Simbolo>,
+    /// O título do grupo da opção no menu: as seguidas com o mesmo grupo ficam embaixo dele.
+    pub grupo: Option<SharedString>,
+    /// O que o chip mostra quando a opção está escolhida, se não é o nome ("Codex · Padrão").
+    pub no_chip: Option<SharedString>,
 }
 
 impl Opcao {
     pub(super) fn new(valor: impl Into<String>, nome: impl Into<SharedString>) -> Self {
-        Opcao { valor: valor.into(), nome: nome.into(), descricao: None, simbolo: None }
+        Opcao { valor: valor.into(), nome: nome.into(), descricao: None, simbolo: None, grupo: None, no_chip: None }
+    }
+
+    pub(super) fn grupo(mut self, g: impl Into<SharedString>) -> Self {
+        self.grupo = Some(g.into());
+        self
+    }
+
+    pub(super) fn no_chip(mut self, texto: impl Into<SharedString>) -> Self {
+        self.no_chip = Some(texto.into());
+        self
     }
 
     pub(super) fn descricao(mut self, d: impl Into<SharedString>) -> Self {
@@ -888,9 +902,39 @@ pub(super) fn menu_escolha(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    menu_escolha_com(id, ancora, opcoes, atual, padrao, escolher, false, window, cx)
+}
+
+/// O mesmo menu, com o chip desenhado como um campo: à esquerda, com a borda à vista e do
+/// tamanho do que mostra (a escolha da IA de um bot, que fica sozinha na linha e sumia no preto).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn menu_escolha_campo(
+    id: impl Into<ElementId>,
+    ancora: Anchor,
+    opcoes: Vec<Opcao>,
+    atual: &str,
+    escolher: impl Fn(String, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    menu_escolha_com(id, ancora, opcoes, atual, atual, escolher, true, window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_escolha_com(
+    id: impl Into<ElementId>,
+    ancora: Anchor,
+    opcoes: Vec<Opcao>,
+    atual: &str,
+    padrao: &str,
+    escolher: impl Fn(String, &mut Window, &mut App) + 'static,
+    campo: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let id: ElementId = id.into();
     let escolhida = opcoes.iter().find(|o| o.valor == atual);
-    let nome: SharedString = escolhida.map(|o| o.nome.clone()).unwrap_or_else(|| {
+    let nome: SharedString = escolhida.map(|o| o.no_chip.clone().unwrap_or_else(|| o.nome.clone())).unwrap_or_else(|| {
         if atual.is_empty() { tr!("Escolher") } else { atual.to_string().into() }
     });
     let simbolo = escolhida.and_then(|o| o.simbolo.as_ref());
@@ -905,19 +949,32 @@ pub(super) fn menu_escolha(
             None => chip,
         }
         .construir(window, cx)
-        // No preto, como os outros controles das Configurações (protótipo Linear, 25/11/2026).
-        .bg(Cores::preto())
-        .min_w(r(170.))
-        .justify_between()
+        .map(|chip| {
+            if campo {
+                chip.bg(Cores::caixa_preta()).border_color(if aberto { Cores::borda() } else { Cores::linha() }).text_color(Cores::forte())
+            } else {
+                // No preto, como os outros controles das Configurações (protótipo Linear, 25/11/2026).
+                chip.bg(Cores::preto()).min_w(r(170.)).justify_between().text_color(Cores::texto())
+            }
+        })
         .text_size(r(12.))
-        .text_color(Cores::texto())
     };
     let gatilho = GatilhoChip::new(chip(false), chip(true));
     let (opcoes, atual, escolher) = (Rc::new(opcoes), atual.to_string(), Rc::new(escolher));
     gatilho
         .dropdown_menu_with_anchor(ancora, move |mut menu, window, _| {
             let com_descricao = opcoes.iter().any(|o| o.descricao.is_some());
+            let com_grupos = opcoes.iter().any(|o| o.grupo.is_some());
+            let mut grupo_de_antes: Option<&SharedString> = None;
             for opcao in opcoes.iter() {
+                // Um grupo novo: a linha que separa (menos no primeiro) e o título dele.
+                if let Some(grupo) = opcao.grupo.as_ref().filter(|g| Some(*g) != grupo_de_antes) {
+                    if grupo_de_antes.is_some() {
+                        menu = menu.separator();
+                    }
+                    menu = menu.label(grupo.clone());
+                    grupo_de_antes = Some(grupo);
+                }
                 let marcado = opcao.valor == atual;
                 let simbolo = opcao.simbolo.as_ref().and_then(Simbolo::copia);
                 let item = match (&opcao.descricao, simbolo) {
@@ -939,6 +996,8 @@ pub(super) fn menu_escolha(
                 let (escolher, valor) = (escolher.clone(), opcao.valor.clone());
                 menu = menu.item(item.on_click(move |_, window, cx| escolher(valor.clone(), window, cx)));
             }
+            // Com grupos a lista é comprida (a escolha da IA: os modelos de cada agente): rola.
+            let menu = if com_grupos { menu.max_h(window.viewport_size().height * 0.7).scrollable(true) } else { menu };
             if com_descricao {
                 menu.min_w(tam(window, 400.)).max_w(tam(window, 400.))
             } else {

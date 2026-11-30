@@ -37,7 +37,7 @@ use crate::{
 mod seletores;
 
 use seletores::Barra;
-pub(super) use seletores::rotulo_com_gatilho;
+pub(super) use seletores::{descricao_do_codex, rotulo_com_gatilho};
 pub(super) use seletores::Abertos as AbertosDoModelo;
 
 /// (valor, nome, descrição) dos modos de permissão do Claude Code.

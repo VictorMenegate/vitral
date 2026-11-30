@@ -522,5 +522,10 @@
  "Só se": "Only if",
  "Campos": "Fields",
  "aprovado = sim": "aprovado = sim",
- "aprovado: sim/não, total: número": "aprovado: sim/não, total: número"
+ "aprovado: sim/não, total: número": "aprovado: sim/não, total: número",
+ "Adicionar reserva": "Add backup",
+ "O que o {agente} usa sem escolher": "What {agente} uses if you don't choose",
+ "Escolhido antes": "Chosen before",
+ "Quando o plano bate o limite, o bot passa para a próxima da lista e repete o turno.": "When the plan hits its limit, the bot moves to the next one in the list and runs the turn again.",
+ "A IA nova vale no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "A new AI takes effect on the bot's next turn. Changing the folder opens a new chat for it."
 }

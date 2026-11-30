@@ -506,7 +506,7 @@ fn linhas_do_gemini(escolhido: Option<&str>, oferecidos: &[agente_gemini::Modelo
 
 /// A descrição de um modelo do Codex em português. O catálogo dele vem em inglês e muda a cada
 /// versão: só as frases reconhecidas pelas palavras viram descrição; o resto fica numa linha só.
-fn descricao_do_codex(original: &str) -> SharedString {
+pub(in crate::ui) fn descricao_do_codex(original: &str) -> SharedString {
     let o = original.to_lowercase();
     let tem = |palavras: &[&str]| palavras.iter().any(|p| o.contains(p));
     if tem(&["older", "previous generation"]) {

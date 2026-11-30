@@ -522,5 +522,10 @@
  "Só se": "Solo si",
  "Campos": "Campos",
  "aprovado = sim": "aprovado = sim",
- "aprovado: sim/não, total: número": "aprovado: sim/não, total: número"
+ "aprovado: sim/não, total: número": "aprovado: sim/não, total: número",
+ "Adicionar reserva": "Agregar reserva",
+ "O que o {agente} usa sem escolher": "Lo que {agente} usa si no eliges",
+ "Escolhido antes": "Elegido antes",
+ "Quando o plano bate o limite, o bot passa para a próxima da lista e repete o turno.": "Cuando el plan llega al límite, el bot pasa a la siguiente de la lista y repite el turno.",
+ "A IA nova vale no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "La IA nueva vale en el próximo turno del bot. Cambiar la carpeta abre un chat nuevo para él."
 }

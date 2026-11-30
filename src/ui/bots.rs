@@ -29,9 +29,10 @@ use super::{
     Janela,
     componentes::{
         ControleSegmentado, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario,
+        Marca, Simbolo,
         rosto::{Olhar, rosto_do_bot},
     },
-    configuracoes::{Opcao, menu_escolha},
+    configuracoes::{Opcao, menu_escolha, menu_escolha_campo},
     dialogos::{com_til, nome_da_pasta},
 };
 use crate::{
@@ -62,7 +63,7 @@ pub(super) enum Modo {
 /// Os campos de texto do escolhido: nascem ao escolher e escrevem no motor a cada tecla.
 enum Campos {
     Nada,
-    Bot { nome: Entity<InputState>, instrucoes: Entity<TextareaState>, memoria: Entity<TextareaState>, modelo: Entity<InputState>, reservas: Vec<Entity<InputState>> },
+    Bot { nome: Entity<InputState>, instrucoes: Entity<TextareaState>, memoria: Entity<TextareaState> },
     Canal { nome: Entity<InputState>, fala: Entity<InputState> },
     Fluxo { nome: Entity<InputState>, hora: Entity<InputState>, intervalo: Entity<InputState>, pedidos: Vec<Entity<TextareaState>>, condicoes: Vec<Entity<InputState>>, campos: Vec<Entity<InputState>> },
 }
@@ -79,10 +80,62 @@ pub(super) struct TelaDoTime {
     _assinaturas: Vec<Subscription>,
 }
 
-/// O texto de um campo como modelo: vazio é o padrão do agente.
-fn modelo_do_campo(texto: &str) -> Option<String> {
-    let texto = texto.trim();
-    (!texto.is_empty()).then(|| texto.to_string())
+/// A chave de uma IA (agente e modelo) no menu da escolha: "codex|gpt-5.5"; sem modelo, o
+/// padrão do agente ("codex|").
+fn chave_da_ia(agente: Agente, modelo: Option<&str>) -> String {
+    format!("{}|{}", agente.nome().to_lowercase(), modelo.unwrap_or_default())
+}
+
+/// O agente e o modelo de uma chave do menu da escolha.
+fn ler_chave_da_ia(chave: &str) -> Option<(Agente, Option<String>)> {
+    let (agente, modelo) = chave.split_once('|')?;
+    let agente = Agente::TODOS.into_iter().find(|a| a.nome().eq_ignore_ascii_case(agente))?;
+    Some((agente, (!modelo.trim().is_empty()).then(|| modelo.trim().to_string())))
+}
+
+/// Os modelos que cada agente oferece: o valor, o nome e uma linha sobre ele. O do Claude são as
+/// famílias (quem escolhe a versão é o Claude Code); os outros, o catálogo do agente instalado.
+fn modelos_do_agente(agente: Agente) -> Vec<(String, String, String)> {
+    match agente {
+        Agente::Claude => super::composer::MODELOS[1..]
+            .iter()
+            .zip(super::composer::DESCRICOES_DE_MODELO)
+            .map(|((valor, nome), descricao)| (valor.to_string(), crate::i18n::traduzir(nome).to_string(), crate::i18n::traduzir(descricao).to_string()))
+            .collect(),
+        Agente::Codex => crate::agente_codex::modelos().into_iter().map(|m| (m.slug, m.nome, super::composer::descricao_do_codex(&m.descricao).to_string())).collect(),
+        outro => crate::agente_gemini::modelos_de(outro).into_iter().map(|m| (m.valor, m.nome, String::new())).collect(),
+    }
+}
+
+/// O menu da escolha da IA (dono, 30/11/2026: "melhora essa seleção da IA"): no lugar de um
+/// menu de agente e um campo de escrever o modelo, um menu só, com os agentes instalados em
+/// grupos e, em cada um, o padrão dele e os modelos que ele oferece, cada um com a marca. O que
+/// está escolhido e saiu do catálogo continua na lista.
+fn opcoes_de_ia(agente_atual: Agente, modelo_atual: Option<&str>) -> Vec<Opcao> {
+    let mut agentes = Agente::instalados();
+    if !agentes.contains(&agente_atual) {
+        agentes.push(agente_atual);
+    }
+    let mut opcoes = Vec::new();
+    for agente in agentes {
+        let marca = || Simbolo::Marca(Marca::do_agente(agente));
+        let nome = agente.nome();
+        opcoes.push(
+            Opcao::new(chave_da_ia(agente, None), tr!("Padrão"))
+                .descricao(tr!("O que o {agente} usa sem escolher", agente = nome))
+                .simbolo(marca())
+                .grupo(nome)
+                .no_chip(format!("{nome} · {}", tr!("Padrão"))),
+        );
+        let modelos = modelos_do_agente(agente);
+        for (valor, titulo, descricao) in &modelos {
+            opcoes.push(Opcao::new(chave_da_ia(agente, Some(valor)), titulo.clone()).descricao(descricao.clone()).simbolo(marca()).grupo(nome).no_chip(format!("{nome} · {titulo}")));
+        }
+        if let Some(antigo) = modelo_atual.filter(|m| agente == agente_atual && !modelos.iter().any(|(v, ..)| v == m)) {
+            opcoes.push(Opcao::new(chave_da_ia(agente, Some(antigo)), antigo.to_string()).descricao(tr!("Escolhido antes")).simbolo(marca()).grupo(nome).no_chip(format!("{nome} · {antigo}")));
+        }
+    }
+    opcoes
 }
 
 /// Como está a passada de um fluxo, numa linha.
@@ -105,6 +158,9 @@ fn estado_do_fluxo(fluxo: &Fluxo, m: &Motor) -> SharedString {
         EstadoDaCorrida::Parada => tr!("Parado na etapa {n}", n = n),
     }
 }
+
+/// A largura da coluna dos rótulos na tela de um bot.
+const COLUNA_DO_ROTULO: f32 = 84.;
 
 /// Quantas passadas do histórico de um fluxo a tela mostra.
 const PASSADAS_A_VISTA: usize = 8;
@@ -193,33 +249,13 @@ impl TelaDoTime {
                             .placeholder(tr!("O que este bot é e como trabalha: o papel dele, o que confere, o que nunca faz."))
                             .default_value(bot.instrucoes.clone())
                     });
-                    let modelo = linha(bot.modelo.clone().unwrap_or_default(), tr!("O padrão do agente"), window, cx);
                     let memoria = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(tr!("Nada ainda. Uma lembrança por linha.")).default_value(bot.memoria.join("\n")));
                     let e = id.clone();
                     self.ligar_texto(&memoria, window, cx, move |m, t, cx| m.mudar_bot(&e, |x| x.memoria = t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(), cx));
-                    let (a, b, c) = (id.clone(), id.clone(), id.clone());
+                    let (a, b) = (id.clone(), id.clone());
                     self.ligar(&nome, window, cx, move |m, t, cx| m.mudar_bot(&a, |x| x.nome = t, cx));
                     self.ligar_texto(&instrucoes, window, cx, move |m, t, cx| m.mudar_bot(&b, |x| x.instrucoes = t, cx));
-                    self.ligar(&modelo, window, cx, move |m, t, cx| m.mudar_bot(&c, |x| x.modelo = modelo_do_campo(&t), cx));
-                    // Um campo de modelo por reserva, na ordem da lista.
-                    let mut reservas = Vec::new();
-                    for (n, reserva) in bot.reservas.iter().enumerate() {
-                        let campo = linha(reserva.modelo.clone().unwrap_or_default(), tr!("O padrão do agente"), window, cx);
-                        let d = id.clone();
-                        self.ligar(&campo, window, cx, move |m, t, cx| {
-                            m.mudar_bot(
-                                &d,
-                                |x| {
-                                    if let Some(r) = x.reservas.get_mut(n) {
-                                        r.modelo = modelo_do_campo(&t);
-                                    }
-                                },
-                                cx,
-                            )
-                        });
-                        reservas.push(campo);
-                    }
-                    Campos::Bot { nome, instrucoes, memoria, modelo, reservas }
+                    Campos::Bot { nome, instrucoes, memoria }
                 }
             },
             Some(Escolha::Canal(id)) => match self.motor.read(cx).time().canal(id).cloned() {
@@ -394,68 +430,63 @@ impl TelaDoTime {
         div().metadado().text_color(Cores::tenue()).child(texto)
     }
 
-    /// A escolha do agente: os que o Vitral conhece (e, na reserva, "Sem reserva").
-    fn escolha_de_agente(&self, id: impl Into<ElementId>, atual: Option<Agente>, sem: Option<SharedString>, escolher: impl Fn(Option<Agente>, &mut Window, &mut App) + 'static, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let mut opcoes: Vec<Opcao> = sem.into_iter().map(|nome| Opcao::new("", nome)).collect();
-        opcoes.extend(Agente::TODOS.iter().enumerate().map(|(n, a)| Opcao::new((n + 1).to_string(), a.nome())));
-        let valor = atual.and_then(|a| Agente::TODOS.iter().position(|x| *x == a)).map(|n| (n + 1).to_string()).unwrap_or_default();
-        menu_escolha(
-            id,
-            Anchor::TopLeft,
-            opcoes,
-            &valor,
-            &valor,
-            move |valor, window, cx| {
-                let agente = valor.parse::<usize>().ok().and_then(|n| Agente::TODOS.get(n.wrapping_sub(1)).copied());
-                escolher(agente, window, cx);
-            },
-            window,
-            cx,
-        )
+    /// Uma linha com o rótulo numa coluna de largura fixa (os controles alinham uns embaixo dos
+    /// outros) e, embaixo do controle, a dica.
+    fn linha_rotulada(rotulo: SharedString, controle: AnyElement, dica: Option<SharedString>) -> AnyElement {
+        h_flex()
+            .items_start()
+            .gap(esp::E12)
+            .child(div().flex_none().w(r(COLUNA_DO_ROTULO)).pt(esp::E4).child(Self::rotulo(rotulo)))
+            // O controle no tamanho dele, à esquerda (esticado, o chip centrava o que mostra).
+            .child(v_flex().flex_1().min_w_0().items_start().gap(esp::E4).child(controle).children(dica.map(Self::dica)))
+            .into_any_element()
     }
 
     fn tela_do_bot(&self, bot: &Bot, campos: &Campos, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let Campos::Bot { nome, instrucoes, memoria, modelo, reservas } = campos else {
+        let Campos::Bot { nome, instrucoes, memoria } = campos else {
             return div().into_any_element();
         };
         let id = bot.id.clone();
         let (motor_a, id_a) = (self.motor.clone(), id.clone());
-        let agente = self.escolha_de_agente(
-            "agente-do-bot",
-            Some(bot.agente),
-            None,
-            move |agente, _, cx| {
-                if let Some(agente) = agente {
-                    motor_a.update(cx, |m, cx| m.mudar_bot(&id_a, |b| b.agente = agente, cx));
+        let ia = menu_escolha_campo(
+            "ia-do-bot",
+            Anchor::TopLeft,
+            opcoes_de_ia(bot.agente, bot.modelo.as_deref()),
+            &chave_da_ia(bot.agente, bot.modelo.as_deref()),
+            move |valor, _, cx| {
+                if let Some((agente, modelo)) = ler_chave_da_ia(&valor) {
+                    motor_a.update(cx, |m, cx| m.mudar_bot(&id_a, |b| (b.agente, b.modelo) = (agente, modelo), cx));
                 }
             },
             window,
             cx,
         );
-        // As reservas, em ordem: o agente e o modelo de cada uma, e o X que a tira. Mexer na lista
-        // refaz os campos, para o do modelo não mostrar o texto de uma reserva de antes.
+        // As reservas, em ordem: a IA de cada uma e o X que a tira.
         let linhas_de_reserva: Vec<AnyElement> = bot
             .reservas
             .iter()
             .enumerate()
             .map(|(n, reserva)| {
                 let (motor_r, id_r) = (self.motor.clone(), id.clone());
-                let agente = self.escolha_de_agente(
-                    SharedString::from(format!("agente-da-reserva-{n}")),
-                    Some(reserva.agente),
-                    None,
-                    move |agente, _, cx| {
-                        motor_r.update(cx, |m, cx| {
-                            m.mudar_bot(
-                                &id_r,
-                                |b| {
-                                    if let (Some(r), Some(agente)) = (b.reservas.get_mut(n), agente) {
-                                        r.agente = agente;
-                                    }
-                                },
-                                cx,
-                            )
-                        });
+                let escolha = menu_escolha_campo(
+                    SharedString::from(format!("ia-da-reserva-{n}")),
+                    Anchor::TopLeft,
+                    opcoes_de_ia(reserva.agente, reserva.modelo.as_deref()),
+                    &chave_da_ia(reserva.agente, reserva.modelo.as_deref()),
+                    move |valor, _, cx| {
+                        if let Some((agente, modelo)) = ler_chave_da_ia(&valor) {
+                            motor_r.update(cx, |m, cx| {
+                                m.mudar_bot(
+                                    &id_r,
+                                    |b| {
+                                        if let Some(r) = b.reservas.get_mut(n) {
+                                            (r.agente, r.modelo) = (agente, modelo);
+                                        }
+                                    },
+                                    cx,
+                                )
+                            });
+                        }
                     },
                     window,
                     cx,
@@ -477,22 +508,22 @@ impl TelaDoTime {
                 }));
                 h_flex()
                     .gap(esp::E8)
-                    .child(div().flex_none().w(r(16.)).metadado().text_color(Cores::tenue()).child(format!("{}.", n + 1)))
-                    .child(agente)
-                    .children(reservas.get(n).map(|campo| div().w(r(200.)).child(Input::new(campo).small())))
+                    .child(div().flex_none().w(r(12.)).metadado().text_color(Cores::tenue()).child(format!("{}", n + 1)))
+                    .child(escolha)
                     .child(tirar)
                     .into_any_element()
             })
             .collect();
         let id_n = id.clone();
         let nova_reserva = (bot.reservas.len() < RESERVAS_NO_MAXIMO).then(|| {
-            botao_fantasma("nova-reserva", Some(Lucide::Plus.into()), tr!("Reserva"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
+            botao_fantasma("nova-reserva", Some(Lucide::Plus.into()), tr!("Adicionar reserva"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
                 this.motor.update(cx, |m, cx| {
-                    // A reserva nova nasce num agente que não é o do bot: é para outro plano.
+                    // A reserva nova nasce num agente instalado que não é o do bot: é para outro
+                    // plano.
                     m.mudar_bot(
                         &id_n,
                         |b| {
-                            let agente = Agente::TODOS.iter().copied().find(|a| *a != b.agente && !b.reservas.iter().any(|r| r.agente == *a)).unwrap_or(b.agente);
+                            let agente = Agente::instalados().into_iter().find(|a| *a != b.agente && !b.reservas.iter().any(|r| r.agente == *a)).unwrap_or(b.agente);
                             b.reservas.push(Reserva { agente, modelo: None });
                         },
                         cx,
@@ -559,39 +590,46 @@ impl TelaDoTime {
                     .child(Self::dica(tr!("O que o bot guardou para as próximas conversas. Ele revê sozinho a cada 10 turnos."))),
             )
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(esp::E12)
-                    .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Agente"))).child(agente))
-                    .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Modelo"))).child(div().w(r(200.)).child(Input::new(modelo).small())))
-                    .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Pasta"))).child(pasta)),
-            )
-            .children(bot.chat.is_some().then(|| Self::dica(tr!("O agente e o modelo novos valem no próximo turno do bot. Mudar a pasta abre um chat novo para ele."))))
-            .child(
                 v_flex()
-                    .gap(esp::E4)
-                    .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Reservas"))).children(nova_reserva))
-                    .children(linhas_de_reserva)
-                    .child(Self::dica(tr!("Quando o plano bate o limite, o bot passa para a próxima reserva da lista e repete o turno.")))
+                    .gap(esp::E12)
+                    .child(Self::linha_rotulada(tr!("IA"), ia.into_any_element(), None))
+                    .child(Self::linha_rotulada(
+                        tr!("Reservas"),
+                        v_flex()
+                            .gap(esp::E6)
+                            .children(linhas_de_reserva)
+                            .children(nova_reserva.map(|b| h_flex().child(b)))
+                            .into_any_element(),
+                        Some(tr!("Quando o plano bate o limite, o bot passa para a próxima da lista e repete o turno.")),
+                    ))
                     .children(bot.volta_da_reserva(crate::motor::VOLTA_DA_RESERVA).zip(bot.na_reserva_desde).map(|(volta, desde)| {
                         let (motor, alvo) = (self.motor.clone(), bot.id.clone());
                         // No mesmo dia basta a hora; o limite da semana volta noutro dia.
                         let quando = if data_curta(volta) == data_curta(crate::modelo::agora()) { hora_local(volta) } else { format!("{} {}", data_curta(volta), hora_local(volta)) };
-                        h_flex()
-                            .flex_wrap()
-                            .gap(esp::E8)
-                            .child(div().metadado().text_color(Cores::espera()).child(tr!("Na reserva desde {hora}. Volta sozinho às {volta}.", hora = hora_local(desde), volta = quando)))
-                            .child(
-                                botao_fantasma("voltar-da-reserva", None, tr!("Voltar agora"), TamanhoBotao::Linha, window, cx)
-                                    .on_click(move |_, _, cx| motor.update(cx, |m, cx| m.voltar_da_reserva(&alvo, cx))),
-                            )
-                    })),
-            )
-            .child(
-                v_flex()
-                    .gap(esp::E4)
-                    .child(h_flex().flex_wrap().gap(esp::E8).child(Self::rotulo(tr!("Permissão"))).child(permissao))
-                    .child(Self::dica(if bot.solto { tr!("Este bot age sem pedir a você: comandos e edições saem direto.") } else { tr!("Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.") })),
+                        Self::linha_rotulada(
+                            SharedString::default(),
+                            h_flex()
+                                .flex_wrap()
+                                .gap(esp::E8)
+                                .child(div().metadado().text_color(Cores::espera()).child(tr!("Na reserva desde {hora}. Volta sozinho às {volta}.", hora = hora_local(desde), volta = quando)))
+                                .child(
+                                    botao_fantasma("voltar-da-reserva", None, tr!("Voltar agora"), TamanhoBotao::Linha, window, cx)
+                                        .on_click(move |_, _, cx| motor.update(cx, |m, cx| m.voltar_da_reserva(&alvo, cx))),
+                                )
+                                .into_any_element(),
+                            None,
+                        )
+                    }))
+                    .child(Self::linha_rotulada(
+                        tr!("Pasta"),
+                        pasta,
+                        bot.chat.is_some().then(|| tr!("A IA nova vale no próximo turno do bot. Mudar a pasta abre um chat novo para ele.")),
+                    ))
+                    .child(Self::linha_rotulada(
+                        tr!("Permissão"),
+                        h_flex().child(permissao).into_any_element(),
+                        Some(if bot.solto { tr!("Este bot age sem pedir a você: comandos e edições saem direto.") } else { tr!("Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.") }),
+                    )),
             )
             .into_any_element()
     }
@@ -1160,11 +1198,25 @@ impl Janela {
 
 #[cfg(test)]
 mod testes {
-    use super::modelo_do_campo;
+    use super::{chave_da_ia, ler_chave_da_ia, opcoes_de_ia};
+    use crate::modelo::Agente;
 
     #[test]
-    fn o_campo_vazio_e_o_modelo_padrao() {
-        assert_eq!(modelo_do_campo("  "), None);
-        assert_eq!(modelo_do_campo(" opus "), Some("opus".to_string()));
+    fn a_ia_vai_e_volta_pela_chave_do_menu() {
+        assert_eq!(chave_da_ia(Agente::Codex, None), "codex|");
+        assert_eq!(ler_chave_da_ia(&chave_da_ia(Agente::Claude, Some("opus"))), Some((Agente::Claude, Some("opus".into()))));
+        assert_eq!(ler_chave_da_ia("codex|"), Some((Agente::Codex, None)));
+        assert_eq!(ler_chave_da_ia("gpt"), None);
+        assert_eq!(ler_chave_da_ia("ninguem|x"), None);
+    }
+
+    #[test]
+    fn o_menu_da_ia_tem_o_padrao_e_os_modelos_de_cada_agente() {
+        let opcoes = opcoes_de_ia(Agente::Claude, Some("claude-velho-1"));
+        let chaves: Vec<&str> = opcoes.iter().map(|o| o.valor.as_str()).collect();
+        // O Claude sempre está: o padrão, as famílias e o modelo de antes que saiu da lista.
+        assert_eq!(&chaves[..6], ["claude|", "claude|fable", "claude|opus", "claude|sonnet", "claude|haiku", "claude|claude-velho-1"]);
+        assert!(opcoes.iter().all(|o| o.grupo.is_some() && o.simbolo.is_some() && o.no_chip.is_some()));
+        assert_eq!(opcoes[2].no_chip.as_deref(), Some("Claude · Opus"));
     }
 }

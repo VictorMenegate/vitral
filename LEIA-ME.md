@@ -2648,8 +2648,11 @@ celular", "pede permissão com opção"). O item **Bots** da lista troca a lista
 bots com o rosto e o estado de cada um (trabalhando, esperando você, com erro, respondeu), os
 canais e os fluxos, cada grupo com o **+**. Clicar num bot abre a conversa dele; num canal ou
 num fluxo, a tela dele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
-bot (nome, instruções, agente, modelo, pasta, reserva, permissão) ficam em **Configurações >
-Bots** (o lápis da aba). Fica em `time.json`, na pasta de dados (os campos que esta versão não
+bot (nome, instruções, memória, IA, reservas, pasta, permissão) ficam em **Configurações >
+Bots** (o lápis da aba). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
+IA"): os agentes instalados em grupos, cada um com o padrão dele e os modelos que oferece (as
+famílias do Claude, o catálogo do Codex e o dos ACP), com a marca; o chip mostra "Codex · Padrão".
+Cada reserva usa o mesmo menu. Era um menu de agente e um campo para escrever o nome do modelo. Fica em `time.json`, na pasta de dados (os campos que esta versão não
 conhece são regravados como vieram; ilegível, o arquivo é copiado ao lado e o time abre vazio).
 
 Em 13/11/2026 o dono cortou o Mestre, as rotinas e os ajudantes por não usar. Isto traz parte
