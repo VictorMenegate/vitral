@@ -20,7 +20,7 @@ use crate::navegador::{Pedido, endereco_completo, site_do_endereco, so_do_aparel
 pub(super) enum AcaoGuardada {
     /// Uma ferramenta `navegador_*`: o site de que ela trata e os que o chat já tem liberados
     /// (`None`: o chat roda sem perguntar).
-    Navegador { ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
+    Navegador { chat: String, ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
     /// `pedir_ao_bot` de um chat que pergunta para um bot que roda sem perguntar.
     PedirAoBot { chat: String, bot: String, pedido: String, resposta: Sender<Resposta> },
     /// `falar_no_canal` de um chat que pergunta, citando um bot que roda sem perguntar.
@@ -44,7 +44,8 @@ impl Motor {
     /// pergunta), senão pede a você.
     pub(super) fn ferramenta_do_navegador(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) {
         let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
-        // O site de que o pedido trata: o do endereço pedido, ou o da página que está aberta.
+        // O site de que o pedido trata: o do endereço pedido, ou o da página aberta na aba do chat
+        // (cada chat tem a aba dele no navegador).
         let alvo = if ferramenta == "navegador_abrir" {
             match endereco_completo(argumentos["url"].as_str().unwrap_or_default()) {
                 Some(url) => url,
@@ -54,7 +55,7 @@ impl Motor {
                 }
             }
         } else {
-            self.navegador().estado().url
+            self.navegador().estado(&chat.id).url
         };
         let site = site_do_endereco(&alvo);
         if site.as_deref().is_some_and(so_do_aparelho) {
@@ -75,7 +76,7 @@ impl Motor {
             }
         }
         let nome = format!("mcp__vitral__{ferramenta}");
-        let acao = AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
+        let acao = AcaoGuardada::Navegador { chat: chat.id.clone(), ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
         if precisa {
             self.pedir_licenca(chat, &nome, entrada, acao, cx);
         } else {
@@ -127,14 +128,14 @@ impl Motor {
                 };
                 let _ = resposta.try_send(feito);
             }
-            AcaoGuardada::Navegador { ferramenta, argumentos, liberados, resposta, .. } => {
+            AcaoGuardada::Navegador { chat, ferramenta, argumentos, liberados, resposta, .. } => {
                 let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
                     let _ = resposta.try_send(match resultado {
                         Ok(texto) => Resposta::ok(mcp::cortar_resposta(texto)),
                         Err(erro) => Resposta::erro(erro),
                     });
                 });
-                self.navegador().pedir(Pedido::Ferramenta { nome: ferramenta, argumentos, liberados, responder });
+                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: ferramenta, argumentos, liberados, responder });
             }
         }
     }
@@ -144,12 +145,12 @@ impl AcaoGuardada {
     /// A ação depois do seu "Permitir": o site dela vale para esta chamada.
     fn permitida(self) -> Self {
         match self {
-            AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados, resposta } => {
+            AcaoGuardada::Navegador { chat, ferramenta, argumentos, site, liberados, resposta } => {
                 let liberados = liberados.map(|mut l| {
                     l.extend(site.clone());
                     l
                 });
-                AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados, resposta }
+                AcaoGuardada::Navegador { chat, ferramenta, argumentos, site, liberados, resposta }
             }
             outra => outra,
         }

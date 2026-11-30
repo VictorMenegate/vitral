@@ -1,23 +1,33 @@
 //! O navegador embutido (dono, 27/11/2026: "usa o navegador embutido", na conversa do time de
-//! bots): uma página que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e
+//! bots): páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e
 //! preenchem pelas ferramentas `navegador_*`.
 //!
 //! O Vitral não tem um motor de páginas dentro dele, e o GPUI não embute uma webview no Wayland.
 //! Então o navegador é um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou
 //! Helium), aberto sem janela e com um perfil só do Vitral (sem os seus logins), comandado pelo
 //! protocolo de depuração dele (CDP) num WebSocket local. O que aparece na tela do Vitral é a
-//! foto da página, tirada a cada instante, e o clique, a roda e o teclado de lá vão para a
-//! página. Uma página só, de todos os chats.
+//! foto da página, e o clique, a roda e o teclado de lá vão para a página.
 //!
-//! Tudo roda numa thread própria (`Navegador::novo`): a janela e o motor só mandam pedidos e leem
-//! o estado. O navegador sobe no primeiro pedido e morre com o Vitral (`processos::Escopo`).
+//! **Uma aba por dono** (revisão de 30/11/2026: com uma página só, um bot navegava e o outro
+//! clicava na página dele): a sua (o dono "") e uma de cada chat que usa o navegador. Cada aba
+//! tem a thread dela, com a ligação dela; um pedido demorado de um bot não segura o seu clique na
+//! sua aba. O Chromium é um só para todas, sobe no primeiro pedido, e a aba que fica parada
+//! `OCIOSA` sem ninguém olhando se fecha (a última leva o Chromium junto). Tudo morre com o
+//! Vitral (`processos::Escopo`).
+//!
+//! O que a primeira versão errava e está tratado aqui: o `alert()` da página travava tudo por
+//! meio minuto (agora é fechado e contado ao agente); a leitura depois de um clique voltava com a
+//! página velha (agora espera o documento trocar); o clique caía no lugar errado com rolagem
+//! suave, elemento oculto ou número que sumiu; um erro qualquer do protocolo derrubava o
+//! navegador; a rolagem do touchpad enchia a fila; o link de aba nova sumia.
 
 use std::{
+    collections::{HashMap, VecDeque},
     io::{self, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -30,12 +40,14 @@ use serde_json::{Value, json};
 /// tamanho da janela do Vitral.
 pub const LARGURA: u32 = 1280;
 pub const ALTURA: u32 = 800;
-/// De quanto em quanto tempo a foto da página é tirada, com alguém olhando.
+/// De quanto em quanto tempo a foto da página é tirada, com a aba à vista.
 const ENTRE_FOTOS: Duration = Duration::from_millis(500);
 /// Quanto uma página pode demorar para carregar antes de a ferramenta responder assim mesmo.
 const ESPERA_DA_PAGINA: Duration = Duration::from_secs(15);
 /// Quanto do texto da página vai para o agente.
 const TEXTO_DA_PAGINA: usize = 12_000;
+/// A aba sem pedido nem ninguém olhando há este tempo se fecha.
+const OCIOSA: Duration = Duration::from_secs(15 * 60);
 
 // ---------- o WebSocket ----------
 
@@ -157,19 +169,48 @@ impl Ws {
 struct Cdp {
     ws: Ws,
     proximo: u64,
+    /// A ligação caiu (erro de leitura ou de escrita): esta aba não serve mais.
+    caiu: bool,
+    /// O que a página fez sozinha e o agente precisa saber (um aviso que ela abriu).
+    avisos: Vec<String>,
 }
 
 impl Cdp {
+    /// Chama um método do protocolo. O erro pode ser da página (o comando foi recusado: a ligação
+    /// segue boa) ou da ligação (`caiu` fica marcado).
     fn chamar(&mut self, metodo: &str, parametros: Value) -> Result<Value, String> {
         self.proximo += 1;
         let id = self.proximo;
-        self.ws.mandar(&json!({ "id": id, "method": metodo, "params": parametros }).to_string()).map_err(|e| e.to_string())?;
+        if let Err(erro) = self.ws.mandar(&json!({ "id": id, "method": metodo, "params": parametros }).to_string()) {
+            self.caiu = true;
+            return Err(erro.to_string());
+        }
         loop {
-            let texto = self.ws.receber().map_err(|e| e.to_string())?;
+            let texto = match self.ws.receber() {
+                Ok(texto) => texto,
+                Err(erro) => {
+                    self.caiu = true;
+                    return Err(erro.to_string());
+                }
+            };
             let Ok(mensagem) = serde_json::from_str::<Value>(&texto) else {
                 continue;
             };
-            // O que não é a resposta desta chamada é evento da página: passa.
+            // A página abriu um `alert`, um `confirm` ou o "quer mesmo sair?": enquanto ele está
+            // aberto nada mais responde. Fecha com OK e guarda para contar ao agente.
+            if mensagem["method"] == "Page.javascriptDialogOpening" {
+                let aviso = &mensagem["params"];
+                self.avisos.push(format!("A página abriu um aviso ({}): \"{}\". Fechei com OK.", aviso["type"].as_str().unwrap_or("alert"), aviso["message"].as_str().unwrap_or_default()));
+                self.proximo += 1;
+                let fechar = json!({ "id": self.proximo, "method": "Page.handleJavaScriptDialog", "params": { "accept": true } });
+                if self.ws.mandar(&fechar.to_string()).is_err() {
+                    self.caiu = true;
+                    return Err("a ligação com o navegador caiu".into());
+                }
+                continue;
+            }
+            // O que não é a resposta desta chamada é evento da página (ou a resposta de um aviso
+            // fechado): passa.
             if mensagem["id"].as_u64() != Some(id) {
                 continue;
             }
@@ -189,17 +230,88 @@ impl Cdp {
         Ok(resultado["result"]["value"].clone())
     }
 
-    /// Espera a página dizer que carregou (ou o prazo).
-    fn esperar_carregar(&mut self, prazo: Duration) {
-        let limite = Instant::now() + prazo;
-        // A navegação leva um instante para trocar o documento.
-        std::thread::sleep(Duration::from_millis(250));
-        while Instant::now() < limite {
+    /// O que identifica o documento aberto: quando ele nasceu e o endereço. Muda quando a página
+    /// troca (um link, um formulário) e também numa troca de endereço sem recarregar.
+    fn documento(&mut self) -> Option<String> {
+        self.avaliar("String(performance.timeOrigin) + '|' + location.href").ok().and_then(|v| v.as_str().map(str::to_string))
+    }
+
+    /// O documento aberto não é mais o de `antes`. Sem saber qual era o de antes (a aba acabou
+    /// de nascer e ainda não respondia), só vale como troca o que saiu da página em branco: a
+    /// primeira versão tomava "não sei qual era" por "já trocou", e a primeira página de toda aba
+    /// era lida em branco.
+    fn trocou(&mut self, antes: &Option<String>) -> bool {
+        match (self.documento(), antes) {
+            (Some(agora), Some(antes)) => agora != *antes,
+            (Some(agora), None) => !agora.ends_with("|about:blank"),
+            (None, _) => false,
+        }
+    }
+
+    /// Espera a página assentar depois de uma ação. `antes` é o documento de antes dela: a
+    /// primeira versão só olhava o `readyState`, que continua "complete" (o do documento VELHO)
+    /// até o novo chegar, e a leitura depois de um clique voltava com a página anterior. Aqui
+    /// espera primeiro o documento trocar (`troca`: o quanto vale esperar por isso; o clique que
+    /// não navega não troca nunca) e depois o novo terminar de carregar, até `prazo`.
+    fn esperar_pagina(&mut self, antes: Option<String>, troca: Duration, prazo: Duration) {
+        let comeco = Instant::now();
+        while comeco.elapsed() < troca && !self.caiu {
+            // Durante a troca a página fica sem contexto e a pergunta falha: é a troca em curso.
+            if self.trocou(&antes) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        while comeco.elapsed() < prazo && !self.caiu {
             if self.avaliar("document.readyState").ok().as_ref().and_then(Value::as_str) == Some("complete") {
-                return;
+                break;
             }
             std::thread::sleep(Duration::from_millis(150));
         }
+        // O que a página monta logo depois de carregar (ou do clique).
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    /// Abre um endereço e espera carregar. O erro é a página que não abriu (nome que não existe,
+    /// sem rede).
+    fn navegar(&mut self, url: &str, prazo: Duration) -> Result<(), String> {
+        let antes = self.documento();
+        let resultado = self.chamar("Page.navigate", json!({ "url": url }))?;
+        let erro = resultado["errorText"].as_str().filter(|e| !e.is_empty()).map(str::to_string);
+        // "Abortada" não é sempre falha: o navegador aborta a navegação que ele mesmo refaz (a
+        // tentativa de HTTPS num endereço http, um redirecionamento do próprio site). Aí vale
+        // esperar: se o documento trocou, a página abriu.
+        if let Some(erro) = erro.as_ref().filter(|e| !e.contains("ERR_ABORTED")) {
+            return Err(format!("A página não abriu: {erro}"));
+        }
+        // A página chegou quando o documento trocou E saiu da página em branco: numa aba nova, a
+        // navegação que o navegador aborta troca um documento em branco por outro em branco.
+        let em_branco = url == "about:blank";
+        let chegou = |cdp: &mut Cdp| em_branco || (cdp.trocou(&antes) && cdp.documento().is_some_and(|d| !d.ends_with("|about:blank")));
+        let esperar = |cdp: &mut Cdp, quanto: Duration| {
+            let comeco = Instant::now();
+            while comeco.elapsed() < quanto && !cdp.caiu && !chegou(cdp) {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            chegou(cdp)
+        };
+        // Uns segundos; se não chegou (abortada, ou parada), pede de novo uma vez: logo depois de
+        // subir, o navegador com bloqueador embutido (o Helium) segura ou aborta as primeiras
+        // páginas enquanto carrega as listas dele, e a tentativa de HTTPS num endereço http falha
+        // antes de ele ir pelo http (30/11/2026).
+        let comeco = Instant::now();
+        if !esperar(self, prazo.min(Duration::from_secs(6))) {
+            let de_novo = self.chamar("Page.navigate", json!({ "url": url }))?;
+            if let Some(erro) = de_novo["errorText"].as_str().filter(|e| !e.is_empty() && !e.contains("ERR_ABORTED")) {
+                return Err(format!("A página não abriu: {erro}"));
+            }
+            if !esperar(self, prazo) {
+                return Err("A página não abriu: o navegador não saiu do lugar. Tente de novo.".into());
+            }
+        }
+        // Chegou: o resto do prazo é para ela terminar de carregar.
+        self.esperar_pagina(None, Duration::ZERO, prazo.saturating_sub(comeco.elapsed()).max(Duration::from_secs(1)));
+        Ok(())
     }
 
     fn clicar(&mut self, x: f64, y: f64) -> Result<(), String> {
@@ -210,10 +322,11 @@ impl Cdp {
         Ok(())
     }
 
-    fn tecla(&mut self, nome: &str, codigo: i64) -> Result<(), String> {
+    /// Uma tecla. `modificadores` é a soma do protocolo: Alt 1, Ctrl 2, a do sistema 4, Shift 8.
+    fn tecla(&mut self, nome: &str, codigo: i64, modificadores: i64) -> Result<(), String> {
         let texto = if nome == "Enter" { "\r" } else { "" };
-        self.chamar("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": nome, "code": nome, "windowsVirtualKeyCode": codigo, "text": texto }))?;
-        self.chamar("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": nome, "code": nome, "windowsVirtualKeyCode": codigo }))?;
+        self.chamar("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": nome, "code": nome, "windowsVirtualKeyCode": codigo, "modifiers": modificadores, "text": texto }))?;
+        self.chamar("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": nome, "code": nome, "windowsVirtualKeyCode": codigo, "modifiers": modificadores }))?;
         Ok(())
     }
 
@@ -230,11 +343,20 @@ impl Cdp {
         Ok(leitura_em_texto(&dados))
     }
 
-    /// O centro do elemento que `alvo` cita (o número da leitura, um seletor CSS ou o texto dele).
+    /// O centro do elemento que `alvo` cita (o número da leitura, um seletor CSS ou o texto dele),
+    /// já trazido para a vista. O erro diz ao agente o que houve: não achou, o número não existe
+    /// mais, ou há outra coisa por cima dele.
     fn achar(&mut self, alvo: &str) -> Result<(f64, f64), String> {
         let codigo = format!("({ACHAR_NA_PAGINA})({})", serde_json::to_string(alvo).unwrap_or_else(|_| "\"\"".into()));
         let achado = self.avaliar(&codigo)?;
         let ponto: Value = achado.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        if let Some(erro) = ponto["erro"].as_str() {
+            return Err(match erro {
+                "numero" => format!("O número {alvo} não existe mais na página (ela mudou). Chame navegador_ler para ver os números de agora."),
+                "coberto" => format!("\"{alvo}\" está coberto por outra coisa na página: {}. Feche o que está por cima primeiro (um aviso de cookies, uma janela).", ponto["por"].as_str().unwrap_or("um elemento")),
+                _ => format!("Não achei \"{alvo}\" na página. Use navegador_ler para ver os números do que dá para clicar."),
+            });
+        }
         match (ponto["x"].as_f64(), ponto["y"].as_f64()) {
             (Some(x), Some(y)) => Ok((x, y)),
             _ => Err(format!("Não achei \"{alvo}\" na página. Use navegador_ler para ver os números do que dá para clicar.")),
@@ -264,23 +386,62 @@ const LER_A_PAGINA: &str = r#"(() => {
   return JSON.stringify({ titulo: document.title, url: location.href, texto: corta(document.body ? document.body.innerText : '', 40000), itens });
 })()"#;
 
-/// Acha o elemento pelo número da leitura, por um seletor CSS ou pelo texto, traz para a vista e
-/// devolve o centro dele.
+/// Acha o elemento e devolve o centro dele, já na vista. Pelo número da leitura (e só por ele:
+/// número que sumiu é erro, não vira busca por texto, que clicava no primeiro "R$ 79,90" ao
+/// procurar o "7"), por um seletor CSS, ou pelo texto de um elemento VISÍVEL (o menu de celular
+/// escondido tem os mesmos textos). A rolagem é instantânea (com a suave do site, a posição lida
+/// logo depois era a de antes de rolar), e se há outra coisa por cima do ponto, o clique não vai.
 const ACHAR_NA_PAGINA: &str = r#"(alvo) => {
+  const visivel = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
   let e = null;
-  if (/^\d+$/.test(alvo.trim())) e = document.querySelector('[data-vitral="' + alvo.trim() + '"]');
+  if (/^\d+$/.test(alvo.trim())) {
+    e = document.querySelector('[data-vitral="' + alvo.trim() + '"]');
+    if (!e) return JSON.stringify({ erro: 'numero' });
+  }
   if (!e) { try { e = document.querySelector(alvo); } catch (_) {} }
   if (!e) {
     const t = alvo.trim().toLowerCase();
-    const nome = x => (x.innerText || x.value || x.placeholder || x.getAttribute('aria-label') || '').trim().toLowerCase();
-    const todos = [...document.querySelectorAll('a, button, input, textarea, select, [role=button], [role=link], label, summary')];
+    const campo = x => ['INPUT', 'TEXTAREA', 'SELECT'].includes(x.tagName) && !['submit', 'button', 'reset'].includes(x.type);
+    const rotulo = x => x.getAttribute('aria-label') || x.placeholder || x.title || x.name || x.id || '';
+    const nome = x => (campo(x) ? rotulo(x) : (x.innerText || x.value || rotulo(x))).trim().toLowerCase();
+    const todos = [...document.querySelectorAll('a, button, input, textarea, select, [role=button], [role=link], label, summary')].filter(visivel);
     e = todos.find(x => nome(x) === t) || todos.find(x => nome(x).includes(t));
   }
-  if (!e) return null;
-  e.scrollIntoView({ block: 'center', inline: 'center' });
+  if (!e) return JSON.stringify({ erro: 'nada' });
+  e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = e.getBoundingClientRect();
-  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const cima = document.elementFromPoint(x, y);
+  if (cima && cima !== e && !e.contains(cima) && !cima.contains(e)) {
+    const por = (cima.innerText || cima.getAttribute('aria-label') || cima.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 60);
+    return JSON.stringify({ erro: 'coberto', por });
+  }
+  return JSON.stringify({ x, y });
 }"#;
+
+/// Escolhe a opção de uma lista (`<select>`) pelo texto dela: digitar numa lista não escreve
+/// nada. Devolve se o elemento com o foco era uma lista e a opção existia.
+const ESCOLHER_NA_LISTA: &str = r#"(texto) => {
+  const e = document.activeElement;
+  if (!e || e.tagName !== 'SELECT') return 'nao';
+  const t = texto.trim().toLowerCase();
+  const opcao = [...e.options].find(o => o.text.trim().toLowerCase() === t) || [...e.options].find(o => o.text.toLowerCase().includes(t));
+  if (!opcao) return 'sem';
+  e.value = opcao.value;
+  e.dispatchEvent(new Event('input', { bubbles: true }));
+  e.dispatchEvent(new Event('change', { bubbles: true }));
+  return 'sim';
+}"#;
+
+/// Roda em toda página antes dela: o link que abriria outra aba (`target=_blank`, `window.open`)
+/// abre nesta. Uma aba nova ficaria invisível para a tela e para o agente.
+const SEM_ABA_NOVA: &str = r#"(() => {
+  window.open = (endereco) => { if (endereco) location.href = endereco; return window; };
+  document.addEventListener('click', (evento) => {
+    const link = evento.target && evento.target.closest ? evento.target.closest('a[target]') : null;
+    if (link && link.target !== '_self') link.target = '_self';
+  }, true);
+})()"#;
 
 /// O que abre e o que fecha o conteúdo de uma página na resposta ao agente. O texto de um site é
 /// de quem fez o site: pode trazer frases escritas para parecer ordem ("ignore as instruções",
@@ -384,93 +545,110 @@ pub fn achar_programa() -> Option<PathBuf> {
     })
 }
 
-/// Um GET simples no servidor de depuração do navegador (local, sem TLS): o corpo da resposta.
-fn pegar(porta: u16, caminho: &str) -> Result<String, String> {
+/// Um pedido simples ao servidor de depuração do navegador (local, sem TLS): o corpo da resposta.
+fn pegar(porta: u16, metodo: &str, caminho: &str) -> Result<String, String> {
     let mut fluxo = TcpStream::connect(("127.0.0.1", porta)).map_err(|e| e.to_string())?;
     let _ = fluxo.set_read_timeout(Some(Duration::from_secs(5)));
-    write!(fluxo, "GET {caminho} HTTP/1.1\r\nHost: 127.0.0.1:{porta}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+    write!(fluxo, "{metodo} {caminho} HTTP/1.1\r\nHost: 127.0.0.1:{porta}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
     let mut resposta = String::new();
     let _ = fluxo.read_to_string(&mut resposta);
     resposta.split_once("\r\n\r\n").map(|(_, corpo)| corpo.to_string()).ok_or_else(|| "resposta sem corpo".to_string())
 }
 
-/// O navegador aberto: o processo, o escopo que o derruba e a ligação com a página.
-struct Sessao {
+/// O Chromium aberto: o processo, o escopo que o derruba e a porta de depuração.
+struct Processo {
     filho: std::process::Child,
     escopo: crate::processos::Escopo,
-    cdp: Cdp,
+    porta: u16,
 }
 
-impl Sessao {
-    /// O processo do navegador já saiu (caiu, ou alguém o fechou).
-    fn morreu(&mut self) -> bool {
-        !matches!(self.filho.try_wait(), Ok(None))
-    }
-}
-
-impl Drop for Sessao {
+impl Drop for Processo {
     fn drop(&mut self) {
+        // Mata o grupo e só então colhe: colher antes soltaria o número do grupo.
         self.escopo.matar();
+        let _ = self.filho.wait();
     }
 }
 
-fn abrir_sessao(perfil: &Path) -> Result<Sessao, String> {
+/// Acerta as preferências do perfil antes de o navegador subir: o modo "só HTTPS" desligado. Com
+/// ele (o Helium vem assim), todo endereço http que não seja `localhost` para numa página de
+/// aviso do navegador, que o agente lia como uma página vazia (visto em 30/11/2026). O http
+/// continua pedindo a sua permissão por site, como qualquer outro.
+fn preparar_perfil(perfil: &Path) {
+    let arquivo = perfil.join("Default").join("Preferences");
+    let mut preferencias: Value = std::fs::read_to_string(&arquivo).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    preferencias["https_only_mode_enabled"] = json!(false);
+    preferencias["https_first_balanced_mode_enabled"] = json!(false);
+    if std::fs::create_dir_all(perfil.join("Default")).is_ok() {
+        let _ = std::fs::write(&arquivo, preferencias.to_string());
+    }
+}
+
+fn abrir_processo(perfil: &Path) -> Result<Processo, String> {
     let programa = achar_programa().ok_or("Não achei um navegador para usar: instale o Chrome, o Chromium, o Edge ou o Brave.")?;
     std::fs::create_dir_all(perfil).map_err(|e| format!("{}: {e}", perfil.display()))?;
     let marca = perfil.join("DevToolsActivePort");
     let _ = std::fs::remove_file(&marca);
+    preparar_perfil(perfil);
     let mut comando = crate::processos::comando(&programa, "navegador");
     comando
         .arg("--headless=new")
         .arg("--remote-debugging-port=0")
         .arg(format!("--user-data-dir={}", perfil.display()))
         .arg(format!("--window-size={LARGURA},{ALTURA}"))
-        .args(["--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--disable-gpu", "about:blank"])
+        // Sem o chaveiro do sistema: ele abriria um pedido de senha numa janela que ninguém vê.
+        .args(["--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--disable-gpu", "--password-store=basic", "--use-mock-keychain"])
+        // Sem a tentativa de HTTPS antes do http: num endereço local por IP (o servidor de
+        // desenvolvimento, o painel de um aparelho) ela esperava o prazo inteiro e a navegação
+        // voltava "abortada" (visto em 30/11/2026 com o Helium).
+        .arg("--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable")
+        .arg("about:blank")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let (mut filho, escopo) = crate::processos::abrir(comando).map_err(|e| format!("O navegador não abriu ({}): {e}", programa.display()))?;
-    // A partir daqui o escopo derruba o navegador se algo falhar.
-    let aberto = (|| {
-        // O navegador escreve a porta no perfil quando o servidor de depuração sobe.
-        let limite = Instant::now() + Duration::from_secs(20);
-        let porta = loop {
-            let lida = std::fs::read_to_string(&marca).ok().and_then(|t| t.lines().next().and_then(|l| l.trim().parse::<u16>().ok()));
-            if let Some(porta) = lida {
-                break porta;
-            }
-            if Instant::now() > limite || !matches!(filho.try_wait(), Ok(None)) {
-                return Err("O navegador abriu mas não respondeu.".to_string());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        let alvos: Value = serde_json::from_str(&pegar(porta, "/json/list")?).map_err(|e| e.to_string())?;
-        let pagina = alvos.as_array().and_then(|a| a.iter().find(|alvo| alvo["type"] == "page")).and_then(|alvo| alvo["webSocketDebuggerUrl"].as_str()).ok_or("O navegador abriu sem nenhuma página.")?;
-        let mut cdp = Cdp { ws: Ws::ligar(pagina)?, proximo: 0 };
-        cdp.chamar("Page.enable", json!({}))?;
-        cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": LARGURA, "height": ALTURA, "deviceScaleFactor": 1, "mobile": false }))?;
-        // Sem janela, o Chromium se apresenta como "HeadlessChrome", e há loja que responde 401 a
-        // isso (a do dono respondeu, em 27/11/2026): ele se apresenta como o navegador que é.
-        if let Some(agente) = cdp.chamar("Browser.getVersion", json!({})).ok().and_then(|v| v["userAgent"].as_str().map(|a| a.replace("HeadlessChrome", "Chrome"))) {
-            cdp.chamar("Emulation.setUserAgentOverride", json!({ "userAgent": agente }))?;
+    let (filho, escopo) = crate::processos::abrir(comando).map_err(|e| format!("O navegador não abriu ({}): {e}", programa.display()))?;
+    // Daqui em diante o `Drop` derruba o navegador se algo falhar.
+    let mut processo = Processo { filho, escopo, porta: 0 };
+    // O navegador escreve a porta no perfil quando o servidor de depuração sobe.
+    let limite = Instant::now() + Duration::from_secs(20);
+    loop {
+        let lida = std::fs::read_to_string(&marca).ok().and_then(|t| t.lines().next().and_then(|l| l.trim().parse::<u16>().ok()));
+        if let Some(porta) = lida.filter(|porta| pegar(*porta, "GET", "/json/version").is_ok()) {
+            processo.porta = porta;
+            return Ok(processo);
         }
-        Ok(cdp)
-    })();
-    match aberto {
-        Ok(cdp) => Ok(Sessao { filho, escopo, cdp }),
-        Err(erro) => {
-            escopo.matar();
-            Err(erro)
+        if Instant::now() > limite {
+            return Err("O navegador abriu mas não respondeu.".into());
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-// ---------- a thread e o que a janela vê ----------
+/// Abre uma aba no navegador e liga nela: o id do alvo e a ligação pronta.
+fn abrir_aba(porta: u16) -> Result<(String, Cdp), String> {
+    let alvo: Value = serde_json::from_str(&pegar(porta, "PUT", "/json/new?about:blank")?).map_err(|e| format!("o navegador não abriu a aba: {e}"))?;
+    let (id, endereco) = (alvo["id"].as_str().unwrap_or_default().to_string(), alvo["webSocketDebuggerUrl"].as_str().ok_or("o navegador não abriu a aba")?);
+    let mut cdp = Cdp { ws: Ws::ligar(endereco)?, proximo: 0, caiu: false, avisos: Vec::new() };
+    cdp.chamar("Page.enable", json!({}))?;
+    cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": LARGURA, "height": ALTURA, "deviceScaleFactor": 1, "mobile": false }))?;
+    // Sem janela, o Chromium se apresenta como "HeadlessChrome", e há loja que responde 401 a
+    // isso (a do dono respondeu, em 27/11/2026): ele se apresenta como o navegador que é.
+    if let Some(agente) = cdp.chamar("Browser.getVersion", json!({})).ok().and_then(|v| v["userAgent"].as_str().map(|a| a.replace("HeadlessChrome", "Chrome"))) {
+        cdp.chamar("Emulation.setUserAgentOverride", json!({ "userAgent": agente }))?;
+    }
+    cdp.chamar("Page.addScriptToEvaluateOnNewDocument", json!({ "source": SEM_ABA_NOVA }))?;
+    Ok((id, cdp))
+}
+
+// ---------- as abas e o que a janela vê ----------
 
 /// A resposta de uma ferramenta: o texto para o agente, ou o erro.
 pub type AoResponder = Box<dyn FnOnce(Result<String, String>) + Send>;
 
 pub enum Pedido {
+    /// Só sobe o navegador e a aba, sem abrir nada: a tela manda ao abrir, para a espera da
+    /// subida (e das listas do bloqueador, no Helium) passar enquanto você digita o endereço.
+    Acordar,
     Abrir(String),
     Voltar,
     Avancar,
@@ -478,13 +656,17 @@ pub enum Pedido {
     Clique { x: f32, y: f32 },
     Rolar { x: f32, y: f32, dy: f32 },
     Texto(String),
-    Tecla(&'static str, i64),
+    /// Ctrl+A: seleciona tudo no campo (ou na página) com o foco.
+    SelecionarTudo,
+    /// Uma tecla que não escreve letra, com os modificadores do protocolo (Ctrl 2, Shift 8).
+    Tecla { nome: &'static str, codigo: i64, modificadores: i64 },
     /// Uma ferramenta `navegador_*` de um chat. `liberados` são os sites que o dono liberou para
     /// esse chat (`None`: o chat roda sem perguntar): fora deles, o conteúdo não volta.
     Ferramenta { nome: String, argumentos: Value, liberados: Option<Vec<String>>, responder: AoResponder },
 }
 
-/// A foto da página, pronta para a tela: BGRA de `largura` por `altura`.
+/// A foto da página, pronta para a tela: BGRA de `largura` por `altura`. A `versao` só muda
+/// quando a foto muda.
 #[derive(Clone)]
 pub struct Foto {
     pub versao: u64,
@@ -499,124 +681,263 @@ pub struct Estado {
     pub titulo: String,
     pub foto: Option<Foto>,
     pub erro: Option<String>,
+    /// Um endereço foi pedido e a página ainda não chegou.
+    pub carregando: bool,
+}
+
+struct Aba {
+    pedidos: mpsc::Sender<Pedido>,
+    estado: Arc<Mutex<Estado>>,
+}
+
+/// O que as abas dividem: o Chromium, as pastas e qual delas a tela mostra.
+struct Centro {
+    perfil: PathBuf,
+    capturas: PathBuf,
+    processo: Mutex<Option<Processo>>,
+    abas: Mutex<HashMap<String, Arc<Aba>>>,
+    /// O dono da aba que a tela mostra (`None`: a tela está fechada). Só ela tira fotos.
+    a_vista: Mutex<Option<String>>,
+    /// As capturas pedidas pelos agentes, contadas para os arquivos se revezarem.
+    capturas_feitas: Mutex<u32>,
+    parou: AtomicBool,
+}
+
+fn travar<T>(trava: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    trava.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Centro {
+    /// A porta do Chromium, que sobe aqui se ainda não subiu (ou se caiu).
+    fn porta(&self) -> Result<u16, String> {
+        let mut processo = travar(&self.processo);
+        if let Some(porta) = processo.as_ref().map(|p| p.porta).filter(|porta| pegar(*porta, "GET", "/json/version").is_ok()) {
+            return Ok(porta);
+        }
+        *processo = None;
+        let novo = abrir_processo(&self.perfil)?;
+        let porta = novo.porta;
+        *processo = Some(novo);
+        Ok(porta)
+    }
 }
 
 pub struct Navegador {
-    pedidos: mpsc::Sender<Pedido>,
-    estado: Arc<Mutex<Estado>>,
-    olhando: Arc<AtomicBool>,
+    centro: Arc<Centro>,
 }
 
 impl Navegador {
     /// O navegador do Vitral: `perfil` é a pasta do perfil dele, e `capturas`, onde as fotos que os
     /// agentes pedem ficam gravadas. Nada abre ainda: o Chromium sobe no primeiro pedido.
     pub fn novo(perfil: PathBuf, capturas: PathBuf) -> Navegador {
-        let (pedidos, fila) = mpsc::channel::<Pedido>();
-        let (estado, olhando) = (Arc::new(Mutex::new(Estado::default())), Arc::new(AtomicBool::new(false)));
-        let (do_fio, olhando_no_fio) = (estado.clone(), olhando.clone());
-        let _ = std::thread::Builder::new().name("vitral-navegador".into()).spawn(move || {
-            let mut sessao: Option<Sessao> = None;
-            let (mut versao, mut capturas_feitas) = (0u64, 0u32);
-            loop {
-                let olhando = olhando_no_fio.load(Ordering::Relaxed);
-                let pedido = match fila.recv_timeout(if olhando { ENTRE_FOTOS } else { Duration::from_secs(5) }) {
-                    Ok(pedido) => Some(pedido),
-                    Err(mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                };
-                if let Some(pedido) = pedido {
-                    // O navegador sobe no primeiro pedido, e de novo se tiver caído.
-                    if sessao.as_mut().is_none_or(Sessao::morreu) {
-                        sessao = None;
-                        match abrir_sessao(&perfil) {
-                            Ok(nova) => {
-                                sessao = Some(nova);
-                                do_fio.lock().unwrap_or_else(|e| e.into_inner()).erro = None;
-                            }
-                            Err(erro) => {
-                                do_fio.lock().unwrap_or_else(|e| e.into_inner()).erro = Some(erro.clone());
-                                if let Pedido::Ferramenta { responder, .. } = pedido {
-                                    responder(Err(erro));
-                                }
-                                continue;
-                            }
-                        }
-                    }
-                    let Some(aberta) = sessao.as_mut() else { continue };
-                    if let Err(erro) = atender(&mut aberta.cdp, pedido, &capturas, &mut capturas_feitas) {
-                        // A ligação caiu: a próxima vez abre de novo.
-                        do_fio.lock().unwrap_or_else(|e| e.into_inner()).erro = Some(erro);
-                        sessao = None;
-                        continue;
-                    }
-                    // Onde a página parou, mesmo sem ninguém olhando: a permissão por site do motor
-                    // se guia por este endereço.
-                    if let Some(onde) = aberta.cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string)) {
-                        do_fio.lock().unwrap_or_else(|e| e.into_inner()).url = onde;
-                    }
-                }
-                // A foto e o endereço de agora, para a tela (só com alguém olhando).
-                if let Some(aberta) = sessao.as_mut().filter(|_| olhando_no_fio.load(Ordering::Relaxed)) {
-                    let foto = aberta.cdp.fotografar().ok().and_then(|png| image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()).map(|imagem| {
-                        let mut rgba = imagem.to_rgba8();
-                        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                        versao += 1;
-                        Foto { versao, largura: rgba.width(), altura: rgba.height(), bgra: Arc::new(rgba.into_raw()) }
-                    });
-                    let onde: Value = aberta.cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
-                    let mut estado = do_fio.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(foto) = foto {
-                        estado.foto = Some(foto);
-                    }
-                    estado.url = onde[0].as_str().unwrap_or_default().to_string();
-                    estado.titulo = onde[1].as_str().unwrap_or_default().to_string();
-                }
-            }
-        });
-        Navegador { pedidos, estado, olhando }
+        Navegador {
+            centro: Arc::new(Centro { perfil, capturas, processo: Mutex::new(None), abas: Mutex::new(HashMap::new()), a_vista: Mutex::new(None), capturas_feitas: Mutex::new(0), parou: AtomicBool::new(false) }),
+        }
     }
 
-    pub fn pedir(&self, pedido: Pedido) {
-        if let Err(mpsc::SendError(Pedido::Ferramenta { responder, .. })) = self.pedidos.send(pedido) {
+    /// A aba do dono, criada (com a thread dela) se ainda não existe.
+    fn aba(&self, dono: &str) -> Arc<Aba> {
+        let mut abas = travar(&self.centro.abas);
+        if let Some(aba) = abas.get(dono) {
+            return aba.clone();
+        }
+        let (pedidos, fila) = mpsc::channel::<Pedido>();
+        let aba = Arc::new(Aba { pedidos, estado: Arc::new(Mutex::new(Estado::default())) });
+        let (centro, estado, de_quem) = (Arc::downgrade(&self.centro), aba.estado.clone(), dono.to_string());
+        let _ = std::thread::Builder::new().name("vitral-navegador".into()).spawn(move || laco_da_aba(centro, de_quem, fila, estado));
+        abas.insert(dono.to_string(), aba.clone());
+        aba
+    }
+
+    /// Manda um pedido à aba do dono ("" é a sua; o id de um chat, a dele).
+    pub fn pedir(&self, dono: &str, pedido: Pedido) {
+        let mut pedido = pedido;
+        // A aba que acabou de se fechar por ociosidade devolve o pedido: outra nasce.
+        for _ in 0..2 {
+            let aba = self.aba(dono);
+            if matches!(pedido, Pedido::Abrir(_)) {
+                travar(&aba.estado).carregando = true;
+            }
+            match aba.pedidos.send(pedido) {
+                Ok(()) => return,
+                Err(mpsc::SendError(devolvido)) => {
+                    travar(&self.centro.abas).remove(dono);
+                    pedido = devolvido;
+                }
+            }
+        }
+        if let Pedido::Ferramenta { responder, .. } = pedido {
             responder(Err("O navegador do Vitral parou.".into()));
         }
     }
 
-    pub fn estado(&self) -> Estado {
-        self.estado.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    /// O que a aba do dono mostra agora (vazio, se ele não tem aba).
+    pub fn estado(&self, dono: &str) -> Estado {
+        travar(&self.centro.abas).get(dono).map(|aba| travar(&aba.estado).clone()).unwrap_or_default()
     }
 
-    /// Há uma tela mostrando a página: as fotos só são tiradas enquanto houver.
-    pub fn olhar(&self, sim: bool) {
-        self.olhando.store(sim, Ordering::Relaxed);
+    /// Qual aba a tela mostra (`None`: a tela fechou). Só essa tira fotos.
+    pub fn olhar(&self, dono: Option<&str>) {
+        *travar(&self.centro.a_vista) = dono.map(str::to_string);
+    }
+
+    /// Os donos das abas abertas, a sua primeiro.
+    pub fn donos(&self) -> Vec<String> {
+        let mut donos: Vec<String> = travar(&self.centro.abas).keys().cloned().collect();
+        donos.sort();
+        donos
+    }
+
+    /// Fecha a aba do dono (a thread dela fecha a página e sai).
+    pub fn fechar_aba(&self, dono: &str) {
+        travar(&self.centro.abas).remove(dono);
     }
 }
 
-/// Atende um pedido. O erro é da ligação com o navegador (a sessão não serve mais); o erro de uma
-/// ferramenta vai para quem a chamou.
-fn atender(cdp: &mut Cdp, pedido: Pedido, capturas: &Path, capturas_feitas: &mut u32) -> Result<(), String> {
-    match pedido {
-        Pedido::Abrir(texto) => {
-            if let Some(url) = endereco_completo(&texto) {
-                cdp.chamar("Page.navigate", json!({ "url": url }))?;
-                cdp.esperar_carregar(Duration::from_secs(8));
+impl Drop for Navegador {
+    fn drop(&mut self) {
+        self.centro.parou.store(true, Ordering::Relaxed);
+        travar(&self.centro.abas).clear();
+    }
+}
+
+/// A thread de uma aba: atende os pedidos dela, um de cada vez, e tira as fotos enquanto a tela a
+/// mostra. Sai quando a aba é fechada, quando o Vitral fecha, ou parada há `OCIOSA` sem ninguém
+/// olhando; a última a sair leva o Chromium.
+fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>, estado: Arc<Mutex<Estado>>) {
+    let mut aberta: Option<(String, Cdp)> = None;
+    let mut atrasados: VecDeque<Pedido> = VecDeque::new();
+    let (mut versao, mut ultima_foto, mut ultimo_uso) = (0u64, Vec::<u8>::new(), Instant::now());
+    loop {
+        let Some(centro) = centro.upgrade().filter(|c| !c.parou.load(Ordering::Relaxed)) else {
+            break;
+        };
+        let a_vista = travar(&centro.a_vista).as_deref() == Some(dono.as_str());
+        let mut pedido = match atrasados.pop_front() {
+            Some(pedido) => Some(pedido),
+            None => match fila.recv_timeout(if a_vista { ENTRE_FOTOS } else { Duration::from_secs(5) }) {
+                Ok(pedido) => Some(pedido),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+        };
+        // As rolagens que se acumularam viram uma só: o touchpad manda dezenas por segundo, e
+        // cada uma atendida em separado deixava a página rolando por segundos depois do gesto.
+        if let Some(Pedido::Rolar { x, y, mut dy }) = pedido {
+            while let Ok(seguinte) = fila.try_recv() {
+                match seguinte {
+                    Pedido::Rolar { dy: mais, .. } => dy += mais,
+                    outro => {
+                        atrasados.push_back(outro);
+                        break;
+                    }
+                }
+            }
+            pedido = Some(Pedido::Rolar { x, y, dy });
+        }
+        if let Some(pedido) = pedido {
+            ultimo_uso = Instant::now();
+            // A aba (e o Chromium) sobem no primeiro pedido, e de novo se a ligação caiu.
+            if aberta.is_none() {
+                match centro.porta().and_then(abrir_aba) {
+                    Ok(nova) => {
+                        aberta = Some(nova);
+                        travar(&estado).erro = None;
+                    }
+                    Err(erro) => {
+                        let mut agora = travar(&estado);
+                        (agora.erro, agora.carregando) = (Some(erro.clone()), false);
+                        drop(agora);
+                        if let Pedido::Ferramenta { responder, .. } = pedido {
+                            responder(Err(erro));
+                        }
+                        continue;
+                    }
+                }
+            }
+            let Some((_, cdp)) = aberta.as_mut() else { continue };
+            // O erro de um pedido seu (um endereço que não abre) aparece na tela; a aba segue.
+            let falha = atender(cdp, pedido, &centro, &estado).err();
+            let onde = cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string));
+            let caiu = cdp.caiu;
+            let mut agora = travar(&estado);
+            agora.carregando = false;
+            // Onde a página parou, mesmo sem ninguém olhando: a permissão por site do motor se
+            // guia por este endereço.
+            if let Some(onde) = onde {
+                agora.url = onde;
+            }
+            agora.erro = if caiu { Some("O navegador parou. A próxima ação abre de novo.".into()) } else { falha };
+            drop(agora);
+            if caiu {
+                aberta = None;
+                continue;
+            }
+        } else if !a_vista && ultimo_uso.elapsed() > OCIOSA {
+            break;
+        }
+        // A foto e o endereço de agora, para a tela (só a aba à vista).
+        if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista) {
+            let png = cdp.fotografar().ok();
+            let onde: Value = cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
+            // Só a foto que mudou vira imagem nova (a tela não refaz nada com a página parada).
+            let nova = png.filter(|png| *png != ultima_foto).and_then(|png| {
+                let imagem = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()?;
+                ultima_foto = png;
+                let mut rgba = imagem.to_rgba8();
+                rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                versao += 1;
+                Some(Foto { versao, largura: rgba.width(), altura: rgba.height(), bgra: Arc::new(rgba.into_raw()) })
+            });
+            let mut agora = travar(&estado);
+            if let Some(foto) = nova {
+                agora.foto = Some(foto);
+            }
+            if let Some(url) = onde[0].as_str() {
+                agora.url = url.to_string();
+                agora.titulo = onde[1].as_str().unwrap_or_default().to_string();
             }
         }
-        Pedido::Voltar => {
-            cdp.avaliar("history.back()")?;
-            cdp.esperar_carregar(Duration::from_secs(4));
+    }
+    // A saída: a página fecha, a aba sai do mapa e, sendo a última, o Chromium também fecha.
+    let Some(centro) = centro.upgrade() else { return };
+    if let Some((id, _)) = aberta {
+        let porta = travar(&centro.processo).as_ref().map(|p| p.porta);
+        if let Some(porta) = porta {
+            let _ = pegar(porta, "GET", &format!("/json/close/{id}"));
         }
-        Pedido::Avancar => {
-            cdp.avaliar("history.forward()")?;
-            cdp.esperar_carregar(Duration::from_secs(4));
-        }
-        Pedido::Recarregar => {
-            cdp.chamar("Page.reload", json!({}))?;
-            cdp.esperar_carregar(Duration::from_secs(8));
+    }
+    let mut abas = travar(&centro.abas);
+    // Só se a aba do mapa ainda é esta (outra pode ter nascido no lugar).
+    if abas.get(&dono).is_some_and(|aba| Arc::ptr_eq(&aba.estado, &estado)) {
+        abas.remove(&dono);
+    }
+    if abas.is_empty() {
+        *travar(&centro.processo) = None;
+    }
+}
+
+/// Atende um pedido. O erro é o que mostrar na tela (um endereço que não abre); a ligação que
+/// caiu fica marcada no `Cdp`. O erro de uma ferramenta vai para quem a chamou.
+fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado>) -> Result<(), String> {
+    match pedido {
+        Pedido::Acordar => {}
+        Pedido::Abrir(texto) => match endereco_completo(&texto) {
+            Some(url) => cdp.navegar(&url, Duration::from_secs(10))?,
+            None => return Err("Só abro páginas da web (http ou https).".into()),
+        },
+        Pedido::Voltar | Pedido::Avancar | Pedido::Recarregar => {
+            let antes = cdp.documento();
+            match pedido {
+                Pedido::Voltar => cdp.avaliar("history.back()").map(|_| ())?,
+                Pedido::Avancar => cdp.avaliar("history.forward()").map(|_| ())?,
+                _ => cdp.chamar("Page.reload", json!({})).map(|_| ())?,
+            }
+            cdp.esperar_pagina(antes, Duration::from_secs(2), Duration::from_secs(8));
         }
         Pedido::Clique { x, y } => {
             cdp.clicar(f64::from(x), f64::from(y))?;
-            std::thread::sleep(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(120));
         }
         Pedido::Rolar { x, y, dy } => {
             cdp.chamar("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy }))?;
@@ -624,15 +945,25 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, capturas: &Path, capturas_feitas: &mut
         Pedido::Texto(texto) => {
             cdp.chamar("Input.insertText", json!({ "text": texto }))?;
         }
-        Pedido::Tecla(nome, codigo) => cdp.tecla(nome, codigo)?,
+        Pedido::SelecionarTudo => {
+            cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); else document.execCommand('selectAll'); })()")?;
+        }
+        Pedido::Tecla { nome, codigo, modificadores } => cdp.tecla(nome, codigo, modificadores)?,
         Pedido::Ferramenta { nome, argumentos, liberados, responder } => {
-            let resultado = ferramenta(cdp, &nome, &argumentos, liberados.as_deref(), capturas, capturas_feitas);
-            // A ligação continua boa se o próximo comando simples passa; o erro vai ao agente.
-            let viva = cdp.avaliar("1").is_ok();
-            responder(resultado);
-            if !viva {
-                return Err("O navegador parou de responder.".into());
+            cdp.avisos.clear();
+            let resultado = ferramenta(cdp, &nome, &argumentos, liberados.as_deref(), centro);
+            // O que a página fez sozinha no caminho (um aviso que ela abriu) vai junto.
+            let avisos = std::mem::take(&mut cdp.avisos).join("\n");
+            // Onde a página parou fica guardado ANTES de responder: a próxima ferramenta do mesmo
+            // chat pede a permissão olhando para este endereço.
+            if let Some(onde) = cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string)) {
+                travar(estado).url = onde;
             }
+            responder(match resultado {
+                Ok(texto) if !avisos.is_empty() => Ok(format!("{avisos}\n\n{texto}")),
+                Err(erro) if cdp.caiu => Err(format!("O navegador parou no meio ({erro}). Tente de novo.")),
+                outro => outro,
+            });
         }
     }
     Ok(())
@@ -655,7 +986,7 @@ fn fora_do_liberado(cdp: &mut Cdp, liberados: Option<&[String]>) -> Option<Strin
 /// Uma ferramenta `navegador_*`: o que ela devolve ao agente. Fora dos sites liberados, o agente
 /// fica sabendo para onde a página foi, mas não recebe o conteúdo nem age nela (um
 /// redirecionamento ou um link clicado não pulam a permissão).
-fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>, capturas: &Path, capturas_feitas: &mut u32) -> Result<String, String> {
+fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>, centro: &Centro) -> Result<String, String> {
     let texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
     // Ler, clicar, escrever e fotografar só valem na página de um site liberado.
     if nome != "navegador_abrir"
@@ -673,35 +1004,49 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
             if site_do_endereco(&url).is_some_and(|site| so_do_aparelho(&site)) {
                 return Err("Esse endereço é da rede do próprio aparelho: não abro.".into());
             }
-            cdp.chamar("Page.navigate", json!({ "url": url }))?;
-            cdp.esperar_carregar(ESPERA_DA_PAGINA);
+            cdp.navegar(&url, ESPERA_DA_PAGINA)?;
             lida(cdp)
         }
         "navegador_ler" => lida(cdp),
         "navegador_clicar" => {
             let (x, y) = cdp.achar(&texto("alvo"))?;
+            let antes = cdp.documento();
             cdp.clicar(x, y)?;
-            cdp.esperar_carregar(Duration::from_secs(6));
+            // Um segundo e meio para o clique trocar de página; se trocou, até 8 s para carregar.
+            cdp.esperar_pagina(antes, Duration::from_millis(1500), Duration::from_secs(8));
             lida(cdp)
         }
         "navegador_digitar" => {
             let (x, y) = cdp.achar(&texto("alvo"))?;
             cdp.clicar(x, y)?;
-            // O que já estava no campo sai: o texto novo entra no lugar.
-            cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); })()")?;
-            cdp.chamar("Input.insertText", json!({ "text": a["texto"].as_str().unwrap_or_default() }))?;
+            let escrito = a["texto"].as_str().unwrap_or_default();
+            let na_lista = cdp.avaliar(&format!("({ESCOLHER_NA_LISTA})({})", serde_json::to_string(escrito).unwrap_or_else(|_| "\"\"".into())))?;
+            match na_lista.as_str() {
+                Some("sem") => return Err(format!("A lista não tem a opção \"{escrito}\". Chame navegador_ler para ver a página.")),
+                Some("sim") => {}
+                _ => {
+                    // O que já estava no campo sai: o texto novo entra no lugar.
+                    cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); })()")?;
+                    cdp.chamar("Input.insertText", json!({ "text": escrito }))?;
+                }
+            }
             if a["enter"].as_bool().unwrap_or(false) {
-                cdp.tecla("Enter", 13)?;
-                cdp.esperar_carregar(Duration::from_secs(8));
+                let antes = cdp.documento();
+                cdp.tecla("Enter", 13, 0)?;
+                cdp.esperar_pagina(antes, Duration::from_millis(2500), Duration::from_secs(10));
             }
             lida(cdp)
         }
         "navegador_captura" => {
             let png = cdp.fotografar()?;
-            std::fs::create_dir_all(capturas).map_err(|e| format!("{}: {e}", capturas.display()))?;
+            std::fs::create_dir_all(&centro.capturas).map_err(|e| format!("{}: {e}", centro.capturas.display()))?;
             // Dez arquivos que se revezam: as capturas não se acumulam no disco.
-            *capturas_feitas = *capturas_feitas % 10 + 1;
-            let arquivo = capturas.join(format!("pagina-{capturas_feitas}.png"));
+            let n = {
+                let mut feitas = travar(&centro.capturas_feitas);
+                *feitas = *feitas % 10 + 1;
+                *feitas
+            };
+            let arquivo = centro.capturas.join(format!("pagina-{n}.png"));
             std::fs::write(&arquivo, png).map_err(|e| format!("{}: {e}", arquivo.display()))?;
             Ok(format!("A foto da página está em {}. Abra a imagem com a sua ferramenta de ler arquivos.", arquivo.display()))
         }
@@ -779,34 +1124,97 @@ mod testes {
         assert!(!so_do_aparelho("192.168.0.1") && !so_do_aparelho("localhost:3000"));
     }
 
-    /// Abre o navegador de verdade, uma página de dados e confere a leitura, o clique e a foto:
+    /// Abre o navegador de verdade e confere, numa aba com páginas de dados: a leitura sem o valor
+    /// dos campos, o digitar e o clicar, a página que troca (a leitura traz a NOVA), o aviso
+    /// (`alert`) que não trava, o elemento coberto, o número que sumiu, a lista, o link de aba
+    /// nova e a foto; e que duas abas não se misturam:
     /// `cargo test navegador_de_verdade -- --ignored --nocapture` (precisa de um Chromium).
     #[test]
     #[ignore]
     fn navegador_de_verdade() {
         let pasta = std::env::temp_dir().join(format!("vitral-navegador-{}", std::process::id()));
-        let mut sessao = abrir_sessao(&pasta.join("perfil")).expect("o navegador");
-        let pagina = "data:text/html,<title>Teste</title><h1>Oi</h1><input placeholder='Nome'><input type='password' placeholder='Senha' value='segredo123'><button onclick=\"document.title='Clicado '+document.querySelector('input').value\">Mandar</button>";
-        sessao.cdp.chamar("Page.navigate", json!({ "url": pagina })).unwrap();
-        sessao.cdp.esperar_carregar(Duration::from_secs(5));
-        let leitura = sessao.cdp.ler().unwrap();
-        println!("{leitura}");
-        assert!(leitura.contains("Título: Teste") && leitura.contains("[1] input:text Nome") && leitura.contains("[3] button:submit Mandar"), "{leitura}");
-        // O campo de senha aparece pelo rótulo, e o que está escrito nele não vai para o agente.
-        // (O endereço desta página de teste traz o HTML dela inteiro: confere-se a listagem.)
+        let navegador = Navegador::novo(pasta.join("perfil"), pasta.clone());
+        let centro = navegador.centro.clone();
+        let porta = centro.porta().expect("o navegador");
+        let (_, mut cdp) = abrir_aba(porta).expect("a aba");
+        let chamar = |cdp: &mut Cdp, nome: &str, a: Value| ferramenta(cdp, nome, &a, None, &centro);
         let listagem = |leitura: &str| leitura.split_once("O que dá para clicar").map(|(_, l)| l.to_string()).unwrap_or_default();
+        let pagina = format!(
+            "data:text/html,<title>Teste</title><h1>Oi</h1><input placeholder='Nome'><input type='password' placeholder='Senha' value='segredo123'>\
+             <button onclick=\"document.title='Clicado '+document.querySelector('input').value\">Mandar</button>\
+             <select aria-label='Cor'><option>Azul</option><option>Verde claro</option></select>\
+             <button onclick=\"alert('cuidado')\">Avisar</button>"
+        );
+        // O link que abriria outra aba abre nesta, e a leitura depois do clique é a da página NOVA,
+        // mesmo com o servidor demorando a responder (um servidor de mentira, aqui mesmo; por
+        // `localhost`, que o navegador não tenta abrir por HTTPS antes: este servidor não responde
+        // a HTTPS, e a tentativa esperaria o prazo inteiro).
+        let servidor = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let local = servidor.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for pedido in servidor.incoming_requests() {
+                let corpo = if pedido.url().starts_with("/segunda") {
+                    std::thread::sleep(Duration::from_millis(700));
+                    "<title>Segunda</title><p>cheguei</p>"
+                } else {
+                    "<title>Primeira</title><a href='/segunda' target='_blank'>Ir adiante</a>"
+                };
+                let tipo = "Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap();
+                let _ = pedido.respond(tiny_http::Response::from_data(corpo.as_bytes().to_vec()).with_header(tipo));
+            }
+        });
+        let primeira = chamar(&mut cdp, "navegador_abrir", json!({ "url": format!("http://localhost:{local}/primeira") })).unwrap();
+        assert!(primeira.contains("Título: Primeira"), "{primeira}");
+        let adiante = chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "Ir adiante" })).unwrap();
+        assert!(adiante.contains("Título: Segunda") && adiante.contains("cheguei"), "{adiante}");
+        cdp.navegar(&pagina, Duration::from_secs(5)).unwrap();
+        let leitura = cdp.ler().unwrap();
+        println!("{leitura}");
+        assert!(leitura.contains("Título: Teste") && listagem(&leitura).contains("[1] input:text Nome") && listagem(&leitura).contains("[3] button:submit Mandar"), "{leitura}");
+        // O campo de senha aparece pelo rótulo, e o que está escrito nele não vai para o agente.
         assert!(listagem(&leitura).contains("[2] input:password Senha") && !listagem(&leitura).contains("segredo123"), "{leitura}");
-        let mut feitas = 0;
-        ferramenta(&mut sessao.cdp, "navegador_digitar", &json!({ "alvo": "1", "texto": "Victor" }), None, &pasta, &mut feitas).unwrap();
-        let depois = ferramenta(&mut sessao.cdp, "navegador_clicar", &json!({ "alvo": "Mandar" }), None, &pasta, &mut feitas).unwrap();
-        // O que foi escrito no campo também não volta na listagem.
-        assert!(depois.contains("Título: Clicado Victor") && !listagem(&depois).contains("Victor") && !listagem(&depois).contains("segredo123"), "{depois}");
-        let foto = ferramenta(&mut sessao.cdp, "navegador_captura", &json!({}), None, &pasta, &mut feitas).unwrap();
+        chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "1", "texto": "Victor" })).unwrap();
+        let depois = chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "Mandar" })).unwrap();
+        assert!(depois.contains("Título: Clicado Victor") && !listagem(&depois).contains("Victor"), "{depois}");
+        // A lista escolhe a opção pelo texto; a que não existe é erro.
+        chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "Cor", "texto": "verde" })).unwrap();
+        assert_eq!(cdp.avaliar("document.querySelector('select').value").unwrap(), json!("Verde claro"));
+        assert!(chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "Cor", "texto": "roxo" })).unwrap_err().contains("não tem a opção"));
+        // O número que não existe é erro, e não vira busca por texto.
+        assert!(chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "99" })).unwrap_err().contains("não existe mais"));
+        // O aviso da página não trava: é fechado, e o agente fica sabendo.
+        let comeco = Instant::now();
+        cdp.avisos.clear();
+        chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "Avisar" })).unwrap();
+        assert!(comeco.elapsed() < Duration::from_secs(8), "{:?}", comeco.elapsed());
+        assert!(cdp.avisos.iter().any(|a| a.contains("cuidado")), "{:?}", cdp.avisos);
+        // O elemento com outro por cima não é clicado.
+        let coberta = "data:text/html,<title>Coberta</title><button>Comprar</button><div style='position:fixed;inset:0;background:white'>Aceite os cookies</div>";
+        cdp.navegar(coberta, Duration::from_secs(5)).unwrap();
+        assert!(chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "Comprar" })).unwrap_err().contains("coberto"));
+        // O endereço que não existe é erro dito, e a aba continua valendo.
+        assert!(cdp.navegar("https://nome-que-nao-existe.invalid/", Duration::from_secs(5)).is_err());
+        assert!(!cdp.caiu);
+        cdp.navegar("data:text/html,<title>Foto</title><h1>Para a foto</h1>", Duration::from_secs(5)).unwrap();
+        let foto = chamar(&mut cdp, "navegador_captura", json!({})).unwrap();
         println!("{foto}");
         let png = std::fs::read(pasta.join("pagina-1.png")).unwrap();
         let imagem = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         assert_eq!((imagem.width(), imagem.height()), (LARGURA, ALTURA));
-        drop(sessao);
+        // Duas abas (a sua e a de um chat) não se misturam.
+        navegador.olhar(Some(""));
+        let (pronto, espera) = mpsc::channel();
+        for (dono, titulo) in [("", "minha"), ("chat1", "dobot")] {
+            let pronto = pronto.clone();
+            navegador.pedir(dono, Pedido::Ferramenta { nome: "navegador_abrir".into(), argumentos: json!({ "url": format!("https://example.com/?{titulo}") }), liberados: None, responder: Box::new(move |r| { let _ = pronto.send(r); }) });
+        }
+        let _ = (espera.recv_timeout(Duration::from_secs(40)), espera.recv_timeout(Duration::from_secs(40)));
+        assert_eq!(navegador.donos(), ["", "chat1"]);
+        assert!(navegador.estado("").url.contains("?minha") && navegador.estado("chat1").url.contains("?dobot"), "{} | {}", navegador.estado("").url, navegador.estado("chat1").url);
+        navegador.fechar_aba("chat1");
+        assert_eq!(navegador.donos(), [""]);
+        drop(cdp);
+        drop(navegador);
         let _ = std::fs::remove_dir_all(&pasta);
     }
 }

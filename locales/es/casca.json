@@ -487,5 +487,8 @@
  "O agente e o modelo novos valem no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "El agente y el modelo nuevos valen en el próximo turno del bot. Cambiar la carpeta le abre un chat nuevo.",
  "Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.": "Corre hoy a las {hora}. Con Vitral cerrado a esa hora, corre al abrirlo.",
  "Roda amanhã às {hora}.": "Corre mañana a las {hora}.",
- "Roda em {dias} dias, às {hora}.": "Corre en {dias} días, a las {hora}."
+ "Roda em {dias} dias, às {hora}.": "Corre en {dias} días, a las {hora}.",
+ "Fechar a aba": "Cerrar la pestaña",
+ "Abrindo…": "Abriendo…",
+ "Abrindo a página…": "Abriendo la página…"
 }
