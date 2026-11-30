@@ -737,6 +737,48 @@ mod testes {
         }
     }
 
+    /// Baixa o modelo de verdade, do espelho, numa pasta vazia (o que acontece na primeira vez que
+    /// alguém clica no microfone): o progresso só sobe e termina no tamanho do modelo, a soma de
+    /// cada arquivo confere, nada `.parcial` sobra, o reconhecedor carrega e, com
+    /// `VITRAL_VOZ_WAV`, transcreve a fala. Uma segunda chamada não baixa nada de novo.
+    /// `XDG_DATA_HOME=<pasta vazia> cargo test baixa_o_modelo_de_verdade -- --ignored --nocapture`
+    /// (são uns 670 MB).
+    #[test]
+    #[ignore]
+    fn baixa_o_modelo_de_verdade() {
+        let pasta = super::pasta_do_modelo().unwrap();
+        assert!(!super::modelo_pronto(), "a pasta {} já tem o modelo: use uma XDG_DATA_HOME vazia", pasta.display());
+        let (comeco, mut ultimo, mut voltou) = (std::time::Instant::now(), 0u64, false);
+        let mut ultima_linha = std::time::Instant::now();
+        super::baixar_modelo(&mut |feito| {
+            voltou |= feito < ultimo;
+            ultimo = feito;
+            if ultima_linha.elapsed().as_secs() >= 10 {
+                ultima_linha = std::time::Instant::now();
+                println!("{} de {} MB em {:?}", feito / 1_000_000, super::tamanho_do_modelo() / 1_000_000, comeco.elapsed());
+            }
+        })
+        .unwrap();
+        println!("baixado em {:?}", comeco.elapsed());
+        assert!(!voltou, "o progresso andou para trás");
+        assert_eq!(ultimo, super::tamanho_do_modelo());
+        assert!(super::modelo_pronto());
+        let sobras: Vec<_> = std::fs::read_dir(&pasta).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".parcial")).collect();
+        assert!(sobras.is_empty(), "{sobras:?}");
+        // De novo: está tudo lá, nada a baixar (volta na hora, com o progresso cheio).
+        let (de_novo, mut no_fim) = (std::time::Instant::now(), 0u64);
+        super::baixar_modelo(&mut |feito| no_fim = feito).unwrap();
+        assert!(de_novo.elapsed().as_secs() < 5 && no_fim == super::tamanho_do_modelo());
+        super::aquecer().expect("o reconhecedor carrega o modelo baixado");
+        if let Ok(wav) = std::env::var("VITRAL_VOZ_WAV") {
+            let onda = sherpa_onnx::Wave::read(&wav).expect("o WAV");
+            let gravado = super::Gravado { amostras: onda.samples().to_vec(), taxa: onda.sample_rate() as u32 };
+            let texto = super::transcrever(&gravado).unwrap();
+            println!("transcrito: {texto}");
+            assert!(!texto.trim().is_empty());
+        }
+    }
+
     /// Transcreve um WAV de verdade com o modelo já baixado (não confere nada; serve para medir):
     /// `VITRAL_VOZ_WAV=/caminho/fala.wav cargo test transcreve_um_wav -- --ignored --nocapture`.
     #[test]

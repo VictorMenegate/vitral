@@ -34,6 +34,8 @@ use windows as plataforma;
 
 pub use entrada::EntradaDeFundo;
 pub use plataforma::{Escopo, abrir, codigo_de_saida, colher, comando, comando_leve, encerrar_todos, limpar_sobras};
+#[cfg(unix)]
+pub use unix::passar_canos;
 
 /// Um processo pronto para [`abrir`]: argumentos, pasta, ambiente e pipes vão no `Command` de
 /// dentro (pelo `DerefMut`), como num `Command` comum. Só o `abrir` põe para rodar.

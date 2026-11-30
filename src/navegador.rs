@@ -5,8 +5,15 @@
 //! O Vitral não tem um motor de páginas dentro dele, e o GPUI não embute uma webview no Wayland.
 //! Então o navegador é um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou
 //! Helium), aberto sem janela e com um perfil só do Vitral (sem os seus logins), comandado pelo
-//! protocolo de depuração dele (CDP) num WebSocket local. O que aparece na tela do Vitral é a
-//! foto da página, e o clique, a roda e o teclado de lá vão para a página.
+//! protocolo de depuração dele (CDP). O que aparece na tela do Vitral é a foto da página, e o
+//! clique, a roda e o teclado de lá vão para a página.
+//!
+//! **Por onde o Vitral fala com ele** (revisão de 30/11/2026): no Linux e no macOS, por dois canos
+//! que só os dois têm (`--remote-debugging-pipe`, os descritores 3 e 4 do navegador), com uma
+//! sessão por aba (`Cano`). Era por uma porta local sem senha (`--remote-debugging-port`), e
+//! qualquer programa da máquina podia mandar no navegador, inclusive numa página em que você
+//! entrou com senha pelo "Pronto". No Windows continua a porta: lá o cano pede abrir o processo
+//! por fora do `std` (os descritores herdados vão no `lpReserved2` do `CreateProcess`).
 //!
 //! **Uma aba por dono** (revisão de 30/11/2026: com uma página só, um bot navegava e o outro
 //! clicava na página dele): a sua (o dono "") e uma de cada chat que usa o navegador. Cada aba
@@ -166,8 +173,132 @@ impl Ws {
 
 // ---------- o protocolo do navegador ----------
 
+/// O cano do navegador inteiro (Linux e macOS): as mensagens vão e voltam em JSON terminado por
+/// um zero. Uma thread lê tudo o que chega e entrega cada mensagem a quem a espera: a de uma aba
+/// (com o `sessionId` dela) vai para a fila daquela aba; a resposta a uma chamada ao navegador
+/// (sem sessão: abrir e fechar abas), a quem chamou, pelo id.
+#[cfg(unix)]
+struct Cano {
+    escrita: Mutex<std::io::PipeWriter>,
+    proximo: std::sync::atomic::AtomicU64,
+    sessoes: Mutex<HashMap<String, mpsc::Sender<String>>>,
+    esperando: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+    vivo: AtomicBool,
+}
+
+#[cfg(unix)]
+impl Cano {
+    fn novo(escrita: std::io::PipeWriter, leitura: std::io::PipeReader) -> Arc<Cano> {
+        let cano = Arc::new(Cano { escrita: Mutex::new(escrita), proximo: std::sync::atomic::AtomicU64::new(1_000_000), sessoes: Mutex::new(HashMap::new()), esperando: Mutex::new(HashMap::new()), vivo: AtomicBool::new(true) });
+        let lido = cano.clone();
+        let _ = std::thread::Builder::new().name("vitral-navegador-cano".into()).spawn(move || {
+            let mut leitor = io::BufReader::new(leitura);
+            let mut mensagem = Vec::new();
+            loop {
+                mensagem.clear();
+                match io::BufRead::read_until(&mut leitor, 0, &mut mensagem) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if mensagem.last() == Some(&0) {
+                    mensagem.pop();
+                }
+                let Ok(texto) = String::from_utf8(std::mem::take(&mut mensagem)) else { continue };
+                let Ok(valor) = serde_json::from_str::<Value>(&texto) else { continue };
+                if let Some(sessao) = valor["sessionId"].as_str() {
+                    if let Some(fila) = travar(&lido.sessoes).get(sessao) {
+                        let _ = fila.send(texto);
+                    }
+                } else if let Some(quem) = valor["id"].as_u64().and_then(|id| travar(&lido.esperando).remove(&id)) {
+                    let _ = quem.send(valor);
+                }
+            }
+            // O navegador fechou: quem espera fica sabendo (as filas se desligam).
+            lido.vivo.store(false, Ordering::Relaxed);
+            travar(&lido.sessoes).clear();
+            travar(&lido.esperando).clear();
+        });
+        cano
+    }
+
+    fn mandar(&self, mensagem: &Value) -> io::Result<()> {
+        let mut escrita = travar(&self.escrita);
+        let mut bytes = mensagem.to_string().into_bytes();
+        bytes.push(0);
+        escrita.write_all(&bytes)?;
+        escrita.flush()
+    }
+
+    fn novo_id(&self) -> u64 {
+        self.proximo.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Uma chamada ao navegador, fora de qualquer aba (abrir, ligar e fechar abas).
+    fn chamar(&self, metodo: &str, parametros: Value, prazo: Duration) -> Result<Value, String> {
+        let id = self.novo_id();
+        let (avisa, resposta) = mpsc::channel();
+        travar(&self.esperando).insert(id, avisa);
+        if let Err(erro) = self.mandar(&json!({ "id": id, "method": metodo, "params": parametros })) {
+            travar(&self.esperando).remove(&id);
+            return Err(format!("a ligação com o navegador caiu: {erro}"));
+        }
+        let valor = resposta.recv_timeout(prazo).map_err(|_| {
+            travar(&self.esperando).remove(&id);
+            "o navegador não respondeu".to_string()
+        })?;
+        match valor.get("error") {
+            Some(erro) => Err(erro["message"].as_str().unwrap_or("o navegador recusou").to_string()),
+            None => Ok(valor["result"].clone()),
+        }
+    }
+}
+
+/// Por onde uma aba fala com o navegador: o WebSocket dela (a porta, no Windows) ou a sessão
+/// dela no cano.
+enum Ligacao {
+    Ws(Ws),
+    #[cfg(unix)]
+    Cano { cano: Arc<Cano>, sessao: String, chegam: mpsc::Receiver<String> },
+}
+
+impl Ligacao {
+    fn mandar(&mut self, mensagem: Value) -> io::Result<()> {
+        match self {
+            Ligacao::Ws(ws) => ws.mandar(&mensagem.to_string()),
+            #[cfg(unix)]
+            Ligacao::Cano { cano, sessao, .. } => {
+                let mut mensagem = mensagem;
+                mensagem["sessionId"] = json!(sessao);
+                cano.mandar(&mensagem)
+            }
+        }
+    }
+
+    /// A próxima mensagem para esta aba (a resposta ou um evento da página). Sem nada em 30 s, ou
+    /// com o navegador fechado, é erro: a aba cai e a próxima ação abre outra.
+    fn receber(&mut self) -> io::Result<String> {
+        match self {
+            Ligacao::Ws(ws) => ws.receber(),
+            #[cfg(unix)]
+            Ligacao::Cano { chegam, .. } => chegam.recv_timeout(Duration::from_secs(30)).map_err(|erro| match erro {
+                mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "o navegador não respondeu"),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::new(io::ErrorKind::ConnectionAborted, "o navegador fechou a ligação"),
+            }),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Ligacao {
+    fn drop(&mut self) {
+        if let Ligacao::Cano { cano, sessao, .. } = self {
+            travar(&cano.sessoes).remove(sessao.as_str());
+        }
+    }
+}
+
 struct Cdp {
-    ws: Ws,
+    ligacao: Ligacao,
     proximo: u64,
     /// A ligação caiu (erro de leitura ou de escrita): esta aba não serve mais.
     caiu: bool,
@@ -181,12 +312,12 @@ impl Cdp {
     fn chamar(&mut self, metodo: &str, parametros: Value) -> Result<Value, String> {
         self.proximo += 1;
         let id = self.proximo;
-        if let Err(erro) = self.ws.mandar(&json!({ "id": id, "method": metodo, "params": parametros }).to_string()) {
+        if let Err(erro) = self.ligacao.mandar(json!({ "id": id, "method": metodo, "params": parametros })) {
             self.caiu = true;
             return Err(erro.to_string());
         }
         loop {
-            let texto = match self.ws.receber() {
+            let texto = match self.ligacao.receber() {
                 Ok(texto) => texto,
                 Err(erro) => {
                     self.caiu = true;
@@ -203,7 +334,7 @@ impl Cdp {
                 self.avisos.push(format!("A página abriu um aviso ({}): \"{}\". Fechei com OK.", aviso["type"].as_str().unwrap_or("alert"), aviso["message"].as_str().unwrap_or_default()));
                 self.proximo += 1;
                 let fechar = json!({ "id": self.proximo, "method": "Page.handleJavaScriptDialog", "params": { "accept": true } });
-                if self.ws.mandar(&fechar.to_string()).is_err() {
+                if self.ligacao.mandar(fechar).is_err() {
                     self.caiu = true;
                     return Err("a ligação com o navegador caiu".into());
                 }
@@ -287,7 +418,11 @@ impl Cdp {
         // A página chegou quando o documento trocou E saiu da página em branco: numa aba nova, a
         // navegação que o navegador aborta troca um documento em branco por outro em branco.
         let em_branco = url == "about:blank";
-        let chegou = |cdp: &mut Cdp| em_branco || (cdp.trocou(&antes) && cdp.documento().is_some_and(|d| !d.ends_with("|about:blank")));
+        // E saiu do endereço de antes (menos quando é ele que se pediu, que é recarregar): a
+        // navegação abortada pode recriar a página de antes, com outro documento no mesmo
+        // endereço, e ela passava por chegada (visto em 30/11/2026 com o Helium).
+        let fim_de_antes = antes.as_deref().and_then(|d| d.split_once('|')).map(|(_, href)| format!("|{href}")).filter(|fim| fim[1..] != *url);
+        let chegou = |cdp: &mut Cdp| em_branco || (cdp.trocou(&antes) && cdp.documento().is_some_and(|d| !d.ends_with("|about:blank") && fim_de_antes.as_deref().is_none_or(|fim| !d.ends_with(fim))));
         let esperar = |cdp: &mut Cdp, quanto: Duration| {
             let comeco = Instant::now();
             while comeco.elapsed() < quanto && !cdp.caiu && !chegou(cdp) {
@@ -311,6 +446,12 @@ impl Cdp {
         }
         // Chegou: o resto do prazo é para ela terminar de carregar.
         self.esperar_pagina(None, Duration::ZERO, prazo.saturating_sub(comeco.elapsed()).max(Duration::from_secs(1)));
+        // A página de erro do próprio navegador também "chega" (um documento novo): o endereço que
+        // não existe, abortado de primeira pelo Helium enquanto ele sobe, terminava nela e
+        // passava por página aberta (visto em 30/11/2026).
+        if self.documento().is_some_and(|d| d.contains("|chrome-error://")) {
+            return Err("A página não abriu: o endereço não respondeu (o navegador mostrou a página de erro dele).".into());
+        }
         Ok(())
     }
 
@@ -531,6 +672,8 @@ pub fn achar_programa() -> Option<PathBuf> {
         let pastas: Vec<PathBuf> = std::env::split_paths(&path).collect();
         PROGRAMAS.iter().find_map(|nome| pastas.iter().map(|p| p.join(format!("{nome}{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file()))
     });
+    let casa = std::env::var_os("HOME").map(PathBuf::from);
+    let do_path = do_path.map(|programa| sem_a_porta_do_lancador(programa, casa.as_deref()));
     do_path.or_else(|| {
         let mut lugares: Vec<PathBuf> = Vec::new();
         for raiz in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"].iter().filter_map(std::env::var_os) {
@@ -545,6 +688,37 @@ pub fn achar_programa() -> Option<PathBuf> {
     })
 }
 
+/// O lançador que abre a porta de depuração em toda abertura (um script no PATH com
+/// `--remote-debugging-port`, como o `~/.local/bin/helium` do dono, que deixa o Helium dele na
+/// 9222) abriria a porta também no navegador do Vitral, que fala por cano justamente para não ter
+/// porta: aí vale o programa que o lançador chama (`exec …`), seguido até três vezes.
+fn sem_a_porta_do_lancador(programa: PathBuf, casa: Option<&Path>) -> PathBuf {
+    let mut atual = programa;
+    for _ in 0..3 {
+        // Um executável de verdade não é texto: a leitura falha e ele fica.
+        let Ok(texto) = std::fs::read_to_string(&atual) else { break };
+        if !texto.starts_with("#!") || !texto.contains("--remote-debugging-port") {
+            break;
+        }
+        let alvo = texto.lines().map(str::trim).filter_map(|l| l.strip_prefix("exec ")).find_map(|resto| {
+            let resto = resto.trim_start();
+            let caminho = match resto.strip_prefix('"') {
+                Some(aspas) => aspas.split('"').next()?,
+                None => resto.split_whitespace().next()?,
+            };
+            let casa = casa?.to_string_lossy().to_string();
+            let caminho = caminho.replace("${HOME}", &casa).replace("$HOME", &casa);
+            let caminho = caminho.strip_prefix("~/").map_or_else(|| PathBuf::from(&caminho), |r| Path::new(&casa).join(r));
+            caminho.is_file().then_some(caminho)
+        });
+        match alvo {
+            Some(alvo) => atual = alvo,
+            None => break,
+        }
+    }
+    atual
+}
+
 /// Um pedido simples ao servidor de depuração do navegador (local, sem TLS): o corpo da resposta.
 fn pegar(porta: u16, metodo: &str, caminho: &str) -> Result<String, String> {
     let mut fluxo = TcpStream::connect(("127.0.0.1", porta)).map_err(|e| e.to_string())?;
@@ -555,11 +729,44 @@ fn pegar(porta: u16, metodo: &str, caminho: &str) -> Result<String, String> {
     resposta.split_once("\r\n\r\n").map(|(_, corpo)| corpo.to_string()).ok_or_else(|| "resposta sem corpo".to_string())
 }
 
-/// O Chromium aberto: o processo, o escopo que o derruba e a porta de depuração.
+/// Por onde se fala com o Chromium aberto: a porta de depuração (Windows) ou o cano.
+#[derive(Clone)]
+enum Via {
+    #[cfg_attr(unix, allow(dead_code))]
+    Porta(u16),
+    #[cfg(unix)]
+    Cano(Arc<Cano>),
+}
+
+impl Via {
+    /// O navegador ainda responde.
+    fn viva(&self) -> bool {
+        match self {
+            Via::Porta(porta) => pegar(*porta, "GET", "/json/version").is_ok(),
+            #[cfg(unix)]
+            Via::Cano(cano) => cano.vivo.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Fecha a página `alvo` (a aba que saiu).
+    fn fechar(&self, alvo: &str) {
+        match self {
+            Via::Porta(porta) => {
+                let _ = pegar(*porta, "GET", &format!("/json/close/{alvo}"));
+            }
+            #[cfg(unix)]
+            Via::Cano(cano) => {
+                let _ = cano.chamar("Target.closeTarget", json!({ "targetId": alvo }), Duration::from_secs(5));
+            }
+        }
+    }
+}
+
+/// O Chromium aberto: o processo, o escopo que o derruba e por onde se fala com ele.
 struct Processo {
     filho: std::process::Child,
     escopo: crate::processos::Escopo,
-    porta: u16,
+    via: Via,
 }
 
 impl Drop for Processo {
@@ -587,13 +794,10 @@ fn preparar_perfil(perfil: &Path) {
 fn abrir_processo(perfil: &Path) -> Result<Processo, String> {
     let programa = achar_programa().ok_or("Não achei um navegador para usar: instale o Chrome, o Chromium, o Edge ou o Brave.")?;
     std::fs::create_dir_all(perfil).map_err(|e| format!("{}: {e}", perfil.display()))?;
-    let marca = perfil.join("DevToolsActivePort");
-    let _ = std::fs::remove_file(&marca);
     preparar_perfil(perfil);
     let mut comando = crate::processos::comando(&programa, "navegador");
     comando
         .arg("--headless=new")
-        .arg("--remote-debugging-port=0")
         .arg(format!("--user-data-dir={}", perfil.display()))
         .arg(format!("--window-size={LARGURA},{ALTURA}"))
         // Sem o chaveiro do sistema: ele abriria um pedido de senha numa janela que ninguém vê.
@@ -602,33 +806,69 @@ fn abrir_processo(perfil: &Path) -> Result<Processo, String> {
         // desenvolvimento, o painel de um aparelho) ela esperava o prazo inteiro e a navegação
         // voltava "abortada" (visto em 30/11/2026 com o Helium).
         .arg("--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable")
-        .arg("about:blank")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let (filho, escopo) = crate::processos::abrir(comando).map_err(|e| format!("O navegador não abriu ({}): {e}", programa.display()))?;
-    // Daqui em diante o `Drop` derruba o navegador se algo falhar.
-    let mut processo = Processo { filho, escopo, porta: 0 };
-    // O navegador escreve a porta no perfil quando o servidor de depuração sobe.
-    let limite = Instant::now() + Duration::from_secs(20);
-    loop {
-        let lida = std::fs::read_to_string(&marca).ok().and_then(|t| t.lines().next().and_then(|l| l.trim().parse::<u16>().ok()));
-        if let Some(porta) = lida.filter(|porta| pegar(*porta, "GET", "/json/version").is_ok()) {
-            processo.porta = porta;
-            return Ok(processo);
+    #[cfg(unix)]
+    {
+        // Os dois canos: o que ele lê (3) e o que ele escreve (4). Nenhuma porta abre.
+        let erro = |e: io::Error| format!("O navegador não abriu: {e}");
+        let (ele_le, nos_escrevemos) = io::pipe().map_err(erro)?;
+        let (nos_lemos, ele_escreve) = io::pipe().map_err(erro)?;
+        comando.arg("--remote-debugging-pipe").arg("about:blank");
+        crate::processos::passar_canos(&mut comando, ele_le.into(), ele_escreve.into());
+        let (filho, escopo) = crate::processos::abrir(comando).map_err(|e| format!("O navegador não abriu ({}): {e}", programa.display()))?;
+        // As pontas dele já saíram daqui junto com o `Comando`: quando ele fecha, a leitura acaba.
+        let cano = Cano::novo(nos_escrevemos, nos_lemos);
+        // Daqui em diante o `Drop` derruba o navegador se algo falhar.
+        let processo = Processo { filho, escopo, via: Via::Cano(cano.clone()) };
+        cano.chamar("Browser.getVersion", json!({}), Duration::from_secs(20)).map_err(|_| "O navegador abriu mas não respondeu.".to_string())?;
+        Ok(processo)
+    }
+    #[cfg(not(unix))]
+    {
+        let marca = perfil.join("DevToolsActivePort");
+        let _ = std::fs::remove_file(&marca);
+        comando.arg("--remote-debugging-port=0").arg("about:blank");
+        let (filho, escopo) = crate::processos::abrir(comando).map_err(|e| format!("O navegador não abriu ({}): {e}", programa.display()))?;
+        let mut processo = Processo { filho, escopo, via: Via::Porta(0) };
+        // O navegador escreve a porta no perfil quando o servidor de depuração sobe.
+        let limite = Instant::now() + Duration::from_secs(20);
+        loop {
+            let lida = std::fs::read_to_string(&marca).ok().and_then(|t| t.lines().next().and_then(|l| l.trim().parse::<u16>().ok()));
+            if let Some(porta) = lida.filter(|porta| pegar(*porta, "GET", "/json/version").is_ok()) {
+                processo.via = Via::Porta(porta);
+                return Ok(processo);
+            }
+            if Instant::now() > limite {
+                return Err("O navegador abriu mas não respondeu.".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        if Instant::now() > limite {
-            return Err("O navegador abriu mas não respondeu.".into());
-        }
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
 /// Abre uma aba no navegador e liga nela: o id do alvo e a ligação pronta.
-fn abrir_aba(porta: u16) -> Result<(String, Cdp), String> {
-    let alvo: Value = serde_json::from_str(&pegar(porta, "PUT", "/json/new?about:blank")?).map_err(|e| format!("o navegador não abriu a aba: {e}"))?;
-    let (id, endereco) = (alvo["id"].as_str().unwrap_or_default().to_string(), alvo["webSocketDebuggerUrl"].as_str().ok_or("o navegador não abriu a aba")?);
-    let mut cdp = Cdp { ws: Ws::ligar(endereco)?, proximo: 0, caiu: false, avisos: Vec::new() };
+fn abrir_aba(via: Via) -> Result<(String, Cdp), String> {
+    let (id, ligacao) = match via {
+        Via::Porta(porta) => {
+            let alvo: Value = serde_json::from_str(&pegar(porta, "PUT", "/json/new?about:blank")?).map_err(|e| format!("o navegador não abriu a aba: {e}"))?;
+            let (id, endereco) = (alvo["id"].as_str().unwrap_or_default().to_string(), alvo["webSocketDebuggerUrl"].as_str().ok_or("o navegador não abriu a aba")?);
+            (id, Ligacao::Ws(Ws::ligar(endereco)?))
+        }
+        #[cfg(unix)]
+        Via::Cano(cano) => {
+            let prazo = Duration::from_secs(10);
+            let alvo = cano.chamar("Target.createTarget", json!({ "url": "about:blank" }), prazo)?;
+            let id = alvo["targetId"].as_str().ok_or("o navegador não abriu a aba")?.to_string();
+            let ligada = cano.chamar("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), prazo)?;
+            let sessao = ligada["sessionId"].as_str().ok_or("o navegador não ligou na aba")?.to_string();
+            let (entrega, chegam) = mpsc::channel();
+            travar(&cano.sessoes).insert(sessao.clone(), entrega);
+            (id, Ligacao::Cano { cano, sessao, chegam })
+        }
+    };
+    let mut cdp = Cdp { ligacao, proximo: 0, caiu: false, avisos: Vec::new() };
     cdp.chamar("Page.enable", json!({}))?;
     cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": LARGURA, "height": ALTURA, "deviceScaleFactor": 1, "mobile": false }))?;
     // Sem janela, o Chromium se apresenta como "HeadlessChrome", e há loja que responde 401 a
@@ -708,17 +948,17 @@ fn travar<T>(trava: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Centro {
-    /// A porta do Chromium, que sobe aqui se ainda não subiu (ou se caiu).
-    fn porta(&self) -> Result<u16, String> {
+    /// Por onde falar com o Chromium, que sobe aqui se ainda não subiu (ou se caiu).
+    fn via(&self) -> Result<Via, String> {
         let mut processo = travar(&self.processo);
-        if let Some(porta) = processo.as_ref().map(|p| p.porta).filter(|porta| pegar(*porta, "GET", "/json/version").is_ok()) {
-            return Ok(porta);
+        if let Some(via) = processo.as_ref().map(|p| p.via.clone()).filter(Via::viva) {
+            return Ok(via);
         }
         *processo = None;
         let novo = abrir_processo(&self.perfil)?;
-        let porta = novo.porta;
+        let via = novo.via.clone();
         *processo = Some(novo);
-        Ok(porta)
+        Ok(via)
     }
 }
 
@@ -839,7 +1079,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             ultimo_uso = Instant::now();
             // A aba (e o Chromium) sobem no primeiro pedido, e de novo se a ligação caiu.
             if aberta.is_none() {
-                match centro.porta().and_then(abrir_aba) {
+                match centro.via().and_then(abrir_aba) {
                     Ok(nova) => {
                         aberta = Some(nova);
                         travar(&estado).erro = None;
@@ -902,9 +1142,9 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
     // A saída: a página fecha, a aba sai do mapa e, sendo a última, o Chromium também fecha.
     let Some(centro) = centro.upgrade() else { return };
     if let Some((id, _)) = aberta {
-        let porta = travar(&centro.processo).as_ref().map(|p| p.porta);
-        if let Some(porta) = porta {
-            let _ = pegar(porta, "GET", &format!("/json/close/{id}"));
+        let via = travar(&centro.processo).as_ref().map(|p| p.via.clone());
+        if let Some(via) = via {
+            via.fechar(&id);
         }
     }
     let mut abas = travar(&centro.abas);
@@ -1130,13 +1370,32 @@ mod testes {
     /// nova e a foto; e que duas abas não se misturam:
     /// `cargo test navegador_de_verdade -- --ignored --nocapture` (precisa de um Chromium).
     #[test]
+    fn o_lancador_que_abre_a_porta_e_trocado_pelo_que_ele_chama() {
+        let pasta = std::env::temp_dir().join(format!("vitral-lancador-{}", std::process::id()));
+        std::fs::create_dir_all(pasta.join("opt")).unwrap();
+        let (lancador, embrulho, outro) = (pasta.join("helium"), pasta.join("opt/helium-wrapper"), pasta.join("chromium"));
+        std::fs::write(&lancador, "#!/bin/sh\n# com a porta\nexec \"$HOME/opt/helium-wrapper\" --remote-debugging-port=9222 \"$@\"\n").unwrap();
+        std::fs::write(&embrulho, "#!/bin/sh\nexport X=1\nexec \"$HERE/helium\" \"$@\"\n").unwrap();
+        std::fs::write(&outro, "#!/bin/sh\nexec /usr/lib/chromium/chromium \"$@\"\n").unwrap();
+        // O que abre a porta dá lugar ao que ele chama, e o embrulho sem porta fica.
+        assert_eq!(sem_a_porta_do_lancador(lancador.clone(), Some(&pasta)), embrulho);
+        // Sem porta no script, ele mesmo; sem achar para onde vai, também.
+        assert_eq!(sem_a_porta_do_lancador(outro.clone(), Some(&pasta)), outro);
+        assert_eq!(sem_a_porta_do_lancador(lancador.clone(), None), lancador);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
     #[ignore]
     fn navegador_de_verdade() {
         let pasta = std::env::temp_dir().join(format!("vitral-navegador-{}", std::process::id()));
         let navegador = Navegador::novo(pasta.join("perfil"), pasta.clone());
         let centro = navegador.centro.clone();
-        let porta = centro.porta().expect("o navegador");
-        let (_, mut cdp) = abrir_aba(porta).expect("a aba");
+        let via = centro.via().expect("o navegador");
+        // No Linux, por cano: o navegador não abre porta nenhuma.
+        #[cfg(unix)]
+        assert!(matches!(via, Via::Cano(_)));
+        let (_, mut cdp) = abrir_aba(via).expect("a aba");
         let chamar = |cdp: &mut Cdp, nome: &str, a: Value| ferramenta(cdp, nome, &a, None, &centro);
         let listagem = |leitura: &str| leitura.split_once("O que dá para clicar").map(|(_, l)| l.to_string()).unwrap_or_default();
         let pagina = format!(

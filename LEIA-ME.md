@@ -2788,8 +2788,15 @@ página embaixo.
 O Vitral não tem um motor de páginas, e o GPUI não embute uma webview no Wayland. O navegador é
 um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou Helium; `VITRAL_NAVEGADOR`
 aponta outro), aberto sem janela, com um perfil só do Vitral em `<cache>/navegador/perfil` (sem os
-seus logins) e comandado pelo protocolo de depuração dele num WebSocket local, escrito à mão (não
-há biblioteca de WebSocket no projeto). A tela mostra a foto da página (sempre de 1280 por 800,
+seus logins) e comandado pelo protocolo de depuração dele. No Linux e no macOS a conversa é por
+dois canos que só o Vitral e ele têm (`--remote-debugging-pipe`, os descritores 3 e 4, passados por
+`processos::passar_canos`), com uma sessão por aba; nenhuma porta abre. Era uma porta local sem
+senha, e qualquer programa da máquina comandava o navegador (inclusive numa página em que você
+entrou pelo "Pronto"); trocado em 30/11/2026. No Windows continua a porta, num WebSocket escrito à
+mão (o cano pede passar os descritores pelo `lpReserved2` do `CreateProcess`, fora do `std`). Um
+lançador no PATH que abre a porta sozinho (um script com `--remote-debugging-port`, como o
+`~/.local/bin/helium` do dono, que deixa o Helium dele na 9222) é trocado pelo programa que ele
+chama (`exec …`): senão o navegador do Vitral abria a porta do mesmo jeito. A tela mostra a foto da página (sempre de 1280 por 800,
 tirada duas vezes por segundo, e só vira imagem nova quando a página muda); o clique, a roda e o
 teclado de quem está com o foco nela vão para a página (com Ctrl+A, Ctrl+V e Shift+Tab). Sem
 nenhum Chromium instalado, a tela diz o que instalar.
@@ -2842,9 +2849,10 @@ caída. O navegador se apresenta como o Chrome comum, não como "HeadlessChrome"
 respondia 401 a isso. O teste `navegador_de_verdade` (ignorado) confere isso tudo num Chromium de
 verdade, com um servidor local de mentira.
 
-Falta: a porta de depuração é local e sem senha (qualquer programa da máquina comanda este
-navegador; o certo é o modo por pipe); iframes e shadow DOM não entram na leitura; não há copiar
-da página nem arrastar; nada disto foi testado no Windows.
+Falta: no Windows ainda é a porta de depuração local e sem senha; iframes e shadow DOM não entram
+na leitura; não há copiar da página nem arrastar; nada disto foi testado no Windows. A navegação
+que termina na página de erro do próprio navegador, ou que recria a página de antes no mesmo
+endereço (o Helium aborta as primeiras enquanto sobe), conta como página que não abriu.
 
 ## Línguas
 
