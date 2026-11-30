@@ -1678,6 +1678,14 @@ impl Cores {
     pub fn selecao() -> Hsla {
         rgba(superficie::atual().selecao).into()
     }
+    /// A aba à vista de um painel: a cor do escolhido um degrau mais clara, para ela se separar das
+    /// de fundo, que ficam no escolhido (dono, 30/11/2026: "deixa a aba mais clara quando tá
+    /// selecionada, até nos chats normal").
+    pub fn selecao_a_vista() -> Hsla {
+        let mut cor = Self::selecao();
+        cor.l = (cor.l + 0.1).min(0.9);
+        cor
+    }
     /// Mouse por cima de um item de lista: neutro, para não parecer mais escolhido que a seleção.
     pub fn hover() -> Hsla {
         rgba(superficie::atual().hover).into()

@@ -159,7 +159,10 @@ impl Aba {
             // 16/11/2026: "diminui as bordas").
             // Linear (25/11/2026): a aba aberta na cor cheia do escolhido (a mesma do seu balão), em
             // todo painel; as outras no quase preto da moldura; sem contorno.
-            TomAba::Unica | TomAba::Ativa | TomAba::Inativa => (Cores::selecao().into(), Cores::forte(), transparent_black()),
+            // A aba à vista um degrau mais clara que as de fundo (dono, 30/11/2026: "deixa a aba
+            // mais clara quando tá selecionada"); antes as três tinham a mesma cor.
+            TomAba::Unica | TomAba::Ativa => (Cores::selecao_a_vista().into(), Cores::forte(), transparent_black()),
+            TomAba::Inativa => (Cores::selecao().into(), Cores::texto(), transparent_black()),
             TomAba::Selecionada => (Cores::cartao_elevado().into(), Cores::forte(), transparent_black()),
             TomAba::Normal => (Cores::preto().into(), Cores::tenue(), transparent_black()),
         };

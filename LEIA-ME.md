@@ -2050,7 +2050,10 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   num lugar por vez: a vizinha que já está à vista noutro painel não entra. A aba à vista é a
   completa (até 280 de largura, e nunca menos que o símbolo, o número, o × e o começo do título);
   toda aba tem um contorno só, o fio preto de 1 px (a casca preta de 1 px de folga em volta dela
-  saiu, dono, 16/11/2026: "diminui as bordas");
+  saiu, dono, 16/11/2026: "diminui as bordas"). A cor da aba à vista é a do escolhido um degrau
+  mais clara (`Cores::selecao_a_vista`, a luminosidade + 10%), e as de fundo ficam no escolhido,
+  com o texto um tom abaixo (dono, 30/11/2026: "deixa a aba mais clara quando tá selecionada, até
+  nos chats normal"; antes as três tinham a mesma cor e não se via qual estava aberta);
   as outras são compactas (até 180), com o título e o caminho na dica, e encolhem antes dela. A de
   fundo que não teria lugar para 4 letras e as reticências fica só com o ícone, num quadrado de
   32 (`Aba::quadrada`); se nem assim a aba à vista tiver o começo do título, as de fundo saem da
