@@ -3,6 +3,29 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.0
+
+Os bots, o navegador e os fluxos redesenhados, com o OpenBot como referência.
+
+- **Navegador.** O painel da direita mostra as páginas que os chats e os bots abriram, em
+  miniatura, com o que cada agente está fazendo nela. Um clique abre o navegador na janela
+  inteira: a página em tamanho real, as abas dos agentes em cima, o **Voltar ao chat** e, embaixo,
+  uma caixa para falar com o agente sem sair da página. O Ctrl+Shift+B avança um passo por vez.
+- **O navegador é do agente.** A página que você abre na aba de um chat é a mesma em que ele
+  trabalha: o site fica liberado para ele, e a sua próxima mensagem diz a ele onde a aba está. A
+  conversa avisa quando o agente abriu uma página, com a miniatura e o **Ver**.
+- **Fluxos.** A tela do fluxo virou um quadro: o gatilho com a hora marcada, um bloco de
+  aprovação antes da etapa que espera você, as etapas ligadas uma embaixo da outra (as que rodam
+  juntas, lado a lado) e o **Adicionar etapa**. A etapa que está rodando fica com a borda acesa.
+- **Bots.** A lista mostra cada bot em duas linhas, com o rosto, o papel, a hora e a última fala.
+  O canal virou uma conversa, com as suas falas à direita e as dos bots à esquerda. Criar um bot
+  tem modelos prontos, a cor do rosto e o que ele faz numa tela só, e as configurações dele ficam
+  em grupos: Cérebro, Sabe e Faz.
+- **Abas.** A aba aberta fica um tom mais clara que as outras, para se ver qual está à vista.
+- **Desenho.** O fundo da conversa um pouco mais claro no tema padrão.
+- **Idioma.** A tela que abre junto com o app já sai na língua escolhida, e os tipos e as
+  condições dos fluxos aceitam inglês e espanhol.
+
 ## 0.14.0
 
 Fala no lugar de digitar, um time de bots que trabalha junto e um navegador dentro do Vitral.
