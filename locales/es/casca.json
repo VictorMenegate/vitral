@@ -592,5 +592,10 @@
  "Fechar o navegador": "Cerrar el navegador",
  "Ver o chat": "Ver el chat",
  "Hoje": "Hoy",
- "Ontem": "Ayer"
+ "Ontem": "Ayer",
+ "Esta é a aba deste chat: peça para ele abrir uma página ou escreva o endereço acima.": "Esta es la pestaña de este chat: pídele que abra una página o escribe la dirección arriba.",
+ "Ex.: Pesquisador": "Ej.: Investigador",
+ "Ex.: Pesquisa": "Ej.: Investigación",
+ "O que ele faz, o que confere e o que nunca faz.": "Qué hace, qué revisa y qué nunca hace.",
+ "Dá para mudar tudo depois, nas configurações dele.": "Puedes cambiarlo todo después, en su configuración."
 }

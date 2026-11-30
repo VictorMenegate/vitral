@@ -2804,12 +2804,19 @@ o que o agente faz nela agora ("clicando em “Apply”…") e o **Ver**, que ab
 dele com a conversa à vista. O × esconde a faixa daquele endereço. Com o navegador já à vista, a
 faixa não aparece.
 
-**A tela** tem as abas em cima (a sua e a de cada chat, com o rosto do bot ou o símbolo do chat, o
-nome e o título da página), voltar, avançar e recarregar em ícones, o endereço com o cadeado (o
-Enter abre; o que não é endereço vira busca), o "Ver o chat" e o fechar, a linha do que o agente
-faz agora ou acabou de fazer (some depois de 20 s), e a página. Na aba de um chat que não está à
-vista ao lado, uma caixa flutua embaixo da página para falar com ele sem sair dali (a doca do
-OpenBot). Com a sua aba em branco, a aba que um agente acabou de abrir vem para a frente.
+**A tela é a aba do chat ao lado** (dono, 30/11/2026: "o navegador tem que ser pro agente mexer,
+igual no openbot"): o navegador é do agente. Ela mostra a aba do chat à vista, a mesma em que as
+ferramentas `navegador_*` dele agem, e troca junto quando você troca de chat; sem conversa à vista
+(as Ideias, a tela dos Bots), a aba é a sua. Em cima, voltar, avançar e recarregar em ícones, o
+endereço com o rosto do bot dono da aba e o cadeado (o Enter abre; o que não é endereço vira busca)
+e o fechar; depois, a linha do que o agente faz agora ou acabou de fazer (some depois de 20 s), e a
+página. O endereço que você abre ali abre na aba do chat, e o site fica liberado para ele
+(`Motor::abrir_na_aba_do_chat`; os da rede do aparelho, não). A sua próxima mensagem a um chat com
+página aberta leva ao agente, sem aparecer na conversa, a linha "[Vitral] A sua aba no navegador do
+Vitral está em <endereço>…" (`Entrada.extra`, `Motor::pagina_na_aba_do_chat`): só o endereço, que
+o título é texto da página; um comando (`/compact`) vai sem ela. Era uma tela com abas, a sua e a
+de cada chat, e uma caixa flutuante para falar com o dono da aba: o que você abria na sua aba o
+agente não via.
 
 O Vitral não tem um motor de páginas, e o GPUI não embute uma webview no Wayland. O navegador é
 um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou Helium; `VITRAL_NAVEGADOR`

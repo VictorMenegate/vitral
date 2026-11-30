@@ -80,7 +80,9 @@ isso que o Vitral é.
 ### Um navegador para os agentes
 
 Os agentes abrem páginas, leem, clicam e preenchem formulários num navegador dentro do Vitral, e
-você vê acontecer no painel da direita, ao lado do chat. A conversa avisa quando o agente dela
+você vê acontecer no painel da direita, ao lado do chat. O navegador é do agente: o painel mostra
+a aba do chat à vista, você clica e escreve na mesma página, e o endereço que você abre ali o agente
+vê e usa. A conversa avisa quando o agente dela
 abriu uma página, com a miniatura e o que ele está fazendo nela. Cada site pede a sua permissão, os endereços da rede do próprio aparelho nunca
 abrem, e o que a página diz chega ao agente marcado como texto de terceiros. Quando só você pode
 seguir (uma senha, um código, um CAPTCHA), o agente pede, o navegador vem para a frente, e o que

@@ -79,7 +79,9 @@ stop the work, and agents that can work together. That is what Vitral is.
 ### A browser for agents
 
 Agents open pages, read them, click and fill forms in a browser inside Vitral, and you watch it
-happen in the right panel, next to the chat. The chat shows when its agent opened a page, with a
+happen in the right panel, next to the chat. The browser belongs to the agent: the panel shows the
+tab of the chat you are looking at, you can click and type on the same page, and an address you
+open there is one the agent sees and can use. The chat shows when its agent opened a page, with a
 thumbnail and what the agent is doing on it. Each site asks your permission, addresses on your own machine's network never open, and
 what a page says reaches the agent marked as third-party text. When only you can go on (a password,
 a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes

@@ -1064,7 +1064,9 @@ impl Navegador {
         donos
     }
 
-    /// Fecha a aba do dono (a thread dela fecha a página e sai).
+    /// Fecha a aba do dono (a thread dela fecha a página e sai). Fora dos testes, a aba fecha
+    /// sozinha quando fica parada fora da vista.
+    #[cfg(test)]
     pub fn fechar_aba(&self, dono: &str) {
         travar(&self.centro.abas).remove(dono);
     }

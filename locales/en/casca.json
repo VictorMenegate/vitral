@@ -592,5 +592,10 @@
  "Fechar o navegador": "Close the browser",
  "Ver o chat": "Show the chat",
  "Hoje": "Today",
- "Ontem": "Yesterday"
+ "Ontem": "Yesterday",
+ "Esta é a aba deste chat: peça para ele abrir uma página ou escreva o endereço acima.": "This is this chat's tab: ask it to open a page or type the address above.",
+ "Ex.: Pesquisador": "E.g. Researcher",
+ "Ex.: Pesquisa": "E.g. Research",
+ "O que ele faz, o que confere e o que nunca faz.": "What it does, what it checks and what it never does.",
+ "Dá para mudar tudo depois, nas configurações dele.": "You can change everything later, in its settings."
 }

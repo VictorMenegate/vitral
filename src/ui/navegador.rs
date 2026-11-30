@@ -1,10 +1,13 @@
-//! A tela do navegador embutido (o item **Navegador** da lista), no lugar das conversas como as
-//! Ideias e os Bots: em cima, as abas (a sua e a de cada chat que usa o navegador), depois
-//! voltar, avançar, recarregar e o endereço; embaixo, a página da aba escolhida.
+//! A tela do navegador embutido, no painel da direita ao lado da conversa. O navegador é do
+//! agente, como no OpenBot (30/11/2026): a tela mostra a aba do chat à vista, a mesma em que as
+//! ferramentas `navegador_*` dele agem. Você acompanha o que ele faz, mexe junto e pode abrir um
+//! endereço nela, e o agente fica sabendo da página na próxima mensagem. Sem chat à vista, a aba
+//! é a sua. Era uma tela com uma aba para você e uma para cada chat, em que o que você abria o
+//! agente não via.
 //!
 //! A página é a foto que `crate::navegador` tira do Chromium sem janela, pintada inteira e sem
 //! deformar. O clique, a roda e o teclado de quem está com o foco nela vão para a página, no
-//! ponto certo. Você vê a aba de um bot enquanto ele trabalha, e pode mexer nela.
+//! ponto certo.
 
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
@@ -13,7 +16,6 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{
@@ -39,7 +41,6 @@ struct Vista {
     url: String,
     erro: Option<String>,
     carregando: bool,
-    donos: Vec<String>,
     /// O pedido de ajuda aberto na aba à vista (o chat espera você fazer algo na página).
     ajuda: Option<String>,
 }
@@ -48,14 +49,9 @@ pub(super) struct TelaDoNavegador {
     motor: Entity<Motor>,
     janela: WeakEntity<Janela>,
     navegador: Arc<Navegador>,
-    /// A aba à vista: "" é a sua; o id de um chat, a dele.
+    /// A aba à vista: a do chat ao lado ("" sem chat à vista, a sua).
     dono: String,
     endereco: Entity<InputState>,
-    /// A caixa de falar com o chat dono da aba sem sair da página (a doca do OpenBot).
-    mensagem: Entity<InputState>,
-    /// O chat que está à vista ao lado (a janela conta a cada desenho): com o dono da aba à vista,
-    /// a caixa flutuante não aparece, que a dele está ali do lado.
-    pub(super) chat_ao_lado: Option<String>,
     /// O foco da página: com ele, o teclado vai para ela.
     foco: FocusHandle,
     vista: Vista,
@@ -96,15 +92,16 @@ fn tecla_especial(tecla: &str) -> Option<(&'static str, i64)> {
 }
 
 impl TelaDoNavegador {
-    fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, dono: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let navegador = motor.update(cx, |m, _| m.navegador());
-        navegador.olhar(Some(""));
-        navegador.pedir("", Pedido::Acordar);
+        navegador.olhar(Some(&dono));
+        navegador.pedir(&dono, Pedido::Acordar);
         let endereco = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Endereço ou busca (Enter abre)")));
         let ao_enter = cx.subscribe_in(&endereco, window, |this, campo, evento: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = evento {
                 let texto = campo.read(cx).value().to_string();
-                this.navegador.pedir(&this.dono, Pedido::Abrir(texto));
+                let dono = this.dono.clone();
+                this.motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, &texto, cx));
                 // O foco passa para a página: o teclado segue nela, e o campo mostra onde ela parou.
                 window.focus(&this.foco, cx);
                 this.vista.url.clear();
@@ -118,65 +115,28 @@ impl TelaDoNavegador {
                 }
             }
         });
-        let mensagem = cx.new(|cx| InputState::new(window, cx));
-        let ao_mandar = cx.subscribe_in(&mensagem, window, |this, campo, evento: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = evento {
-                let texto = campo.read(cx).value().to_string();
-                if !texto.trim().is_empty() && !this.dono.is_empty() {
-                    let chat = this.dono.clone();
-                    this.motor.update(cx, |m, cx| m.enviar_do_usuario(&chat, texto, Vec::new(), crate::modelo::Reforco::default(), cx));
-                    campo.update(cx, |c, cx| c.set_value("", window, cx));
-                }
-            }
-        });
         let foco = endereco.read(cx).focus_handle(cx);
         window.focus(&foco, cx);
-        // Com um chat usando o navegador, a tela abre na aba dele: é para ver o que o bot vê.
-        // Com um chat esperando você numa página, na dele antes de qualquer outra.
-        let donos = navegador.donos();
-        let pedindo = motor.read(cx).chat_pedindo_ajuda().filter(|c| donos.contains(c));
-        let dono = pedindo.or_else(|| donos.into_iter().find(|d| !d.is_empty())).unwrap_or_default();
-        navegador.olhar(Some(&dono));
-        let mut tela = TelaDoNavegador {
+        TelaDoNavegador {
             motor,
             janela,
             navegador,
-            dono: String::new(),
+            dono,
             endereco,
-            mensagem,
-            chat_ao_lado: None,
             foco: cx.focus_handle(),
             vista: Vista::default(),
             area: Rc::new(Cell::new(Bounds::default())),
-            _assinaturas: vec![ao_enter, ao_mandar],
+            _assinaturas: vec![ao_enter],
             _relogio: relogio,
-        };
-        tela.dono = dono;
-        tela.acertar_dica_da_mensagem(window, cx);
-        tela
+        }
     }
 
     /// Há foto nova, a página mudou de endereço ou uma aba abriu ou fechou: a tela redesenha, e o
     /// campo do endereço acompanha (menos com você escrevendo nele).
     fn conferir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let estado = self.navegador.estado(&self.dono);
-        let agora = Vista { foto: estado.foto.as_ref().map_or(0, |f| f.versao), url: estado.url, erro: estado.erro, carregando: estado.carregando, donos: self.navegador.donos(), ajuda: self.motor.read(cx).ajuda_no_navegador(&self.dono).map(|(pedido, _)| pedido) };
+        let agora = Vista { foto: estado.foto.as_ref().map_or(0, |f| f.versao), url: estado.url, erro: estado.erro, carregando: estado.carregando, ajuda: self.motor.read(cx).ajuda_no_navegador(&self.dono).map(|(pedido, _)| pedido) };
         if agora == self.vista {
-            return;
-        }
-        // A aba à vista fechou (o bot terminou e ela ficou parada): volta para a sua.
-        if !self.dono.is_empty() && !agora.donos.contains(&self.dono) {
-            self.ver(String::new(), window, cx);
-            return;
-        }
-        // Com a sua aba em branco, a aba que um agente acabou de abrir vem para a frente: é ela
-        // que se quer ver.
-        if self.dono.is_empty()
-            && matches!(agora.url.as_str(), "" | "about:blank")
-            && let Some(nova) = agora.donos.iter().find(|d| !d.is_empty() && !self.vista.donos.contains(d)).cloned()
-            && !self.vista.donos.is_empty()
-        {
-            self.ver(nova, window, cx);
             return;
         }
         // Com o foco no campo e algo escrito nele, é você escrevendo: o endereço não entra por cima.
@@ -229,27 +189,27 @@ impl TelaDoNavegador {
         (nome.into(), bot)
     }
 
-    /// A dica da caixa de falar com o dono da aba à vista.
-    fn acertar_dica_da_mensagem(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (nome, _) = self.quem(&self.dono.clone(), cx);
-        let dica = tr!("Mensagem para {nome}", nome = nome);
-        self.mensagem.update(cx, |c, cx| c.set_placeholder(dica, window, cx));
-    }
-
     /// Passa a mostrar a aba de `dono`.
     fn ver(&mut self, dono: String, window: &mut Window, cx: &mut Context<Self>) {
         self.navegador.olhar(Some(&dono));
         self.dono = dono;
-        self.acertar_dica_da_mensagem(window, cx);
         self.vista = Vista::default();
         let url = self.navegador.estado(&self.dono).url;
         self.endereco.update(cx, |campo, cx| campo.set_value(if url == "about:blank" { String::new() } else { url }, window, cx));
         cx.notify();
     }
 
-    /// Abre um endereço na sua aba (o `VITRAL_TELA=navegador:<endereço>` da bancada).
+    /// A aba à vista acompanha o chat ao lado (a janela conta a cada desenho): o navegador é dele.
+    pub(super) fn seguir(&mut self, chat: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let dono = chat.unwrap_or_default();
+        if dono != self.dono {
+            self.ver(dono.to_string(), window, cx);
+        }
+    }
+
+    /// Abre um endereço na aba à vista (o `VITRAL_TELA=navegador:<endereço>` da bancada).
     pub(super) fn abrir(&mut self, endereco: &str) {
-        self.navegador.pedir("", Pedido::Abrir(endereco.to_string()));
+        self.navegador.pedir(&self.dono, Pedido::Abrir(endereco.to_string()));
     }
 
     fn fechar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -289,61 +249,8 @@ impl TelaDoNavegador {
         }
     }
 
-    /// As abas: a sua e a de cada chat com página aberta. Só aparece quando há mais que a sua.
-    /// As abas: a sua e a de cada chat, com o rosto do bot (ou o símbolo do chat), o nome e o
-    /// título da página.
-    fn abas(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let donos = self.navegador.donos();
-        if !donos.iter().any(|d| !d.is_empty()) {
-            return None;
-        }
-        let mut todos = vec![String::new()];
-        todos.extend(donos.into_iter().filter(|d| !d.is_empty()));
-        let abas: Vec<AnyElement> = todos
-            .into_iter()
-            .map(|dono| {
-                let escolhida = dono == self.dono;
-                let (nome, bot) = self.quem(&dono, cx);
-                let titulo = self.navegador.estado(&dono).titulo;
-                let marca: AnyElement = match &bot {
-                    Some(b) => rosto(b, 16., Olhar::Parado).into_any_element(),
-                    None => div().text_color(Cores::tenue()).child(super::componentes::icone(if dono.is_empty() { Lucide::Compass } else { Lucide::MessageCircle }, 14., window)).into_any_element(),
-                };
-                let chave: SharedString = format!("aba-do-navegador-{dono}").into();
-                let (para_ver, para_fechar) = (dono.clone(), dono.clone());
-                let fechar = (!dono.is_empty()).then(|| {
-                    let chave_x: SharedString = format!("fechar-aba-{dono}").into();
-                    botao_icone(chave_x, Lucide::X, tr!("Fechar a aba"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.navegador.fechar_aba(&para_fechar);
-                        cx.notify();
-                    }))
-                });
-                h_flex()
-                    .id(chave)
-                    .flex_none()
-                    .max_w(r(260.))
-                    .h(r(30.))
-                    .pl(esp::E8)
-                    .pr(if dono.is_empty() { esp::E12 } else { esp::E2 })
-                    .gap(esp::E6)
-                    .rounded(raio::controle())
-                    .cursor_pointer()
-                    .when(escolhida, |s| s.bg(Cores::selecao()))
-                    .when(!escolhida, |s| s.hover(|s| s.bg(Cores::hover())))
-                    .child(marca)
-                    .child(div().flex_none().text_size(r(12.5)).font_weight(FontWeight::MEDIUM).text_color(if escolhida { Cores::forte() } else { Cores::texto() }).child(nome))
-                    .children((!titulo.is_empty()).then(|| div().min_w_0().truncate().text_size(r(12.)).text_color(Cores::tenue()).child(titulo)))
-                    .children(fechar)
-                    .on_click(cx.listener(move |this, _, window, cx| this.ver(para_ver.clone(), window, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        Some(h_flex().id("abas-do-navegador").flex_none().w_full().px(esp::E12).pt(esp::E8).gap(esp::E4).overflow_x_scroll().children(abas).into_any_element())
-    }
-
     /// A linha do que o agente faz agora na aba (ou acabou de fazer).
-    fn linha_da_acao(&self, acao: &Acao, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    fn linha_da_acao(&self, acao: &Acao, _window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         if self.dono.is_empty() || (!acao.em_curso && crate::modelo::agora().saturating_sub(acao.quando) > 20) {
             return None;
         }
@@ -405,19 +312,14 @@ impl Render for TelaDoNavegador {
                     .min_w_0()
                     .gap(esp::E6)
                     .pl(esp::E8)
+                    // O rosto do bot dono da aba, dentro do endereço: a página é dele.
+                    .children(self.quem(&self.dono, cx).1.map(|b| rosto(&b, 18., Olhar::Parado).into_any_element()))
                     .rounded(raio::controle())
                     .bg(Cores::caixa_preta())
                     .child(div().flex_none().text_color(Cores::tenue()).child(super::componentes::icone(if estado.url.starts_with("https://") { Lucide::LockKeyholeOpen } else { Lucide::Compass }, 13., window)))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.endereco).small().appearance(false))),
             )
             .children(estado.carregando.then(|| div().flex_none().metadado().text_color(Cores::tenue()).child(tr!("Abrindo…"))))
-            .children((!self.dono.is_empty()).then(|| {
-                let chat = self.dono.clone();
-                botao_icone("ver-o-chat", Lucide::MessageCircle, tr!("Ver o chat"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
-                    let chat = chat.clone();
-                    let _ = this.janela.update(cx, |j, cx| j.selecionar(Some(chat), window, cx));
-                }))
-            }))
             .child(botao_icone("fechar-navegador", Lucide::X, tr!("Fechar o navegador"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.fechar(window, cx))));
         let aviso = |texto: SharedString, erro: bool| {
             v_flex().size_full().items_center().justify_center().p(esp::E24).child(div().max_w(r(460.)).text_center().text_size(r(13.)).line_height(r(20.)).text_color(if erro { Cores::vermelho() } else { Cores::tenue() }).child(texto))
@@ -430,7 +332,8 @@ impl Render for TelaDoNavegador {
             // A primeira página leva alguns segundos (o navegador sobe junto): a tela diz que está
             // abrindo, em vez de continuar pedindo um endereço.
             (None, None) if estado.carregando => aviso(tr!("Abrindo a página…"), false).into_any_element(),
-            (None, None) => aviso(tr!("Escreva um endereço acima. Os chats e os bots também abrem páginas aqui."), false).into_any_element(),
+            (None, None) if self.dono.is_empty() => aviso(tr!("Escreva um endereço acima. Os chats e os bots também abrem páginas aqui."), false).into_any_element(),
+            (None, None) => aviso(tr!("Esta é a aba deste chat: peça para ele abrir uma página ou escreva o endereço acima."), false).into_any_element(),
             (Some(foto), _) => {
                 let area = self.area.clone();
                 canvas(
@@ -451,28 +354,7 @@ impl Render for TelaDoNavegador {
             }
         };
         let linha_da_acao = estado.acao.as_ref().and_then(|a| self.linha_da_acao(a, window, cx));
-        // A caixa de falar com o dono da aba, flutuando em cima da página (a doca do OpenBot).
-        let caixa = (!self.dono.is_empty() && self.chat_ao_lado.as_deref() != Some(self.dono.as_str())).then(|| {
-            let (_, bot) = self.quem(&self.dono, cx);
-            div().absolute().bottom(esp::E16).left_0().right_0().flex().justify_center().child(
-                h_flex()
-                    .w_full()
-                    .max_w(r(560.))
-                    .mx(esp::E16)
-                    .h(r(44.))
-                    .pl(esp::E12)
-                    .pr(esp::E6)
-                    .gap(esp::E8)
-                    .rounded(raio::de(44.))
-                    .bg(Cores::cartao_elevado())
-                    .border_1()
-                    .border_color(Cores::linha())
-                    .shadow_lg()
-                    .children(bot.as_ref().map(|b| rosto(b, 22., Olhar::Parado)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.mensagem).appearance(false))),
-            )
-        });
-        v_flex().size_full().relative().children(self.abas(window, cx)).child(barra).children(self.faixa_da_ajuda(window, cx)).children(linha_da_acao).children(linha_de_erro).child(
+        v_flex().size_full().relative().child(barra).children(self.faixa_da_ajuda(window, cx)).children(linha_da_acao).children(linha_de_erro).child(
             div()
                 .id("pagina-do-navegador")
                 .flex_1()
@@ -497,7 +379,6 @@ impl Render for TelaDoNavegador {
                 .on_key_down(cx.listener(|this, evento: &KeyDownEvent, _, cx| this.tecla(evento, cx)))
                 .child(pagina),
         )
-        .children(caixa)
     }
 }
 
@@ -509,8 +390,8 @@ impl Janela {
             return;
         };
         if self.navegador.is_none() {
-            let janela = cx.entity().downgrade();
-            self.navegador = Some(cx.new(|cx| TelaDoNavegador::new(motor, janela, window, cx)));
+            let (janela, dono) = (cx.entity().downgrade(), self.chat_ao_lado_do_navegador().unwrap_or_default());
+            self.navegador = Some(cx.new(|cx| TelaDoNavegador::new(motor, janela, dono, window, cx)));
         }
         self.aba_direita = super::abas_direita::AbaDireita::Navegador;
         if !(self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita)) {
@@ -528,12 +409,21 @@ impl Janela {
         cx.notify();
     }
 
+    /// O chat cuja aba o navegador mostra: o da conversa à vista (com as Ideias ou o time no lugar
+    /// das conversas, nenhum).
+    fn chat_ao_lado_do_navegador(&self) -> Option<String> {
+        if self.quadro.is_some() || self.time.is_some() {
+            return None;
+        }
+        self.selecionado.clone()
+    }
+
     /// O conteúdo da aba do navegador: a faixa das abas da direita e a tela dele.
     pub(super) fn painel_do_navegador(&mut self, motor: &Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let cabecalho = self.barra_de_abas(motor.read(cx), super::abas_direita::AbaDireita::Navegador, false, "arrastar-navegador", window, cx);
-        if let Some(tela) = &self.navegador {
-            let ao_lado = self.selecionado.clone();
-            tela.update(cx, |t, _| t.chat_ao_lado = ao_lado);
+        if let Some(tela) = self.navegador.clone() {
+            let ao_lado = self.chat_ao_lado_do_navegador();
+            tela.update(cx, |t, cx| t.seguir(ao_lado.as_deref(), window, cx));
         }
         v_flex()
             .size_full()

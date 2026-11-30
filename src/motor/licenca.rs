@@ -101,6 +101,31 @@ impl Motor {
         }
     }
 
+    /// Você abriu um endereço pelo navegador ao lado da conversa: ele abre na aba do chat (o
+    /// navegador é do agente, como no OpenBot), e o site fica liberado para esse chat, que foi
+    /// você quem o levou lá. Os da rede do próprio aparelho continuam fora do alcance do agente.
+    pub fn abrir_na_aba_do_chat(&mut self, chat: &str, texto: &str, cx: &mut Context<Self>) {
+        self.navegador().pedir(chat, Pedido::Abrir(texto.to_string()));
+        let site = endereco_completo(texto).and_then(|url| site_do_endereco(&url)).filter(|site| !so_do_aparelho(site));
+        if let Some(site) = site.filter(|_| !chat.is_empty()) {
+            let regra = format!("site:{site}");
+            if self.chat_gravado(chat).is_some_and(|c| !c.permitidas.contains(&regra)) {
+                self.mudar_chat(chat, |c| c.permitidas.push(regra), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A página aberta na aba do chat, para o agente saber dela na próxima mensagem sua (você
+    /// pode ter aberto ou mexido nela pelo navegador ao lado). Só o endereço: o título é da
+    /// página, texto de terceiros.
+    pub(super) fn pagina_na_aba_do_chat(&self, chat: &str) -> Option<String> {
+        let url = self.navegador_aberto()?.estado(chat).url;
+        (!url.is_empty() && url != "about:blank").then(|| {
+            format!("[Vitral] A sua aba no navegador do Vitral está em {url} (o usuário pode ter aberto ou mexido nela). Para ver ou mexer nela, use navegador_ler, navegador_clicar e navegador_digitar.")
+        })
+    }
+
     /// `navegador_pedir_ajuda`: o chat pede para você assumir a página aberta na aba dele. Vale
     /// para qualquer chat, até o que roda sem perguntar: não é uma permissão, é um pedido de
     /// ajuda. O turno fica esperando você, e a janela abre o navegador na aba dele.
@@ -128,11 +153,6 @@ impl Motor {
     /// O pedido de ajuda aberto de um chat no navegador: o id do pedido e o que ele pede.
     pub fn ajuda_no_navegador(&self, chat: &str) -> Option<(String, String)> {
         self.permissoes.iter().find(|p| p.chat == chat && p.ferramenta == PEDIR_AJUDA).map(|p| (p.id.clone(), p.entrada["motivo"].as_str().unwrap_or_default().to_string()))
-    }
-
-    /// O chat que espera você no navegador há mais tempo.
-    pub fn chat_pedindo_ajuda(&self) -> Option<String> {
-        self.permissoes.iter().find(|p| p.ferramenta == PEDIR_AJUDA).map(|p| p.chat.clone())
     }
 
     /// Abre o cartão de permissão do pedido e guarda a ação até você responder.

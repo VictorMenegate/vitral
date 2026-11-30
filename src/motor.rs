@@ -1220,7 +1220,11 @@ impl Motor {
         // continuar depois do Esc some (item 6.2).
         self.ciclos.zerar(chat);
         self.parados_por_voce.remove(chat);
-        let entrada = entrada_do_usuario(texto, anexos, reforco);
+        let mut entrada = entrada_do_usuario(texto, anexos, reforco);
+        // Um comando (/compact) vai como está.
+        if !entrada.texto.starts_with('/') {
+            entrada.extra = self.pagina_na_aba_do_chat(chat).unwrap_or_default();
+        }
         // Mensagem durante a revisão da memória (item 6.1): ela nunca dirige a revisão. Se a
         // revisão ainda não escreveu nada, ela é cortada e a mensagem abre um turno normal (a
         // revisão volta a ser pedida no próximo fim); se já escreveu, a mensagem espera na fila,

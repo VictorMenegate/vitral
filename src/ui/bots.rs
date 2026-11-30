@@ -78,6 +78,8 @@ struct NovoBot {
     modelo: Option<String>,
     /// O id que ele vai ter: o rosto da tela é o mesmo que ele terá depois de criado.
     semente: String,
+    /// O modelo pronto de onde ele partiu (a ficha fica marcada).
+    partida: Option<usize>,
 }
 
 /// A cor do nome de um bot: a do rosto dele (o destaque girado como a malha do rosto).
@@ -233,7 +235,7 @@ impl TelaDoTime {
         // Nas Configurações, sem bot pedido, o primeiro já vem escolhido.
         let escolha = escolha.or_else(|| (modo == Modo::Configurar).then(|| motor.read(cx).time().bots.first().map(|b| Escolha::Bot(b.id.clone()))).flatten());
         let agente = motor.read(cx).config.agente_padrao;
-        let novo = NovoBot { cor: None, agente, modelo: None, semente: crate::modelo::novo_id() };
+        let novo = NovoBot { cor: None, agente, modelo: None, semente: crate::modelo::novo_id(), partida: None };
         let mut tela = TelaDoTime {
             motor,
             janela,
@@ -295,9 +297,9 @@ impl TelaDoTime {
         self.campos = match &escolha {
             None => Campos::Nada,
             Some(Escolha::NovoBot) => {
-                let nome = linha(String::new(), tr!("Nome"), window, cx);
-                let papel = linha(String::new(), tr!("Papel (opcional)"), window, cx);
-                let instrucoes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 10).placeholder(tr!("Em que este bot deve ajudar? O que ele faz, o que confere, o que nunca faz.")));
+                let nome = linha(String::new(), tr!("Ex.: Pesquisador"), window, cx);
+                let papel = linha(String::new(), tr!("Ex.: Pesquisa"), window, cx);
+                let instrucoes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(tr!("O que ele faz, o que confere e o que nunca faz.")));
                 let foco = nome.read(cx).focus_handle(cx);
                 window.focus(&foco, cx);
                 Campos::Novo { nome, papel, instrucoes }
@@ -456,7 +458,7 @@ impl TelaDoTime {
                 let bot = bot.clone();
                 div()
                     .id(SharedString::from(format!("cor-do-rosto-{i}")))
-                    .size(r(14.))
+                    .size(r(16.))
                     .rounded_full()
                     .bg(cor)
                     .cursor_pointer()
@@ -475,14 +477,15 @@ impl TelaDoTime {
         let mut linhas: Vec<AnyElement> = Vec::new();
         let mut resto = bolinhas.into_iter().peekable();
         while resto.peek().is_some() {
-            linhas.push(h_flex().gap(esp::E4).children(resto.by_ref().take(CORES_DO_ROSTO.len().div_ceil(por_linha.max(1)))).into_any_element());
+            linhas.push(h_flex().gap(esp::E6).children(resto.by_ref().take(CORES_DO_ROSTO.len().div_ceil(por_linha.max(1)))).into_any_element());
         }
-        v_flex().gap(esp::E4).children(linhas).into_any_element()
+        v_flex().gap(esp::E6).children(linhas).into_any_element()
     }
 
-    /// A criação de um bot (estudo do OpenBot, 30/11/2026: o rosto grande, as cores, o nome, o
-    /// que ele faz, a IA e, embaixo, os modelos prontos). Era um "Bot 2" criado direto, com a
-    /// ficha nas Configurações para preencher.
+    /// A criação de um bot (estudo do OpenBot, 30/11/2026). Numa coluna só: o título, os modelos
+    /// prontos em fichas (um clique preenche tudo), e o cartão com o rosto e as cores ao lado do
+    /// nome e do papel, o que ele faz, a IA e, no rodapé, o Criar. Era o rosto solto no alto, os
+    /// campos de alturas diferentes e os modelos embaixo em cartões com o texto cortado.
     fn tela_do_bot_novo(&self, _m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Campos::Novo { nome, papel, instrucoes } = &self.campos else {
             return div().into_any_element();
@@ -506,70 +509,112 @@ impl TelaDoTime {
             window,
             cx,
         );
-        let modelos: Vec<AnyElement> = modelos_de_bot()
+        let fichas: Vec<AnyElement> = modelos_de_bot()
             .into_iter()
             .enumerate()
             .map(|(i, (nome_m, papel_m, instrucoes_m, cor, icone))| {
                 let mut tom = Cores::destaque_texto();
                 tom.h = (tom.h + cor).rem_euclid(1.);
-                let (n, p, ins) = (nome_m.clone(), papel_m.clone(), instrucoes_m.clone());
-                v_flex()
+                let escolhida = self.novo.partida == Some(i);
+                h_flex()
                     .id(SharedString::from(format!("modelo-de-bot-{i}")))
-                    .w(r(180.))
                     .flex_none()
-                    .p(esp::E12)
+                    .h(r(30.))
+                    .px(esp::E12)
                     .gap(esp::E6)
-                    .rounded(raio::cartao())
-                    .bg(Cores::cartao_elevado())
+                    .rounded(raio::de(30.))
+                    .border_1()
+                    .border_color(if escolhida { tom } else { Cores::borda() })
+                    .when(escolhida, |d| d.bg(Cores::selecao()))
+                    .when(!escolhida, |d| d.hover(|d| d.bg(Cores::hover())))
                     .cursor_pointer()
-                    .hover(|d| d.bg(Cores::hover()))
-                    .child(h_flex().gap(esp::E8).child(div().text_color(tom).child(super::componentes::icone(icone, 16., window))).child(div().text_size(r(13.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(nome_m)))
-                    .child(div().text_size(r(12.)).line_height(r(17.)).text_color(Cores::tenue()).line_clamp(3).child(instrucoes_m))
+                    .child(div().text_color(tom).child(super::componentes::icone(icone, 14., window)))
+                    .child(div().rotulo().text_color(if escolhida { Cores::forte() } else { Cores::texto() }).child(nome_m.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let Campos::Novo { nome, papel, instrucoes } = &this.campos else { return };
                         let (nome, papel, instrucoes) = (nome.clone(), papel.clone(), instrucoes.clone());
-                        nome.update(cx, |c, cx| c.set_value(n.clone(), window, cx));
-                        papel.update(cx, |c, cx| c.set_value(p.clone(), window, cx));
-                        instrucoes.update(cx, |c, cx| c.set_value(ins.clone(), window, cx));
-                        this.novo.cor = Some(cor);
+                        nome.update(cx, |c, cx| c.set_value(nome_m.clone(), window, cx));
+                        papel.update(cx, |c, cx| c.set_value(papel_m.clone(), window, cx));
+                        instrucoes.update(cx, |c, cx| c.set_value(instrucoes_m.clone(), window, cx));
+                        (this.novo.cor, this.novo.partida) = (Some(cor), Some(i));
                         cx.notify();
                     }))
                     .into_any_element()
             })
             .collect();
-        v_flex()
+        let campo = |rotulo: SharedString, opcional: bool, controle: AnyElement| {
+            v_flex()
+                .w_full()
+                .gap(esp::E6)
+                .child(h_flex().gap(esp::E6).child(Self::rotulo(rotulo)).children(opcional.then(|| Self::dica(tr!("opcional")))))
+                .child(controle)
+                .into_any_element()
+        };
+        let cartao = v_flex()
             .w_full()
-            .items_center()
-            .gap(esp::E24)
-            .pt(esp::E24)
+            .rounded(raio::cartao())
+            .bg(Cores::cartao())
+            .border_1()
+            .border_color(Cores::borda())
             .child(
                 v_flex()
-                    .w_full()
-                    .max_w(r(460.))
-                    .items_center()
+                    .p(esp::E24)
                     .gap(esp::E16)
-                    .child(rosto_com(&self.novo.semente, self.novo.cor, 80., Olhar::Parado))
-                    .child(self.cores_do_rosto(None, self.novo.cor, 1, window, cx))
                     .child(
-                        v_flex()
-                            .w_full()
-                            .gap(esp::E12)
-                            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Nome"))).child(Input::new(nome)))
-                            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Papel"))).child(Input::new(papel).small()))
-                            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("O que ele faz"))).child(Textarea::new(instrucoes)))
-                            .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("IA"))).child(ia)),
+                        h_flex()
+                            .items_start()
+                            .gap(esp::E24)
+                            .child(
+                                v_flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(esp::E12)
+                                    .child(rosto_com(&self.novo.semente, self.novo.cor, 88., Olhar::Parado))
+                                    .child(self.cores_do_rosto(None, self.novo.cor, 2, window, cx)),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(esp::E16)
+                                    .child(campo(tr!("Nome"), false, Input::new(nome).into_any_element()))
+                                    .child(campo(tr!("Papel"), true, Input::new(papel).into_any_element())),
+                            ),
                     )
+                    .child(campo(tr!("O que ele faz"), false, Textarea::new(instrucoes).into_any_element()))
+                    .child(campo(tr!("IA"), false, h_flex().child(ia).into_any_element())),
+            )
+            .child(
+                h_flex()
+                    .px(esp::E24)
+                    .py(esp::E12)
+                    .gap(esp::E12)
+                    .border_t_1()
+                    .border_color(Cores::borda())
+                    .child(Self::dica(tr!("Dá para mudar tudo depois, nas configurações dele.")))
+                    .child(div().flex_1())
                     .child(
                         botao_primario("criar-o-bot", Some(Lucide::Plus.into()), tr!("Criar bot"), TamanhoBotao::Controle, window, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.criar_o_bot_novo(window, cx))),
                     ),
-            )
+            );
+        v_flex()
+            .w_full()
+            .items_center()
+            .pt(esp::E24)
             .child(
                 v_flex()
                     .w_full()
-                    .gap(esp::E8)
-                    .child(Self::rotulo(tr!("Começar de um modelo")))
-                    .child(h_flex().flex_wrap().gap(esp::E8).children(modelos)),
+                    .max_w(r(600.))
+                    .gap(esp::E24)
+                    .child(div().titulo_tela().text_color(Cores::forte()).child(tr!("Novo bot")))
+                    .child(
+                        v_flex()
+                            .gap(esp::E8)
+                            .child(Self::rotulo(tr!("Começar de um modelo")))
+                            .child(h_flex().flex_wrap().gap(esp::E8).children(fichas)),
+                    )
+                    .child(cartao),
             )
             .into_any_element()
     }
@@ -593,7 +638,7 @@ impl TelaDoTime {
             );
             id
         });
-        self.novo.semente = crate::modelo::novo_id();
+        (self.novo.semente, self.novo.partida) = (crate::modelo::novo_id(), None);
         let _ = self.janela.update(cx, |j, cx| j.abrir_bot(&id, window, cx));
     }
 
