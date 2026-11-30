@@ -534,7 +534,7 @@ impl TelaDoTime {
                 v_flex()
                     .gap(esp::E4)
                     .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Permissão"))).child(permissao))
-                    .child(Self::dica(if bot.solto { tr!("Este bot age sem pedir a você: comandos e edições saem direto.") } else { tr!("Este bot pede a você como qualquer chat.") })),
+                    .child(Self::dica(if bot.solto { tr!("Este bot age sem pedir a você: comandos e edições saem direto.") } else { tr!("Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.") })),
             )
             .into_any_element()
     }

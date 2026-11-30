@@ -215,9 +215,18 @@ impl Motor {
         chat.bot.as_deref().and_then(|id| self.time.bot(id))
     }
 
-    /// O modo de permissão que o bot do chat impõe: o solto roda sem perguntar.
+    /// O modo de permissão que o bot do chat impõe. O solto roda sem perguntar. O que pede
+    /// permissão pede MESMO com o Vitral inteiro em "Sem perguntar" (que é como ele vem de
+    /// fábrica): aí o bot fica em "Aceitar edições", que deixa passar as edições na pasta dele e
+    /// pergunta o resto (comandos, o navegador, acordar um bot solto). Com outro modo no Vitral,
+    /// o bot segue o do Vitral. O aceite de 30/11/2026 mostrou que, sem isto, numa instalação
+    /// nova o bot que "pede permissão" não pedia nada.
     pub(super) fn permissao_do_bot(&self, chat: &Chat) -> Option<String> {
-        self.bot_do_chat(chat).filter(|b| b.solto).map(|_| SEM_PERGUNTAR.to_string())
+        let bot = self.bot_do_chat(chat)?;
+        if bot.solto {
+            return Some(SEM_PERGUNTAR.to_string());
+        }
+        (self.config.permissao == SEM_PERGUNTAR).then(|| "acceptEdits".to_string())
     }
 
     /// Antes de um turno do chat de um bot: o agente e o modelo do chat passam a ser os do bot

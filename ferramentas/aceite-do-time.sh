@@ -1,0 +1,121 @@
+#!/bin/bash
+# O aceite do time de bots, de ponta a ponta: abre o Vitral de verdade num compositor sem tela
+# (cage, headless), com dados só deste teste e o agente de mentira (ferramentas/claude-falso), e
+# confere o que os testes de unidade não alcançam, porque não há teste que monte o motor inteiro:
+#
+#   1. o fluxo de duas etapas com hora marcada roda sozinho e termina, com o resultado das duas;
+#   2. a passada que ficou "rodando" quando o app fechou vira falha ao abrir;
+#   3. listar_bots mostra o time;
+#   4. o navegador pede a sua licença: o chat que pergunta fica esperando, e o endereço da rede do
+#      próprio aparelho é recusado até para o bot solto;
+#   5. pedir a um bot solto, a mando de um chat que pergunta, também fica esperando você;
+#   6. a fala de um bot no canal citando outro chega a ele, e a resposta dele volta para o canal.
+#
+# Uso: ferramentas/aceite-do-time.sh <binario do vitral>   (precisa do cage, do curl e do python3)
+# Sai com 0 se tudo passou. Leva um minuto e meio.
+set -u
+BIN=${1:?"uso: $0 <binario do vitral>"}
+RAIZ=$(cd "$(dirname "$0")/.." && pwd)
+command -v cage >/dev/null || { echo "falta o cage (o compositor sem tela): sudo dnf install cage"; exit 2; }
+T=$(mktemp -d /tmp/vitral-aceite-XXXXXX)
+mkdir -p "$T"/{config,data/vitral,cache,bin,estado,loja,claude} && RUN=/run/user/$(id -u)/vitral-aceite-$$ && mkdir -p "$RUN" && chmod 700 "$RUN"
+python3 -I - "$T" <<'PY'
+import json, sys
+t = sys.argv[1]
+bot = lambda i, nome, solto: {"id": i, "nome": nome, "instrucoes": "Bot de teste.", "pasta": t + "/loja", "agente": "claude", "solto": solto}
+time = {
+    "bots": [bot("botlev0001", "Levantador", False), bot("botred0002", "Redator", True)],
+    "canais": [{"id": "cangeral01", "nome": "Geral", "bots": ["botlev0001", "botred0002"], "falas": []}],
+    "fluxos": [
+        {"id": "flurel0001", "nome": "Relatório", "com_hora": True, "horario": {"hora": 0, "minuto": 0},
+         "etapas": [{"bot": "botlev0001", "pedido": "Levanta os números."}, {"bot": "botred0002", "pedido": "Escreve o resumo."}]},
+        {"id": "flumeio002", "nome": "No meio", "etapas": [{"bot": "botlev0001", "pedido": "Confere."}],
+         "corrida": {"etapa": 0, "estado": "rodando", "saidas": [], "comecou_em": 1}},
+    ],
+}
+json.dump(time, open(t + "/data/vitral/time.json", "w"), ensure_ascii=False)
+PY
+cat > "$T/abrir.sh" <<ABRIR
+#!/bin/bash
+for v in \$(env | grep -o '^\(CLAUDE\|VITRAL\|ANTHROPIC\)[A-Z_0-9]*'); do unset "\$v"; done
+export WAYLAND_DISPLAY=/run/user/\$(id -u)/\$WAYLAND_DISPLAY
+export PATH="$RAIZ/ferramentas/claude-falso:\$PATH" CLAUDE_FALSO=1 CLAUDE_FALSO_VERSAO=2.1.328 CLAUDE_CONFIG_DIR=$T/claude
+export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_BIN_HOME=$T/bin XDG_STATE_HOME=$T/estado XDG_RUNTIME_DIR=$RUN
+export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1
+cd "$RAIZ" && exec "$BIN" > "$T/app.log" 2>&1
+ABRIR
+chmod +x "$T/abrir.sh"
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 XDG_RUNTIME_DIR=/run/user/$(id -u) cage -- "$T/abrir.sh" >"$T/cage.log" 2>&1 &
+CAGE=$!
+trap 'kill $CAGE 2>/dev/null; sleep 1; rm -rf "$RUN"; [ "${GUARDAR:-}" = 1 ] || rm -rf "$T"' EXIT
+
+python3 -I - "$T" <<'PY'
+import json, re, subprocess, sys, time
+t = sys.argv[1]
+falhas = []
+def confere(nome, certo, detalhe=""):
+    print(("ok    " if certo else "FALHA ") + nome + (("  [" + str(detalhe)[:200] + "]") if not certo and detalhe else ""))
+    if not certo: falhas.append(nome)
+def o_time():
+    try: return json.load(open(t + "/data/vitral/time.json"))
+    except Exception: return {}
+def espera(condicao, segundos):
+    limite = time.time() + segundos
+    while time.time() < limite:
+        valor = condicao()
+        if valor: return valor
+        time.sleep(1)
+    return condicao()
+fluxo = lambda nome: next((f for f in o_time().get("fluxos", []) if f["nome"] == nome), {})
+estado = lambda nome: (fluxo(nome).get("corrida") or {}).get("estado")
+
+# 1 e 2: a hora marcada e a passada que ficou no meio.
+espera(lambda: estado("Relatório") == "feita", 75)
+confere("o fluxo com hora marcada roda sozinho e termina", estado("Relatório") == "feita", estado("Relatório"))
+confere("as duas etapas deixaram resultado", len((fluxo("Relatório").get("corrida") or {}).get("saidas", [])) == 2)
+confere("a passada que ficou no meio vira falha ao abrir", isinstance(estado("No meio"), dict) and "falhou" in estado("No meio"), estado("No meio"))
+
+# As ferramentas, chamadas como um chat as chama (o endereço do MCP sai do registro do agente de mentira).
+enderecos = re.findall(r'http://127\.0\.0\.1:\d+/mcp/[0-9a-f]+/[0-9a-f]+', open(t + "/estado/claude-falso.log").read()) if espera(lambda: __import__("os").path.exists(t + "/estado/claude-falso.log"), 10) else []
+bots = {b["nome"]: b.get("chat") for b in o_time().get("bots", [])}
+confere("cada bot ganhou o chat dele", bool(enderecos) and all(bots.values()), bots)
+if not enderecos or not all(bots.values()):
+    sys.exit(1)
+base, senha = enderecos[-1].rsplit("/mcp/", 1)[0], enderecos[-1].rsplit("/", 1)[1]
+def chamar(chat, ferramenta, argumentos, prazo):
+    corpo = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": ferramenta, "arguments": argumentos}})
+    r = subprocess.run(["curl", "-s", "--max-time", str(prazo), "-X", "POST", f"{base}/mcp/{chat}/{senha}", "-H", "content-type: application/json", "-d", corpo], capture_output=True, text=True)
+    if r.returncode == 28: return None  # ninguém respondeu no prazo: está esperando você
+    try: return json.loads(r.stdout)["result"]
+    except Exception: return {"erro": r.stdout[:200]}
+texto = lambda r: (r or {}).get("content", [{}])[0].get("text", "") if isinstance(r, dict) else ""
+pergunta, solto = bots["Levantador"], bots["Redator"]
+
+# 3: o time.
+lista = texto(chamar(solto, "listar_bots", {}, 10))
+confere("listar_bots mostra os bots e o canal", "Levantador" in lista and "Redator" in lista and "Geral" in lista, lista)
+
+# 4: a licença do navegador.
+# (Sem resposta em 5 s pode ser só a página demorando: o que prova a espera é o chat ficar
+# "esperando você", como o listar_chats o mostra aos outros.)
+sem_resposta = chamar(pergunta, "navegador_abrir", {"url": "example.com"}, 5) is None
+linha = next((l for l in texto(chamar(solto, "listar_chats", {}, 10)).splitlines() if pergunta in l), "")
+confere("o navegador espera a sua licença no chat do bot que pede permissão", sem_resposta and "esperando você" in linha, linha)
+recusa = chamar(solto, "navegador_abrir", {"url": "http://169.254.169.254/latest/meta-data"}, 10)
+confere("o endereço da rede do aparelho é recusado até para o bot solto", bool(recusa) and recusa.get("isError") is True and "aparelho" in texto(recusa), recusa)
+
+# 5: acordar um bot solto a mando de um chat que pergunta.
+pedido = chamar(pergunta, "pedir_ao_bot", {"bot": "Redator", "pedido": "Escreve isso."}, 5)
+confere("pedir a um bot solto espera a sua licença", pedido is None, pedido)
+
+# 6: o canal entre bots.
+falou = chamar(solto, "falar_no_canal", {"canal": "Geral", "texto": "@levantador quanto vendeu ontem?"}, 10)
+confere("o bot fala no canal", "canal" in texto(falou), falou)
+falas = lambda: [f.get("de", "") for f in (o_time().get("canais") or [{}])[0].get("falas", [])]
+espera(lambda: "Levantador" in falas(), 40)
+confere("o citado recebe a fala e a resposta dele volta para o canal", falas()[:1] == ["Redator"] and "Levantador" in falas(), falas())
+
+print()
+print("PASSOU" if not falhas else f"FALHOU: {len(falhas)} de {len(falhas)} conferências acima")
+sys.exit(1 if falhas else 0)
+PY
