@@ -2538,7 +2538,7 @@ pub(super) fn separadores_de_data(horas: &[u64], agora: u64) -> Vec<(usize, Stri
         }
         let dia = crate::modelo::dia_local(em);
         if dia_mostrado != Some(dia) {
-            saida.push((i, crate::modelo::nome_do_dia(em, agora)));
+            saida.push((i, nome_do_dia_na_tela(em, agora)));
             dia_mostrado = Some(dia);
         }
     }
@@ -7828,5 +7828,31 @@ mod testes {
         let erro = Item::Aviso { texto: "O turno falhou: sem conexão".into(), erro: true, em: 0 };
         assert!(chave_do_item(TipoDaChave::Item, 2, &erro, &[]).is_none());
         assert!(chave_do_item(TipoDaChave::Item, 2, &Item::Cartao { id: 1, em: 0 }, &[]).is_none());
+    }
+}
+
+/// O nome do dia de um grupo da conversa na língua da interface: "Hoje" era o mesmo em inglês
+/// (visto nas fotos do README, 30/11/2026). Em português sai como `modelo::nome_do_dia`.
+fn nome_do_dia_na_tela(em: u64, agora: u64) -> String {
+    use chrono::Datelike as _;
+    let nome = crate::modelo::nome_do_dia(em, agora);
+    match nome.as_str() {
+        "Hoje" => return crate::tr!("Hoje").to_string(),
+        "Ontem" => return crate::tr!("Ontem").to_string(),
+        _ => {}
+    }
+    let (dia, hoje) = (crate::modelo::no_fuso_local(em as i64), crate::modelo::no_fuso_local(agora as i64));
+    let mes = dia.month0() as usize;
+    let mesmo_ano = dia.year() == hoje.year();
+    match crate::i18n::lingua() {
+        crate::i18n::Lingua::Portugues => nome,
+        crate::i18n::Lingua::Ingles => {
+            const MESES: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            if mesmo_ano { format!("{} {}", MESES[mes], dia.day()) } else { format!("{} {}, {}", MESES[mes], dia.day(), dia.year()) }
+        }
+        crate::i18n::Lingua::Espanhol => {
+            const MESES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+            if mesmo_ano { format!("{} de {}", dia.day(), MESES[mes]) } else { format!("{} de {} de {}", dia.day(), MESES[mes], dia.year()) }
+        }
     }
 }

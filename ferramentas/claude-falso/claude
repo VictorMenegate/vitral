@@ -593,6 +593,10 @@ try:
 except (ValueError, KeyError, TypeError):
     texto = ""
 pedido = next((l.strip() for l in reversed(texto.splitlines()) if l.strip() and not l.startswith("[")), "")
+# CLAUDE_FALSO_EXTRA=<arquivo>: as marcas desse arquivo ([mcp ...], [responde ...]) valem como se
+# viessem na mensagem, sem aparecer nela (as fotos do README: a mensagem fica limpa na tela).
+if os.environ.get("CLAUDE_FALSO_EXTRA") and os.path.isfile(os.environ["CLAUDE_FALSO_EXTRA"]):
+    texto = texto + "\n" + open(os.environ["CLAUDE_FALSO_EXTRA"], encoding="utf-8").read()
 prompt = valor_de("--append-system-prompt-file")
 # A conversa trazida do Claude Code continua numa cópia (--resume <id> --fork-session --session-id
 # <nova>): como no de verdade, a sessão nova nasce com o que a original tinha, ao lado dela. Só com

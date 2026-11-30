@@ -72,18 +72,21 @@ stop the work, and agents that can work together. That is what Vitral is.
 
 ![A workflow with a weekly schedule: each step has a bot, a request, a condition and the fields its answer must return, and shows what it returned on the last run](docs/imagens/fluxo.png)
 
-![The settings of a bot: its instructions, its memory, the AI it runs on and a backup AI for when the plan hits its limit](docs/imagens/ia-do-bot.png)
+![Creating a bot: a big face with a color to pick, the name, the role, what it does, the AI, and ready-made templates below](docs/imagens/bot-novo.png)
+
+![The settings of a bot: its face and color, name, role and instructions, and the Brain group with the AI and a backup AI](docs/imagens/ia-do-bot.png)
 
 ### A browser for agents
 
 Agents open pages, read them, click and fill forms in a browser inside Vitral, and you watch it
-happen. Each site asks your permission, addresses on your own machine's network never open, and
+happen in the right panel, next to the chat. The chat shows when its agent opened a page, with a
+thumbnail and what the agent is doing on it. Each site asks your permission, addresses on your own machine's network never open, and
 what a page says reaches the agent marked as third-party text. When only you can go on (a password,
 a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes
 through the model. It needs a Chromium-based browser installed (Chrome, Chromium, Edge, Brave or
 Helium); on Linux, Vitral talks to it through a private pipe, with no port open.
 
-![The built-in browser showing a shop checkout page with a discount code applied, next to the chat list](docs/imagens/navegador.png)
+![A bot's chat on the left and, in the right panel, the browser with the bot's tab on a shop checkout page where it applied a discount code](docs/imagens/navegador.png)
 
 ### Voice
 

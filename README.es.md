@@ -74,19 +74,22 @@ Vitral.
 
 ![Un flujo con horario semanal: cada etapa tiene un bot, un pedido, una condición y los campos que debe traer su respuesta, y muestra lo que devolvió en la última ejecución](docs/imagens/fluxo.png)
 
-![La configuración de un bot: sus instrucciones, su memoria, la IA en la que corre y una IA de reserva para cuando el plan llega al límite](docs/imagens/ia-do-bot.png)
+![La creación de un bot: una cara grande con un color para elegir, el nombre, el rol, lo que hace, la IA y plantillas listas abajo](docs/imagens/bot-novo.png)
+
+![La configuración de un bot: su cara y color, nombre, rol e instrucciones, y el grupo Cerebro con la IA y una IA de reserva](docs/imagens/ia-do-bot.png)
 
 ### Un navegador para los agentes
 
 Los agentes abren páginas, las leen, hacen clic y llenan formularios en un navegador dentro de
-Vitral, y tú lo ves pasar. Cada sitio pide tu permiso, las direcciones de la red de tu propia máquina
+Vitral, y tú lo ves pasar en el panel derecho, junto al chat. La conversación avisa cuando su agente
+abrió una página, con una miniatura y lo que está haciendo en ella. Cada sitio pide tu permiso, las direcciones de la red de tu propia máquina
 nunca se abren, y lo que dice una página llega al agente marcado como texto de terceros. Cuando solo
 tú puedes seguir (una contraseña, un código, un CAPTCHA), el agente lo pide, el navegador pasa al
 frente y lo que escribes nunca pasa por el modelo. Necesita un navegador basado en Chromium
 instalado (Chrome, Chromium, Edge, Brave o Helium); en Linux, Vitral habla con él por un canal
 privado, sin ningún puerto abierto.
 
-![El navegador integrado mostrando la página de pago de una tienda con un código de descuento aplicado, junto a la lista de chats](docs/imagens/navegador.png)
+![La conversación de un bot a la izquierda y, en el panel derecho, el navegador en su pestaña, en la página de pago de una tienda donde aplicó un código de descuento](docs/imagens/navegador.png)
 
 ### Voz
 

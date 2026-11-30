@@ -2645,11 +2645,19 @@ Um time de agentes no computador, no jeito do OpenBot (`src/bots.rs`, `src/motor
 `src/ui/bots.rs`; dono, 27/11/2026: "quero fazer um tipo o OpenBot", "faz tudo sem ser o app de
 celular", "pede permissão com opção"). O item **Bots** da lista troca a lista de conversas pela
 **aba dos bots** (dono, 30/11/2026: "os bots têm que estar mais separados das conversas"): os
-bots com o rosto e o estado de cada um (trabalhando, esperando você, com erro, respondeu), os
-canais e os fluxos, cada grupo com o **+**. Clicar num bot abre a conversa dele; num canal ou
-num fluxo, a tela dele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
-bot (nome, instruções, memória, IA, reservas, pasta, permissão) ficam em **Configurações >
-Bots** (o lápis da aba). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
+bots, os canais e os fluxos, cada grupo com o **+**, em linhas de duas alturas no jeito de uma
+lista de conversas (estudo do OpenBot, 30/11/2026): o rosto de 32 com o ponto de não lido, o nome,
+o papel (quando cabe), a hora e, embaixo, a última fala ou o estado (trabalhando, esperando você,
+com erro); o canal com os rostos de quem participa e a última fala; o fluxo com a próxima hora ou
+o estado. Clicar num bot abre a conversa dele; num canal ou num fluxo, a tela dele. O **+** dos
+bots abre a **criação de bot** (no lugar das conversas): o rosto grande com as 12 cores para
+escolher, o nome, o papel, o que ele faz, a IA e, embaixo, cinco **modelos prontos**
+(Pesquisador, Revisor, Programador, Redator, Organizador) que preenchem a ficha; **Criar bot**
+abre a conversa com ele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
+bot ficam em **Configurações > Bots** (o lápis da aba), no jeito das configurações de agente do
+OpenBot: o rosto no alto com as cores, o nome, o papel e as instruções, e os grupos **Cérebro**
+(a IA e as reservas), **Sabe** (a memória e a pasta) e **Faz** (a permissão, os canais e os
+fluxos de que ele participa). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
 IA"): os agentes instalados em grupos, cada um com o padrão dele e os modelos que oferece (as
 famílias do Claude, o catálogo do Codex e o dos ACP), com a marca; o chip mostra "Codex · Padrão".
 Cada reserva usa o mesmo menu. Era um menu de agente e um campo para escrever o nome do modelo. Fica em `time.json`, na pasta de dados (os campos que esta versão não
@@ -2669,7 +2677,8 @@ ele ter montado.
   tipo algo bem simples como uns olhos e shaders diferentes e o formato do logo"): o quadrado de
   cantos redondos do botão do logo, com a malha dele numa cor e num desenho que saem do id do bot,
   e dois olhos. Olha para baixo e aperta os olhos quando trabalha; olha para você quando espera;
-  fecha os olhos num traço quando o último turno deu erro.
+  fecha os olhos num traço quando o último turno deu erro. A cor pode ser escolhida
+  (`Bot.cor`, o giro do matiz); o nome do bot no canal sai na cor do rosto.
 - **Permissão:** **Roda sem perguntar** solta o bot (o modo sem perguntas do agente). **Pede
   permissão** pede mesmo com o Vitral inteiro em "Sem perguntar", que é como ele vem de fábrica:
   aí o chat do bot fica em "Aceitar edições" (as edições na pasta passam, o resto pergunta). O
@@ -2698,13 +2707,17 @@ ele ter montado.
   conta; no Codex, a renovação da janela que encheu) mais um minuto; sem essa hora, 5 h depois.
   A tela mostra desde quando ele está na reserva e quando volta, com o **Voltar agora**. A
   reserva única das versões de antes vira a primeira da lista ao abrir.
-- **Canal:** uma conversa em que você escreve e os bots do canal respondem. Com `@nome` (sem
+- **Canal:** uma conversa em que você escreve e os bots do canal respondem. A tela é a de um chat
+  (estudo do OpenBot, 30/11/2026; era uma ficha com a caixa em cima e as falas da mais nova para a
+  mais velha): em cima o nome, os rostos e "3 bots · líder X", com a engrenagem que abre os
+  ajustes (nome, quem participa, líder, apagar); no meio as falas da mais velha para a mais nova,
+  as suas à direita e as dos bots à esquerda com o rosto e o nome na cor dele; embaixo a caixa. Com `@nome` (sem
   ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
   todos, ou só para o **líder**, se o canal tem um (o menu Líder da tela): ele responde ou passa
   a um colega citando-o na resposta, em vez de cada bot gastar um turno com a mesma fala. Cada
   bot recebe as últimas 8 falas junto, e a resposta final do turno dele entra no
   canal. A fala de um bot só chama outro se o citar. O canal guarda as últimas 400 falas e mostra
-  as 120 mais novas, a mais nova em cima.
+  as 120 mais novas; fala nova desce a conversa até ela.
 - **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o pedido da etapa e o que a
   anterior devolveu. No pedido, `{{1}}` (ou `{{etapa 1}}`) vira o resultado da etapa 1, para citar
   qualquer etapa de antes e não só a anterior. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
@@ -2778,12 +2791,25 @@ tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem
 (`src/navegador.rs` e `src/ui/navegador.rs`; dono, 27/11/2026: "usa o navegador embutido").
 
-**Não é um lugar fixo da lista** (dono, 30/11/2026: "não é pra virar aba, é pra ser usado só
-quando precisa"): o item **Navegador** só aparece enquanto um chat tem uma página aberta, e a
-tela abre na aba desse chat, para você ver o que o bot vê (e mexer, se quiser). À mão, abre pelo
-botão da bússola no cabeçalho dos Bots. A tela tem as abas em cima (a sua e a de cada chat),
-voltar, avançar, recarregar e o endereço (o Enter abre; o que não é endereço vira busca), e a
-página embaixo.
+**Mora no painel da direita, como os arquivos** (dono, 30/11/2026: "faz o navegador ficar na
+parte da direita invés da esquerda, tipo igual fica os arquivos"): é a aba **Navegador** do painel,
+ao lado da conversa que o usa, com a largura do arquivo aberto (que se arrasta e fica guardada).
+Não tem item na lista. Abre pelo Ctrl+Shift+B, pela bússola dos Bots, pelo **Ver** da faixa da
+conversa e sozinho quando um chat pede para você assumir a página. Fechar (o ×) tira a aba.
+
+**Quando um chat abre uma página** (estudo do OpenBot, 30/11/2026: lá a conversa avisa "abriu tal
+página", com Abrir e Ocultar), a conversa dele ganha uma faixa em cima da caixa: a miniatura da
+página (a aba de um agente tira uma foto depois de cada ação, mesmo sem ninguém olhando), o título,
+o que o agente faz nela agora ("clicando em “Apply”…") e o **Ver**, que abre o navegador na aba
+dele com a conversa à vista. O × esconde a faixa daquele endereço. Com o navegador já à vista, a
+faixa não aparece.
+
+**A tela** tem as abas em cima (a sua e a de cada chat, com o rosto do bot ou o símbolo do chat, o
+nome e o título da página), voltar, avançar e recarregar em ícones, o endereço com o cadeado (o
+Enter abre; o que não é endereço vira busca), o "Ver o chat" e o fechar, a linha do que o agente
+faz agora ou acabou de fazer (some depois de 20 s), e a página. Na aba de um chat que não está à
+vista ao lado, uma caixa flutua embaixo da página para falar com ele sem sair dali (a doca do
+OpenBot). Com a sua aba em branco, a aba que um agente acabou de abrir vem para a frente.
 
 O Vitral não tem um motor de páginas, e o GPUI não embute uma webview no Wayland. O navegador é
 um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou Helium; `VITRAL_NAVEGADOR`

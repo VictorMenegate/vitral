@@ -110,6 +110,11 @@ def projetos(raiz):
         git("add", "-A")
         git("-c", "user.name=Demo", "-c", "user.email=demo@example.com", "commit", "-q", "-m", "First version")
         pastas[nome] = pasta
+    # A resposta do pesquisador na foto do navegador (o [responde] do agente de mentira).
+    gravar(os.path.join(pastas["shop"], ".resposta-do-navegador.md"),
+           "The code works. On the checkout page I applied **FRIDAY15** and the order summary shows the discount as its own line:\n\n"
+           "- Discount (FRIDAY15): **15% off** the eligible items\n- Shipping: free\n- Total: **$69.70**\n\n"
+           "The message “15% off applied to eligible items.” shows next to the field.")
     # Uma mudança ainda sem commit na loja, para o painel "In the folder".
     with open(os.path.join(pastas["shop"], "shop/cart.py"), "a", encoding="utf-8") as f:
         f.write("\n    def clear(self):\n        self.items.clear()\n        self.discount = None\n")
@@ -246,9 +251,9 @@ def montar(raiz):
 
     # Os bots, com o chat de cada um (o rosto e o estado aparecem na aba dos bots).
     bots = [
-        {"id": "botpesq130", "nome": "Researcher", "instrucoes": "You find out how things are: read the code, the logs and the web, and report the facts with where they came from.", "pasta": loja, "agente": "claude", "modelo": "sonnet", "reservas": [{"agente": "codex"}], "memoria": ["The shop runs on Python 3.12 with PostgreSQL.", "Prices are always in USD with two decimals."]},
-        {"id": "botescr102", "nome": "Writer", "instrucoes": "You write the copy customers read: short, friendly, no jargon.", "pasta": site, "agente": "gemini", "reservas": [{"agente": "claude", "modelo": "haiku"}], "solto": False},
-        {"id": "botrevi017", "nome": "Reviewer", "instrucoes": "You review changes before they ship: tests, edge cases and anything that could break checkout.", "pasta": loja, "agente": "codex", "reservas": [{"agente": "claude", "modelo": "opus"}]},
+        {"id": "botpesq130", "nome": "Researcher", "papel": "Research", "cor": 0.666, "instrucoes": "You find out how things are: read the code, the logs and the web, and report the facts with where they came from.", "pasta": loja, "agente": "claude", "modelo": "sonnet", "reservas": [{"agente": "codex"}], "solto": True, "memoria": ["The shop runs on Python 3.12 with PostgreSQL.", "Prices are always in USD with two decimals."]},
+        {"id": "botescr102", "nome": "Writer", "papel": "Copy", "cor": 0.0, "instrucoes": "You write the copy customers read: short, friendly, no jargon.", "pasta": site, "agente": "gemini", "reservas": [{"agente": "claude", "modelo": "haiku"}], "solto": False},
+        {"id": "botrevi017", "nome": "Reviewer", "papel": "Review", "cor": 0.333, "instrucoes": "You review changes before they ship: tests, edge cases and anything that could break checkout.", "pasta": loja, "agente": "codex", "reservas": [{"agente": "claude", "modelo": "opus"}]},
     ]
     for b in bots:
         cid = "cb" + b["id"][3:]
@@ -299,11 +304,13 @@ def montar(raiz):
     gravar(os.path.join(dados, "formato"), "3")
     gravar(os.path.join(dados, "migracao.json"), {"concluida_em": AGORA, "raizes": []})
 
+    # DEMO_CHAT escolhe o chat aberto (o do bot pesquisador, cbpesq130, na foto do navegador).
+    aberto = os.environ.get("DEMO_CHAT", "c0cupom001")
     config = os.path.join(raiz, "config", "vitral")
     gravar(os.path.join(config, "config.json"), {"lingua": "en", "pasta_de_trabalho": loja, "avisos_no_app": False, "sugerir_resposta": False})
     gravar(os.path.join(config, "interface.json"), {
-        "zoom": 1.0, "ultimo_chat": "c0cupom001", "painel": False,
-        "arranjo": {"paineis": [{"abas": ["c0cupom001", "c0frete002", "c0vitri003"], "chat": "c0cupom001"}], "ativo": 0, "lista_recolhida": False,
+        "zoom": 1.0, "ultimo_chat": aberto, "painel": False,
+        "arranjo": {"paineis": [{"abas": [aberto] if aberto.startswith("cb") else ["c0cupom001", "c0frete002", "c0vitri003"], "chat": aberto}], "ativo": 0, "lista_recolhida": False,
                     "largura_lista": 250.0, "largura_direita": 260.0, "conversas": [], "divisoes": [], "maximizada": True},
         "rascunhos": {},
     })

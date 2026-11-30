@@ -1196,15 +1196,14 @@ impl Janela {
         };
         let no_quadro = self.quadro.is_some();
         let dos_bots = self.aba == AbaLateral::Bots;
-        let no_navegador = self.navegador.is_some();
         // O fluxo que espera a sua aprovação acende o ponto do item Bots.
         let ponto_do_time = (motor.fluxos_esperando() > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
-        let ponto = ((!conversas || no_quadro || no_navegador) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
+        let ponto = ((!conversas || no_quadro) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
         let atalho = (!ctx.aperto.estreita).then(|| div().flex_none().text_size(r(11.)).text_color(Cores::tenue_da_lista()).child("Ctrl I"));
         let _ = cx;
         // O marcador do escolhido desliza entre Conversas e Ideias (o `.marcador` do protótipo):
         // itens de 32 com 2 de vão.
-        let escolhido = if no_navegador { Some(3) } else if no_quadro { Some(1) } else if dos_bots { Some(2) } else if conversas { Some(0) } else { None };
+        let escolhido = if no_quadro { Some(1) } else if dos_bots { Some(2) } else if conversas { Some(0) } else { None };
         v_flex()
             .relative()
             .flex_none()
@@ -1212,7 +1211,7 @@ impl Janela {
             .gap(esp::E2)
             .mb(esp::E4)
             .child(super::movimento::marcador("marcador-da-lista", escolhido, 0., 34., 32., Cores::selecao_da_lista(), raio::controle()))
-            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro && !no_navegador).children(ponto).on_click({
+            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro).children(ponto).on_click({
                 let trocar = trocar(AbaLateral::Conversas);
                 let janela = ctx.janela.clone();
                 move |ev: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1230,23 +1229,14 @@ impl Janela {
             // O time (dono, 27/11/2026: "um tipo o OpenBot"), numa aba só dele: a lista passa a
             // mostrar os bots, os canais e os fluxos no lugar das conversas (dono, 30/11/2026: "os
             // bots têm que estar mais separados das conversas, por isso ter uma aba deles").
-            .child(linha("lista-time", Lucide::Bot, tr!("Bots"), dos_bots && !no_quadro && !no_navegador).children(ponto_do_time).on_click({
+            .child(linha("lista-time", Lucide::Bot, tr!("Bots"), dos_bots && !no_quadro).children(ponto_do_time).on_click({
                 let janela = ctx.janela.clone();
                 move |_, window: &mut Window, cx: &mut App| {
                     let _ = janela.update(cx, |this, cx| this.abrir_aba_dos_bots(window, cx));
                 }
             }))
-            // O navegador embutido não é um lugar fixo da lista (dono, 30/11/2026: "não é pra virar
-            // aba, é pra ser usado só quando precisa"): o item só aparece enquanto um chat tem
-            // uma página aberta nele (ou com a tela dele à vista), para você ver o que o bot vê.
-            .children((no_navegador || motor.navegador_em_uso()).then(|| {
-                linha("lista-navegador", Lucide::Compass, tr!("Navegador"), no_navegador).on_click({
-                    let janela = ctx.janela.clone();
-                    move |_, window: &mut Window, cx: &mut App| {
-                        let _ = janela.update(cx, |this, cx| this.abrir_navegador(window, cx));
-                    }
-                })
-            }))
+            // O navegador embutido mora no painel da direita, como os arquivos (dono, 30/11/2026:
+            // "faz o navegador ficar na parte da direita invés da esquerda"): não tem item aqui.
     }
 
     /// A aba dos bots: no lugar das conversas, os bots (cada um com o rosto dele ao lado), os
@@ -1254,12 +1244,12 @@ impl Janela {
     /// campos de um bot moram nas Configurações (o lápis e o + levam lá).
     fn conteudo_dos_bots(&self, motor: &Motor, ctx: &Contexto, window: &Window, cx: &Context<Self>) -> AnyElement {
         use super::bots::Escolha;
-        use super::componentes::rosto::{Olhar, rosto_do_bot};
+        use super::componentes::rosto::{Olhar, rosto};
         use crate::bots::EstadoDaCorrida;
         let time = motor.time();
         let na_tela = self.escolha_no_time(cx);
         // Com as Ideias, o navegador ou um canal na frente, nenhum bot está "aberto".
-        let conversa_a_vista = self.time.is_none() && self.quadro.is_none() && self.navegador.is_none();
+        let conversa_a_vista = self.time.is_none() && self.quadro.is_none();
         let secao = |titulo: SharedString, botoes: Vec<AnyElement>| {
             h_flex()
                 .flex_none()
@@ -1277,37 +1267,96 @@ impl Janela {
                 })
                 .into_any_element()
         };
-        let linha = |id: String, marca: AnyElement, nome: String, detalhe: SharedString, alerta: bool, escolhida: bool| {
+        // Uma linha de duas alturas, no jeito de uma lista de conversas (estudo do OpenBot,
+        // 30/11/2026): a marca de 32 à esquerda; em cima o nome, o papel e a hora; embaixo a
+        // última fala ou o estado. Não lido: o nome em destaque e o ponto na marca.
+        let linha = |id: String, marca: AnyElement, nome: String, papel: String, hora: String, previa: SharedString, cor_previa: Hsla, nao_lido: bool, escolhida: bool| {
+            // O papel só cabe ao lado de um nome curto: com os dois longos, o nome cortava.
+            let cabe = nome.chars().count() + papel.chars().count() <= 17;
+            let papel = (!papel.trim().is_empty() && cabe).then(|| {
+                div().flex_none().px(esp::E4).rounded(raio::de(16.)).bg(Cores::hover()).text_size(r(11.)).line_height(r(16.)).text_color(Cores::tenue_da_lista()).child(papel)
+            });
             h_flex()
                 .id(SharedString::from(id))
                 .flex_none()
-                .h(r(ALTURA_DA_LINHA_DE_CHAT))
+                .h(r(52.))
                 .px(esp::E8)
                 .gap(esp::E8)
                 .rounded(raio::controle())
                 .cursor_pointer()
                 .when(escolhida, |s| s.bg(Cores::selecao_da_lista()))
                 .when(!escolhida, |s| s.hover(|s| s.bg(Cores::hover())))
-                .child(marca)
-                .child(div().flex_1().min_w_0().truncate().text_size(r(14.)).text_color(Cores::texto()).child(if nome.trim().is_empty() { tr!("Sem nome").to_string() } else { nome }))
-                .child(div().flex_none().max_w(r(96.)).truncate().text_size(r(12.)).text_color(if alerta { Cores::espera() } else { Cores::tenue_da_lista() }).child(detalhe))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(r(32.))
+                        .child(marca)
+                        .children(nao_lido.then(|| div().absolute().top(r(-2.)).right(r(-2.)).size(r(9.)).rounded_full().bg(Cores::destaque()).border_2().border_color(Cores::preto()))),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap(esp::E6)
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(r(13.5))
+                                        .line_height(r(18.))
+                                        .font_weight(if nao_lido { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .text_color(if nao_lido { Cores::forte() } else { Cores::texto() })
+                                        .child(if nome.trim().is_empty() { tr!("Sem nome").to_string() } else { nome }),
+                                )
+                                .children(papel)
+                                .child(div().flex_1())
+                                .child(div().flex_none().text_size(r(11.5)).text_color(Cores::tenue_da_lista()).child(hora)),
+                        )
+                        .child(div().min_w_0().truncate().text_size(r(12.5)).line_height(r(17.)).text_color(cor_previa).child(previa)),
+                )
         };
-        let simbolo = |simbolo: Lucide| div().flex_none().w(r(22.)).flex().justify_center().text_color(Cores::tenue_da_lista()).child(super::componentes::icone(simbolo, 15., window)).into_any_element();
+        let simbolo = |simbolo: Lucide| {
+            div()
+                .size(r(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(raio::de(32.))
+                .bg(Cores::hover())
+                .text_color(Cores::tenue_da_lista())
+                .child(super::componentes::icone(simbolo, 16., window))
+                .into_any_element()
+        };
+        // A última fala de um chat, numa linha.
+        let ultima_fala = |chat: &crate::modelo::Chat| -> Option<String> {
+            chat.itens.iter().rev().find_map(|item| match item {
+                crate::modelo::Item::Assistente { texto, .. } | crate::modelo::Item::Usuario { texto, .. } if !texto.trim().is_empty() => Some(crate::bots::uma_linha(texto, 140)),
+                _ => None,
+            })
+        };
         let bots: Vec<AnyElement> = time
             .bots
             .iter()
             .map(|b| {
-                let (olhar, estado): (Olhar, SharedString) = match b.chat.as_deref().map(|c| motor.execucao(c)) {
-                    Some(Execucao::Rodando { .. }) => (Olhar::Trabalhando, tr!("trabalhando")),
-                    Some(Execucao::EsperandoVoce) => (Olhar::EsperandoVoce, tr!("esperando você")),
-                    Some(Execucao::Erro(_)) => (Olhar::ComErro, tr!("com erro")),
-                    // Respondeu e você ainda não leu.
-                    _ if b.chat.as_deref().and_then(|c| motor.chat_gravado(c)).is_some_and(|c| motor.nao_lido(c)) => (Olhar::Parado, tr!("respondeu")),
-                    _ => (Olhar::Parado, SharedString::default()),
+                let chat = b.chat.as_deref().and_then(|c| motor.chat_gravado(c));
+                let execucao = b.chat.as_deref().map(|c| motor.execucao(c));
+                let nao_lido = chat.is_some_and(|c| motor.nao_lido(c));
+                let (olhar, previa, cor): (Olhar, SharedString, Hsla) = match execucao {
+                    Some(Execucao::Rodando { .. }) => (Olhar::Trabalhando, tr!("trabalhando…"), Cores::destaque_texto()),
+                    Some(Execucao::EsperandoVoce) => (Olhar::EsperandoVoce, tr!("esperando você"), Cores::espera()),
+                    Some(Execucao::Erro(_)) => (Olhar::ComErro, tr!("com erro"), Cores::espera()),
+                    _ => {
+                        let fala = chat.and_then(ultima_fala).unwrap_or_else(|| crate::bots::uma_linha(&b.instrucoes, 140));
+                        (Olhar::Parado, fala.into(), Cores::tenue_da_lista())
+                    }
                 };
+                let hora = chat.filter(|c| !c.itens.is_empty()).map(|c| super::tempo_relativo_na_tela(c.atualizado_em)).unwrap_or_default();
                 let aberto = conversa_a_vista && b.chat.is_some() && b.chat == self.selecionado;
                 let (janela, id) = (ctx.janela.clone(), b.id.clone());
-                linha(format!("bot-da-lista-{}", b.id), rosto_do_bot(&b.id, 22., olhar).into_any_element(), b.nome.clone(), estado, matches!(olhar, Olhar::EsperandoVoce | Olhar::ComErro), aberto)
+                linha(format!("bot-da-lista-{}", b.id), rosto(b, 32., olhar).into_any_element(), b.nome.clone(), b.papel.clone(), hora, previa, cor, nao_lido, aberto)
                     .on_click(move |_, window, cx| {
                         let _ = janela.update(cx, |this, cx| this.abrir_bot(&id, window, cx));
                     })
@@ -1320,7 +1369,14 @@ impl Janela {
             .map(|c| {
                 let escolha = Escolha::Canal(c.id.clone());
                 let (janela, para_abrir) = (ctx.janela.clone(), escolha.clone());
-                linha(format!("canal-da-lista-{}", c.id), simbolo(Lucide::MessagesSquare), c.nome.clone(), SharedString::default(), false, na_tela.as_ref() == Some(&escolha))
+                let membros: Vec<&crate::bots::Bot> = c.bots.iter().filter_map(|b| time.bot(b)).collect();
+                let previa: SharedString = match c.falas.last() {
+                    Some(f) if f.de.is_empty() => format!("{}: {}", tr!("Você"), crate::bots::uma_linha(&f.texto, 120)).into(),
+                    Some(f) => format!("{}: {}", f.de, crate::bots::uma_linha(&f.texto, 120)).into(),
+                    None => tr!("{n} bots", n = membros.len()),
+                };
+                let hora = c.falas.last().map(|f| super::tempo_relativo_na_tela(f.quando)).unwrap_or_default();
+                linha(format!("canal-da-lista-{}", c.id), rostos_do_canal(&membros, window), c.nome.clone(), String::new(), hora, previa, Cores::tenue_da_lista(), false, na_tela.as_ref() == Some(&escolha))
                     .on_click(move |_, window, cx| {
                         let _ = janela.update(cx, |this, cx| this.abrir_no_time(Some(para_abrir.clone()), window, cx));
                     })
@@ -1332,16 +1388,22 @@ impl Janela {
             .iter()
             .map(|f| {
                 let esperando = f.corrida.as_ref().is_some_and(|c| c.estado == EstadoDaCorrida::EsperandoVoce);
-                let detalhe: SharedString = match f.corrida.as_ref().map(|c| &c.estado) {
-                    Some(EstadoDaCorrida::Rodando) => tr!("rodando"),
-                    Some(EstadoDaCorrida::EsperandoVoce) => tr!("espera você"),
-                    Some(EstadoDaCorrida::Falhou(_)) => tr!("falhou"),
-                    _ if f.com_hora => f.horario.as_ref().map(crate::bots::Horario::escrito).unwrap_or_default().into(),
-                    _ => SharedString::default(),
+                let (previa, cor): (SharedString, Hsla) = match f.corrida.as_ref().map(|c| &c.estado) {
+                    Some(EstadoDaCorrida::Rodando) => (tr!("rodando"), Cores::destaque_texto()),
+                    Some(EstadoDaCorrida::EsperandoVoce) => (tr!("espera você"), Cores::espera()),
+                    Some(EstadoDaCorrida::Falhou(_)) => (tr!("falhou"), Cores::espera()),
+                    _ if f.com_hora => match (f.a_cada, f.horario.as_ref()) {
+                        (Some(minutos), _) => (tr!("a cada {tempo}", tempo = crate::bots::intervalo_escrito(minutos)), Cores::tenue_da_lista()),
+                        (None, Some(h)) => (tr!("às {hora}", hora = h.escrito()), Cores::tenue_da_lista()),
+                        _ => (SharedString::default(), Cores::tenue_da_lista()),
+                    },
+                    Some(EstadoDaCorrida::Feita) => (tr!("Terminou"), Cores::tenue_da_lista()),
+                    _ => (tr!("{n} etapas", n = f.etapas.len()), Cores::tenue_da_lista()),
                 };
+                let hora = f.passadas.last().map(|p| super::tempo_relativo_na_tela(p.terminou_em)).unwrap_or_default();
                 let escolha = Escolha::Fluxo(f.id.clone());
                 let (janela, para_abrir) = (ctx.janela.clone(), escolha.clone());
-                linha(format!("fluxo-da-lista-{}", f.id), simbolo(Lucide::Workflow), f.nome.clone(), detalhe, esperando, na_tela.as_ref() == Some(&escolha))
+                linha(format!("fluxo-da-lista-{}", f.id), simbolo(Lucide::Workflow), f.nome.clone(), String::new(), hora, previa, cor, esperando, na_tela.as_ref() == Some(&escolha))
                     .on_click(move |_, window, cx| {
                         let _ = janela.update(cx, |this, cx| this.abrir_no_time(Some(para_abrir.clone()), window, cx));
                     })
@@ -1360,10 +1422,7 @@ impl Janela {
                 vec![
                     botao("navegador-dos-bots", Lucide::Compass, tr!("Abrir o navegador"), |this, window, cx| this.abrir_navegador(window, cx)),
                     botao("configurar-bots", Lucide::Pencil, tr!("Configurar os bots"), |this, window, cx| this.configurar_bots(None, window, cx)),
-                    botao("novo-bot-na-lista", Lucide::Plus, tr!("Novo bot"), |this, window, cx| {
-                        let novo = this.motor.clone().map(|m| m.update(cx, |m, cx| m.novo_bot(cx)));
-                        this.configurar_bots(novo, window, cx);
-                    }),
+                    botao("novo-bot-na-lista", Lucide::Plus, tr!("Novo bot"), |this, window, cx| this.abrir_no_time(Some(Escolha::NovoBot), window, cx)),
                 ],
             ))
             .children(bots)
@@ -2863,5 +2922,35 @@ mod testes {
         nos.iter()
             .flat_map(|n| std::iter::once((n.caminho.clone(), n.nome.clone())).chain(achatar_nomes(&n.filhos)))
             .collect()
+    }
+}
+
+/// Os rostos dos bots de um canal num quadrado de 32 (estudo do OpenBot): um só cheio, dois
+/// encavalados, três ou quatro num quadriculado.
+pub(super) fn rostos_do_canal(membros: &[&crate::bots::Bot], window: &Window) -> AnyElement {
+    use super::componentes::rosto::{Olhar, rosto};
+    let caixa = div().relative().flex_none().size(r(32.));
+    match membros {
+        [] => div()
+            .size(r(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(raio::de(32.))
+            .bg(Cores::hover())
+            .text_color(Cores::tenue_da_lista())
+            .child(super::componentes::icone(Lucide::MessagesSquare, 16., window))
+            .into_any_element(),
+        [um] => caixa.child(rosto(um, 32., Olhar::Parado)).into_any_element(),
+        [um, dois] => caixa
+            .child(div().absolute().top_0().left_0().child(rosto(um, 21., Olhar::Parado)))
+            .child(div().absolute().bottom_0().right_0().child(rosto(dois, 21., Olhar::Parado)))
+            .into_any_element(),
+        varios => caixa
+            .children(varios.iter().take(4).enumerate().map(|(i, b)| {
+                let (x, y) = ((i % 2) as f32 * 17., (i / 2) as f32 * 17.);
+                div().absolute().left(r(x)).top(r(y)).child(rosto(b, 15., Olhar::Parado))
+            }))
+            .into_any_element(),
     }
 }

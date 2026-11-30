@@ -3172,6 +3172,11 @@ impl Motor {
     }
 
     /// Algum chat tem uma página aberta no navegador embutido (a lista mostra o item dele).
+    /// O navegador, se já subiu (sem fazer subir).
+    pub fn navegador_aberto(&self) -> Option<std::sync::Arc<crate::navegador::Navegador>> {
+        self.navegador.clone()
+    }
+
     pub fn navegador_em_uso(&self) -> bool {
         self.navegador.as_ref().is_some_and(|n| n.donos().iter().any(|dono| !dono.is_empty()))
     }

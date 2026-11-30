@@ -110,7 +110,7 @@ actions!(vitral, [EditarUltima, CorrigirUltima, RecordarAnterior, RecordarSeguin
 // cabeçalho e nas abas abre o mesmo).
 actions!(vitral, [AbrirMenuDoPainel]);
 // Ctrl+I: o quadro de ideias.
-actions!(vitral, [AbrirQuadroDeIdeias]);
+actions!(vitral, [AbrirQuadroDeIdeias, AbrirNavegador]);
 // Linear (25/11/2026): o modo foco deixa só as conversas na janela (Ctrl+Alt; era Ctrl+.).
 actions!(vitral, [AlternarFoco]);
 // Teclado e organização (24/11/2026): Alt+↑/↓ pulam de mensagem sua em mensagem sua; PgUp/PgDn
@@ -833,6 +833,8 @@ pub struct Janela {
     time: Option<Entity<bots::TelaDoTime>>,
     /// O navegador embutido aberto no lugar das conversas (`navegador`).
     navegador: Option<Entity<navegador::TelaDoNavegador>>,
+    /// As faixas "abriu tal página no navegador" que você fechou (o chat e o endereço).
+    faixas_do_navegador_fechadas: std::collections::HashSet<String>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -1110,6 +1112,7 @@ impl Janela {
             quadro: None,
             time: None,
             navegador: None,
+            faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,
@@ -2132,6 +2135,7 @@ impl Janela {
             && match self.aba_direita {
                 abas_direita::AbaDireita::Arquivo(_) => self.arquivo_aberto.is_some() || self.selecionado.is_some(),
                 abas_direita::AbaDireita::Arquivos => true,
+                abas_direita::AbaDireita::Navegador => self.navegador.is_some(),
                 abas_direita::AbaDireita::Chat => {
                     self.selecionado.is_some() || self.arquivo_aberto.is_some()
                 }
@@ -2159,7 +2163,7 @@ impl Janela {
             }
             // A aba da direita escolhe o conteúdo (o arquivo, o PR ou "Este chat"), na gaveta também.
             Gaveta::Direita => {
-                let com_arquivo = matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_));
+                let com_arquivo = matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_) | abas_direita::AbaDireita::Navegador);
                 let (largura, minima) =
                     if com_arquivo { (self.larguras.arquivo, FAIXA_ARQUIVO.0) } else { (self.larguras.direita, FAIXA_DIREITA.0) };
                 (largura, minima, self.conteudo_da_direita(motor, window, cx))
@@ -2514,7 +2518,7 @@ impl Janela {
             self.acertar_perguntas(perguntas, window, cx);
         }
         // Com as Ideias no lugar das conversas, a fileira é uma peça só, sem a direita.
-        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() || self.navegador.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
+        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
         self.orcamento = orcamento_da_janela(window, pecas, self.lista, direita);
         // A lista saindo ou voltando (ver `Recolhe`).
         let passo = self.recolhe.passo(if self.orcamento.lista { 1. } else { 0. }, cx.background_executor().now());
@@ -2664,6 +2668,7 @@ impl Janela {
             .on_action(cx.listener(|this, _: &ReabrirAba, window, cx| this.reabrir_aba(window, cx)))
             .on_action(cx.listener(|this, _: &CopiarUltimaResposta, window, cx| this.copiar_ultima_resposta(window, cx)))
             .on_action(cx.listener(|this, _: &AbrirQuadroDeIdeias, window, cx| this.abrir_quadro_de_ideias(window, cx)))
+            .on_action(cx.listener(|this, _: &AbrirNavegador, window, cx| this.abrir_navegador(window, cx)))
             .on_action(cx.listener(|this, _: &enviadas::BuscarEnviadas, window, cx| this.buscar_enviadas(window, cx)))
             .on_action(cx.listener(|this, _: &paleta::AbrirPaleta, window, cx| this.abrir_paleta(window, cx)))
             .on_action(cx.listener(|this, _: &paleta::AbrirArquivoPeloNome, window, cx| this.abrir_arquivo_pelo_nome(window, cx)))
@@ -2877,7 +2882,7 @@ impl Janela {
         let visiveis = paineis::paineis_a_mostrar(&ids, self.maximizado);
         // As Ideias, o time ou o navegador: um deles no lugar das conversas.
         let quadro: Option<AnyView> =
-            self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from)).or_else(|| self.navegador.clone().map(AnyView::from));
+            self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from));
         let n = if quadro.is_some() { 1 } else { visiveis.len().max(1) };
         // A lista saindo ou voltando (ver `Recolhe`).
         let o = self.orcamento;
@@ -2892,7 +2897,7 @@ impl Janela {
         // lembrar como deixei quando fecho e abro"; a divisão de 455/280/420 voltava 432/324/399).
         let maximizado = self.maximizado.filter(|_| self.paineis.len() > 1);
         // Com um arquivo aberto à direita, a largura dela é a do arquivo (guardada à parte).
-        let com_arquivo = painel && matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_));
+        let com_arquivo = painel && matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_) | abas_direita::AbaDireita::Navegador);
         // As Ideias mudam quantas peças há: a chave muda com elas, e as larguras recomeçam.
         let pecas = if quadro.is_some() { usize::MAX } else { n };
         let chave = (pecas, painel, lista, (o.escala * 100.).round() as u32, o.util.round() as u32, maximizado, com_arquivo);
@@ -3059,6 +3064,7 @@ impl Janela {
             let qual = match self.aba_visivel(motor.read(cx)) {
                 abas_direita::AbaDireita::Arquivo(i) => format!("arquivo-{i}"),
                 abas_direita::AbaDireita::Arquivos => "arquivos".to_string(),
+                abas_direita::AbaDireita::Navegador => "navegador".to_string(),
                 abas_direita::AbaDireita::Chat => "chat".to_string(),
             };
             let antes = self.direita_vista.replace(qual.clone());

@@ -35,6 +35,12 @@ pub struct Reserva {
 pub struct Bot {
     pub id: String,
     pub nome: String,
+    /// O papel numa palavra ou duas ("Pesquisa", "Revisão"): aparece ao lado do nome.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub papel: String,
+    /// A cor do rosto, escolhida (de 0 a 1, o giro do matiz). Sem ela, a que sai do id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cor: Option<f32>,
     /// O que ele é e como trabalha: vai no prompt de sistema do chat dele.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub instrucoes: String,

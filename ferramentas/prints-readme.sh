@@ -12,6 +12,10 @@ SAIDA=$(realpath -m "${2:-$RAIZ/docs/imagens}")
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 for p in cage grim wtype python3; do command -v $p >/dev/null || { echo "falta o $p"; exit 2; }; done
 mkdir -p "$SAIDA"
+# O navegador embutido, achado com a casa de verdade: lá dentro a casa é a da demonstração, e um
+# lançador como o ~/.local/bin/helium (que chama "$HOME/...") não acharia o programa.
+NAVEGADOR=${VITRAL_NAVEGADOR:-}
+[ -z "$NAVEGADOR" ] && [ -x "$HOME/.local/opt/helium/helium-wrapper" ] && NAVEGADOR=$HOME/.local/opt/helium/helium-wrapper
 T=$(mktemp -d /tmp/vitral-prints-XXXXXX)
 RUN=/run/user/$(id -u)/vitral-prints-$$ && mkdir -p "$RUN" && chmod 700 "$RUN"
 trap 'systemctl --user stop vitral-prints 2>/dev/null; kill $SERVIDOR 2>/dev/null; rm -rf "$RUN"; [ "${GUARDAR:-}" = 1 ] || rm -rf "$T"' EXIT
@@ -49,6 +53,8 @@ SERVIDOR=$!
 # Ctrl+F, "s:ctrl+shift+p", ou um texto para digitar)
 foto() {
     local nome=$1 tela=$2 espera=$3; shift 3
+    # FOTOS="conversa.png fluxo.png" tira só essas.
+    [ -n "${FOTOS:-}" ] && [[ " $FOTOS " != *" $nome "* ]] && return
     rm -rf "$T/demo" && python3 -I "$RAIZ/ferramentas/demo_readme.py" "$T/demo" >/dev/null || exit 1
     cat > "$T/abrir.sh" <<ABRIR
 #!/bin/bash
@@ -59,7 +65,8 @@ export PATH="$RAIZ/ferramentas/claude-falso:\$PATH" CLAUDE_FALSO=1 CLAUDE_FALSO_
 # A casa é a da demonstração: os caminhos aparecem como ~/projects/shop.
 export HOME=$T/demo
 export XDG_CONFIG_HOME=$T/demo/config XDG_DATA_HOME=$T/demo/data XDG_CACHE_HOME=$T/demo/cache XDG_BIN_HOME=$T/demo/bin XDG_STATE_HOME=$T/demo/state XDG_RUNTIME_DIR=$RUN
-export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1 VITRAL_TELA="$tela"
+export DENTRO_DA_BANCADA=1 VITRAL_SEM_ATUALIZACAO=1 VITRAL_SEM_ANIMACAO=1 VITRAL_TELA="$tela" CLAUDE_FALSO_EXTRA="${EXTRA:-}"
+[ -n "$NAVEGADOR" ] && export VITRAL_NAVEGADOR="$NAVEGADOR"
 cd "$T/demo/projects/shop" && exec "$BIN" > "$T/app.log" 2>&1
 ABRIR
     chmod +x "$T/abrir.sh"
@@ -75,6 +82,7 @@ ABRIR
             c:*) WAYLAND_DISPLAY=$w wtype -M ctrl -k "${tecla#c:}" -m ctrl ;;
             s:*) WAYLAND_DISPLAY=$w wtype -M ctrl -M shift -k "${tecla#s:}" -m shift -m ctrl ;;
             p:*) sleep "${tecla#p:}" ;;
+            g:*) WAYLAND_DISPLAY=$w grim "$SAIDA/${tecla#g:}" && echo "$SAIDA/${tecla#g:}" ;;
             *) WAYLAND_DISPLAY=$w wtype "$tecla" ;;
         esac
         sleep 0.6
@@ -90,5 +98,12 @@ foto busca-na-conversa.png "" 9 c:f discount
 foto novo-chat-em-outra-pasta.png "" 9 s:p "new chat in another" p:1 k:Return
 foto bots-canal.png bots:canal 9
 foto fluxo.png bots:fluxo 9
-foto navegador.png "navegador:http://localhost:$PORTA/" 14
+# O navegador com um agente nele: o chat aberto pede ao agente de mentira que abra a loja e clique
+# no Apply (as chamadas [mcp ...] dele vão ao Vitral de verdade); a conversa ganha a faixa da página
+# (navegador-na-conversa.png) e o Ctrl+Shift+B abre o navegador na aba dele.
+cat > "$T/extra.txt" <<EXTRA
+[mcp navegador_abrir {"url": "http://localhost:$PORTA/"}] [mcp navegador_clicar {"alvo": "Apply"}] [responde .resposta-do-navegador.md]
+EXTRA
+EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 g:navegador-na-conversa.png s:b p:4
 foto ia-do-bot.png bots:config 9
+foto bot-novo.png bots:novo 9

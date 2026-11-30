@@ -923,6 +923,42 @@ pub struct Estado {
     pub erro: Option<String>,
     /// Um endereço foi pedido e a página ainda não chegou.
     pub carregando: bool,
+    /// O que o agente fez por último na aba (a tela diz "Clicando em “Comprar”"), e quando.
+    pub acao: Option<Acao>,
+}
+
+/// Uma ação do agente na página, para a tela contar (estudo do OpenBot, 30/11/2026: lá a
+/// conversa avisa quando o agente abriu uma página, e a aba mostra quem está nela).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Acao {
+    pub tipo: TipoDeAcao,
+    /// O endereço, o alvo do clique ou o campo.
+    pub alvo: String,
+    pub quando: u64,
+    /// A ação ainda está em curso.
+    pub em_curso: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipoDeAcao {
+    Abrir,
+    Ler,
+    Clicar,
+    Digitar,
+    Foto,
+}
+
+impl TipoDeAcao {
+    pub fn da_ferramenta(nome: &str) -> Option<TipoDeAcao> {
+        Some(match nome {
+            "navegador_abrir" => TipoDeAcao::Abrir,
+            "navegador_ler" => TipoDeAcao::Ler,
+            "navegador_clicar" => TipoDeAcao::Clicar,
+            "navegador_digitar" => TipoDeAcao::Digitar,
+            "navegador_captura" => TipoDeAcao::Foto,
+            _ => return None,
+        })
+    }
 }
 
 struct Aba {
@@ -1048,6 +1084,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
     let mut aberta: Option<(String, Cdp)> = None;
     let mut atrasados: VecDeque<Pedido> = VecDeque::new();
     let (mut versao, mut ultima_foto, mut ultimo_uso) = (0u64, Vec::<u8>::new(), Instant::now());
+    let mut foto_devida = false;
     loop {
         let Some(centro) = centro.upgrade().filter(|c| !c.parou.load(Ordering::Relaxed)) else {
             break;
@@ -1097,6 +1134,9 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             }
             let Some((_, cdp)) = aberta.as_mut() else { continue };
             // O erro de um pedido seu (um endereço que não abre) aparece na tela; a aba segue.
+            // A aba de um agente tira uma foto depois de cada ação dele, mesmo sem ninguém olhando:
+            // é a miniatura que a conversa mostra.
+            foto_devida |= matches!(pedido, Pedido::Ferramenta { .. });
             let falha = atender(cdp, pedido, &centro, &estado).err();
             let onde = cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string));
             let caiu = cdp.caiu;
@@ -1117,7 +1157,8 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             break;
         }
         // A foto e o endereço de agora, para a tela (só a aba à vista).
-        if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista) {
+        if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista || foto_devida) {
+            foto_devida = false;
             let png = cdp.fotografar().ok();
             let onde: Value = cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
             // Só a foto que mudou vira imagem nova (a tela não refaz nada com a página parada).
@@ -1191,7 +1232,14 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
         Pedido::Tecla { nome, codigo, modificadores } => cdp.tecla(nome, codigo, modificadores)?,
         Pedido::Ferramenta { nome, argumentos, liberados, responder } => {
             cdp.avisos.clear();
+            if let Some(tipo) = TipoDeAcao::da_ferramenta(&nome) {
+                let alvo = ["url", "alvo"].iter().find_map(|chave| argumentos[*chave].as_str()).unwrap_or_default().trim().to_string();
+                travar(estado).acao = Some(Acao { tipo, alvo, quando: crate::modelo::agora(), em_curso: true });
+            }
             let resultado = ferramenta(cdp, &nome, &argumentos, liberados.as_deref(), centro);
+            if let Some(acao) = travar(estado).acao.as_mut() {
+                acao.em_curso = false;
+            }
             // O que a página fez sozinha no caminho (um aviso que ela abriu) vai junto.
             let avisos = std::mem::take(&mut cdp.avisos).join("\n");
             // Onde a página parou fica guardado ANTES de responder: a próxima ferramenta do mesmo

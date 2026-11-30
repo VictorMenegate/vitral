@@ -24,6 +24,9 @@ pub enum AbaDireita {
     /// A árvore da pasta de trabalho, com a busca (o item Arquivos da lista abre aqui).
     Arquivos,
     Arquivo(usize),
+    /// O navegador embutido (dono, 30/11/2026: "faz o navegador ficar na parte da direita, tipo
+    /// igual fica os arquivos"), ao lado da conversa que o usa.
+    Navegador,
 }
 
 /// Um arquivo aberto numa aba da direita (protótipo Linear, 25/11/2026: vários abertos). O de
@@ -54,6 +57,9 @@ impl Janela {
         if self.aba_direita == AbaDireita::Arquivos {
             return AbaDireita::Arquivos;
         }
+        if self.aba_direita == AbaDireita::Navegador && self.navegador.is_some() {
+            return AbaDireita::Navegador;
+        }
         if let AbaDireita::Arquivo(i) = self.aba_direita
             && self.arquivo_aberto.is_some()
         {
@@ -76,6 +82,7 @@ impl Janela {
         match self.aba_visivel(motor.read(cx)) {
             AbaDireita::Arquivo(_) => self.painel_arquivo(motor, window, cx),
             AbaDireita::Arquivos => self.painel_de_arquivos(motor, window, cx),
+            AbaDireita::Navegador => self.painel_do_navegador(motor, window, cx),
             AbaDireita::Chat => self.painel_do_chat(motor, window, cx).into_any_element(),
         }
     }
@@ -109,6 +116,13 @@ impl Janela {
             let aba = aba_da_direita("aba-arquivos", Lucide::Folder, tr!("Arquivos"), ativa, window)
                 .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Arquivos da pasta de trabalho")).build(window, cx))
                 .when(!ativa, |a| a.on_click(cx.listener(|this, _, window, cx| this.abrir_aba_arquivos(window, cx))));
+            abas.push(super::sem_arrastar().flex().flex_none().child(aba).into_any_element());
+        }
+        if self.navegador.is_some() || motor.navegador_em_uso() {
+            let ativa = visivel == AbaDireita::Navegador;
+            let aba = aba_da_direita("aba-navegador", Lucide::Compass, tr!("Navegador"), ativa, window)
+                .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Navegador")).build(window, cx))
+                .when(!ativa, |a| a.on_click(cx.listener(|this, _, window, cx| this.abrir_navegador(window, cx))));
             abas.push(super::sem_arrastar().flex().flex_none().child(aba).into_any_element());
         }
         for (i, aba) in self.abas_de_arquivo.iter().enumerate() {

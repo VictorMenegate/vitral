@@ -79,9 +79,34 @@ pub fn pintar_rosto(lado: usize, feicao: &Feicao, olhar: Olhar) -> Vec<u8> {
     bgra
 }
 
+/// A feição com a cor escolhida no lugar da que sai do id (a chave da imagem muda junto).
+pub fn com_cor(mut feicao: Feicao, cor: Option<f32>) -> Feicao {
+    if let Some(giro) = cor {
+        feicao.giro = giro.rem_euclid(1.);
+        feicao.chave ^= ((giro.rem_euclid(1.) * 4096.) as u32).wrapping_mul(0x9E37_79B1) | 1;
+    }
+    feicao
+}
+
+/// As cores que a tela oferece para o rosto: o giro do matiz, a roda inteira em passos iguais.
+pub const CORES_DO_ROSTO: [f32; 12] = [0., 0.083, 0.166, 0.25, 0.333, 0.416, 0.5, 0.583, 0.666, 0.75, 0.833, 0.916];
+
+/// O rosto de um bot, com a cor dele.
+pub fn rosto(bot: &crate::bots::Bot, lado: f32, olhar: Olhar) -> impl IntoElement {
+    rosto_com(&bot.id, bot.cor, lado, olhar)
+}
+
+/// O rosto da semente, com a cor escolhida (ou a do id).
+pub fn rosto_com(semente: &str, cor: Option<f32>, lado: f32, olhar: Olhar) -> impl IntoElement {
+    rosto_de(com_cor(feicao(semente), cor), lado, olhar)
+}
+
 /// O rosto do bot de id `semente`, num quadrado de `lado` (px a 100%).
 pub fn rosto_do_bot(semente: &str, lado: f32, olhar: Olhar) -> impl IntoElement {
-    let feicao = feicao(semente);
+    rosto_de(feicao(semente), lado, olhar)
+}
+
+fn rosto_de(feicao: Feicao, lado: f32, olhar: Olhar) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |limites, _, window, cx| {
