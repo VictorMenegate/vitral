@@ -25,11 +25,22 @@ pub(super) enum AcaoGuardada {
     PedirAoBot { chat: String, bot: String, pedido: String, espera: bool, resposta: Sender<Resposta> },
     /// `falar_no_canal` de um chat que pergunta, citando um bot que roda sem perguntar.
     FalarNoCanal { chat: String, canal: String, texto: String, resposta: Sender<Resposta> },
+    /// `navegador_pedir_ajuda`: o chat espera você fazer na página o que só você pode (a senha,
+    /// o código, o CAPTCHA). O seu "Pronto" devolve a página como ficou.
+    AjudaNoNavegador { chat: String, resposta: Sender<Resposta> },
 }
+
+/// A ferramenta com que um chat pede para você assumir a página dele (ideia do OpenBot, o
+/// "takeover": o que você digita vai direto para a página e não passa pelo modelo).
+pub const PEDIR_AJUDA: &str = "mcp__vitral__navegador_pedir_ajuda";
 
 impl AcaoGuardada {
     fn recusar(self, motivo: &str) {
-        let (AcaoGuardada::Navegador { resposta, .. } | AcaoGuardada::PedirAoBot { resposta, .. } | AcaoGuardada::FalarNoCanal { resposta, .. }) = self;
+        if let AcaoGuardada::AjudaNoNavegador { resposta, .. } = self {
+            let _ = resposta.try_send(Resposta::erro(format!("O usuário não fez o que você pediu na página ({motivo}). Não insista: siga sem isso ou diga a ele o que faltou.")));
+            return;
+        }
+        let (AcaoGuardada::Navegador { resposta, .. } | AcaoGuardada::PedirAoBot { resposta, .. } | AcaoGuardada::FalarNoCanal { resposta, .. } | AcaoGuardada::AjudaNoNavegador { resposta, .. }) = self;
         let _ = resposta.try_send(Resposta::erro(format!("O usuário não permitiu: {motivo}")));
     }
 }
@@ -44,6 +55,10 @@ impl Motor {
     /// pergunta), senão pede a você.
     pub(super) fn ferramenta_do_navegador(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) {
         let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
+        if ferramenta == "navegador_pedir_ajuda" {
+            self.pedir_ajuda_no_navegador(chat, &argumentos, resposta, cx);
+            return;
+        }
         // O site de que o pedido trata: o do endereço pedido, ou o da página aberta na aba do chat
         // (cada chat tem a aba dele no navegador).
         let alvo = if ferramenta == "navegador_abrir" {
@@ -84,6 +99,40 @@ impl Motor {
         } else {
             self.fazer(acao, cx);
         }
+    }
+
+    /// `navegador_pedir_ajuda`: o chat pede para você assumir a página aberta na aba dele. Vale
+    /// para qualquer chat, até o que roda sem perguntar: não é uma permissão, é um pedido de
+    /// ajuda. O turno fica esperando você, e a janela abre o navegador na aba dele.
+    fn pedir_ajuda_no_navegador(&mut self, chat: &Chat, argumentos: &Value, resposta: Sender<Resposta>, cx: &mut Context<Self>) {
+        let motivo = crate::bots::uma_linha(argumentos["motivo"].as_str().unwrap_or_default(), 240);
+        let pagina = self.navegador.as_ref().map(|n| n.estado(&chat.id).url).unwrap_or_default();
+        let recusa = if motivo.is_empty() {
+            Some("Diga em `motivo` o que o usuário precisa fazer na página.")
+        } else if pagina.is_empty() || pagina == "about:blank" {
+            Some("Não há página aberta na sua aba: abra a página antes, com navegador_abrir.")
+        } else if self.ajuda_no_navegador(&chat.id).is_some() {
+            Some("Você já pediu a ajuda do usuário nesta página: espere a resposta dele.")
+        } else {
+            None
+        };
+        if let Some(recusa) = recusa {
+            let _ = resposta.try_send(Resposta::erro(recusa));
+            return;
+        }
+        self.ajuda_a_mostrar = Some(chat.id.clone());
+        let entrada = json!({ "motivo": motivo, "pagina": pagina });
+        self.pedir_licenca(chat, PEDIR_AJUDA, entrada, AcaoGuardada::AjudaNoNavegador { chat: chat.id.clone(), resposta }, cx);
+    }
+
+    /// O pedido de ajuda aberto de um chat no navegador: o id do pedido e o que ele pede.
+    pub fn ajuda_no_navegador(&self, chat: &str) -> Option<(String, String)> {
+        self.permissoes.iter().find(|p| p.chat == chat && p.ferramenta == PEDIR_AJUDA).map(|p| (p.id.clone(), p.entrada["motivo"].as_str().unwrap_or_default().to_string()))
+    }
+
+    /// O chat que espera você no navegador há mais tempo.
+    pub fn chat_pedindo_ajuda(&self) -> Option<String> {
+        self.permissoes.iter().find(|p| p.ferramenta == PEDIR_AJUDA).map(|p| p.chat.clone())
     }
 
     /// Abre o cartão de permissão do pedido e guarda a ação até você responder.
@@ -129,6 +178,17 @@ impl Motor {
                     None => Resposta::erro("O chat que pediu não existe mais."),
                 };
                 let _ = resposta.try_send(feito);
+            }
+            AcaoGuardada::AjudaNoNavegador { chat, resposta } => {
+                // A página como você a deixou volta para o chat (a senha escrita num campo não
+                // sai na leitura). É você quem a entrega: a licença por site não se aplica aqui.
+                let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
+                    let _ = resposta.try_send(Resposta::ok(match resultado {
+                        Ok(texto) => mcp::cortar_resposta(format!("O usuário disse que terminou. A página como ficou:\n\n{texto}")),
+                        Err(erro) => format!("O usuário disse que terminou, mas a página não foi lida ({erro}). Use navegador_ler."),
+                    }));
+                });
+                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: "navegador_ler".into(), argumentos: json!({}), liberados: None, responder });
             }
             AcaoGuardada::Navegador { chat, ferramenta, argumentos, liberados, resposta, .. } => {
                 let responder: crate::navegador::AoResponder = Box::new(move |resultado| {

@@ -157,8 +157,9 @@ impl Janela {
                 let perigoso = ferramenta == "Bash" && comando.as_deref().is_some_and(|c| !trechos_perigosos(c).is_empty());
                 let comprido = comando.as_deref().is_some_and(|c| c.lines().count() > 2 || c.chars().count() > 160);
                 let (m1, m2, p1, p2) = (motor.clone(), motor.clone(), pedido.clone(), pedido.clone());
+                let (rotulo_negar, rotulo_permitir) = m.permissoes.iter().find(|x| x.id == *pedido).map(|x| super::componentes::rotulos_do_pedido(&x.ferramenta)).unwrap_or_else(|| (tr!("Negar"), tr!("Permitir")));
                 botoes.push(
-                    botao_fantasma(id("aviso-negar"), None, tr!("Negar"), TamanhoBotao::Barra, window, cx)
+                    botao_fantasma(id("aviso-negar"), None, rotulo_negar, TamanhoBotao::Barra, window, cx)
                         .on_click(move |_, _, cx| m1.update(cx, |m, cx| m.responder_permissao(&p1, false, None, cx)))
                         .into_any_element(),
                 );
@@ -167,7 +168,7 @@ impl Janela {
                         .on_click(abrir())
                         .into_any_element()
                 } else {
-                    botao_primario(id("aviso-permitir"), None, tr!("Permitir"), TamanhoBotao::Barra, window, cx)
+                    botao_primario(id("aviso-permitir"), None, rotulo_permitir, TamanhoBotao::Barra, window, cx)
                         .on_click(move |_, _, cx| m2.update(cx, |m, cx| m.responder_permissao(&p2, true, None, cx)))
                         .into_any_element()
                 });

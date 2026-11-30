@@ -27,8 +27,11 @@ use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Hora
 
 /// O modo de permissão de um bot solto.
 const SEM_PERGUNTAR: &str = "bypassPermissions";
-/// Quanto um bot fica na reserva antes de tentar o agente dele de novo: a janela do plano.
-const VOLTA_DA_RESERVA: u64 = 5 * 3600;
+/// Quanto um bot fica na reserva antes de tentar o agente dele de novo quando o provedor não diz
+/// a hora em que o plano renova: a janela de 5 h.
+pub const VOLTA_DA_RESERVA: u64 = 5 * 3600;
+/// A folga depois da hora informada: o relógio daqui e o do provedor não batem no segundo.
+const FOLGA_DA_VOLTA: u64 = 60;
 /// Até quantos bots e quantos fluxos um chat cria por conta própria (`criar_bot`, `criar_fluxo`):
 /// acima disso, só você, pela tela.
 const BOTS_PELA_CONVERSA: usize = 12;
@@ -151,8 +154,9 @@ impl Motor {
         let antes = (bot.nome.clone(), bot.agente, bot.modelo.clone());
         f(bot);
         if (antes.1, &antes.2) != (bot.agente, &bot.modelo) {
-            bot.na_reserva_desde = None;
+            (bot.na_reserva_desde, bot.volta_em) = (None, None);
         }
+        bot.reservas.truncate(crate::bots::RESERVAS_NO_MAXIMO);
         let (nome, chat) = (bot.nome.clone(), bot.chat.clone());
         if antes.0 != nome
             && let Some(c) = chat.and_then(|c| self.chat_mut(&c))
@@ -209,7 +213,7 @@ impl Motor {
         }
         if let Some(b) = self.time.bots.iter_mut().find(|b| b.id == id) {
             b.chat = Some(chat.clone());
-            b.na_reserva_desde = None;
+            (b.na_reserva_desde, b.volta_em) = (None, None);
         }
         self.salvar();
         self.salvar_time();
@@ -237,18 +241,19 @@ impl Motor {
     }
 
     /// Antes de um turno do chat de um bot: o agente e o modelo do chat passam a ser os do bot
-    /// (o que a tela mudou desde o último turno), e o bot que está na reserva há mais que a
-    /// janela do plano volta ao agente dele. Na reserva, o chat fica como está.
+    /// (o que a tela mudou desde o último turno), e o bot que está na reserva volta ao agente
+    /// dele quando chega a hora em que o plano renova (a que o provedor informou; sem ela, a
+    /// janela de 5 h). Na reserva, o chat fica como está.
     pub(super) fn acertar_bot_antes_do_turno(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         let Some((bot, agente, modelo)) = self.chat_gravado(chat_id).and_then(|c| self.bot_do_chat(c).map(|b| (b.clone(), c.agente, c.modelo.clone()))) else {
             return;
         };
-        if let Some(desde) = bot.na_reserva_desde {
-            if agora().saturating_sub(desde) < VOLTA_DA_RESERVA {
+        if let Some(volta) = bot.volta_da_reserva(VOLTA_DA_RESERVA) {
+            if agora() < volta {
                 return;
             }
             if let Some(b) = self.time.bots.iter_mut().find(|b| b.id == bot.id) {
-                b.na_reserva_desde = None;
+                (b.na_reserva_desde, b.volta_em) = (None, None);
             }
             self.time_sujo = true;
             self.avisar(chat_id, &format!("O bot {} voltou da reserva para {}.", bot.nome, bot.agente.nome()), false);
@@ -269,7 +274,7 @@ impl Motor {
     /// O botão "Voltar ao principal" da tela: o bot sai da reserva já no próximo turno.
     pub fn voltar_da_reserva(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(bot) = self.time.bots.iter_mut().find(|b| b.id == id) {
-            bot.na_reserva_desde = None;
+            (bot.na_reserva_desde, bot.volta_em) = (None, None);
             self.time_mudou(cx);
         }
     }
@@ -916,6 +921,9 @@ impl Motor {
     /// "Rodar agora" e a hora marcada voltarem a valer.
     pub(super) fn acertar_time_ao_abrir(time: &mut Time) -> bool {
         let mut mudou = false;
+        for bot in &mut time.bots {
+            mudou |= bot.acertar_reservas();
+        }
         for fluxo in &mut time.fluxos {
             if let Some(corrida) = fluxo.corrida.as_mut().filter(|c| c.estado == EstadoDaCorrida::Rodando) {
                 corrida.estado = EstadoDaCorrida::Falhou("o Vitral fechou com a etapa no meio".into());
@@ -928,24 +936,51 @@ impl Motor {
 
     // ---------- o modelo reserva ----------
 
-    /// O plano do agente do bot bateu o limite, e o bot tem um modelo reserva: o chat passa para
-    /// ele e o mesmo turno roda de novo. Diz se passou.
+    /// Quando o plano em que o chat roda renova, como o provedor informou: no Claude, o fim do
+    /// limite da conta do turno (vem com a recusa); no Codex, a renovação da janela que encheu. Os
+    /// outros agentes não dizem.
+    fn volta_do_plano(&self, chat: &Chat) -> Option<u64> {
+        let renova = match chat.agente {
+            Agente::Claude => {
+                let conta = self.conta_do_turno.get(&chat.id).cloned().unwrap_or_else(|| self.conta_para(chat).id.clone());
+                self.limite_ate.get(&conta).copied()
+            }
+            Agente::Codex => {
+                let uso = self.codex.as_ref()?.uso;
+                let da_semana = uso.semana.is_some_and(|s| s >= 0.99);
+                (if da_semana { uso.renova_semana } else { uso.renova_5h }).and_then(|r| u64::try_from(r).ok())
+            }
+            _ => None,
+        }?;
+        (renova > agora()).then_some(renova + FOLGA_DA_VOLTA)
+    }
+
+    /// O plano em que o bot roda bateu o limite: o chat passa para a próxima reserva da lista
+    /// dele e o mesmo turno roda de novo (ideia do OpenBot: várias reservas em ordem, e a volta
+    /// na hora em que o plano renova). Diz se passou.
     pub(super) fn passar_para_a_reserva(&mut self, chat_id: &str, erro: &str, cx: &mut Context<Self>) -> bool {
         let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return false;
         };
-        let Some((id, nome, reserva)) = self.bot_do_chat(&chat).and_then(|b| b.reserva.clone().map(|r| (b.id.clone(), b.nome.clone(), r))) else {
-            return false;
-        };
-        if !erro_de_limite(erro) || (chat.agente == reserva.agente && chat.modelo == reserva.modelo) {
+        if !erro_de_limite(erro) {
             return false;
         }
+        let Some((id, nome, reserva, ja_estava)) = self.bot_do_chat(&chat).and_then(|b| {
+            let n = b.proxima_reserva(chat.agente, chat.modelo.as_deref())?;
+            Some((b.id.clone(), b.nome.clone(), b.reservas[n].clone(), b.na_reserva_desde.is_some()))
+        }) else {
+            return false;
+        };
+        // A hora de voltar é a do plano do agente DELE: de uma reserva para a outra, ela fica.
+        let volta = (!ja_estava).then(|| self.volta_do_plano(&chat));
         self.execucao.insert(chat_id.to_string(), Execucao::Parado);
         if !self.definir_agente(chat_id, reserva.agente, reserva.modelo.clone(), cx) {
             return false;
         }
         if let Some(bot) = self.time.bots.iter_mut().find(|b| b.id == id) {
-            bot.na_reserva_desde = Some(agora());
+            if let Some(volta) = volta {
+                (bot.na_reserva_desde, bot.volta_em) = (Some(agora()), volta);
+            }
         }
         self.time_sujo = true;
         let para = match &reserva.modelo {

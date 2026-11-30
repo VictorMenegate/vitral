@@ -503,5 +503,11 @@
  "Passadas": "Runs",
  "Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.": "Each step gets what the previous one returned. In the request, {marca} becomes the result of step 1.",
  "Falhou na etapa {n}": "Failed at step {n}",
- "respondeu": "answered"
+ "respondeu": "answered",
+ "Não vou fazer": "I won't do it",
+ "{quem} pede você nesta página: {motivo}": "{quem} needs you on this page: {motivo}",
+ "Reservas": "Backups",
+ "Tirar a reserva": "Remove the backup",
+ "Quando o plano bate o limite, o bot passa para a próxima reserva da lista e repete o turno.": "When the plan hits its limit, the bot moves to the next backup in the list and runs the turn again.",
+ "Na reserva desde {hora}. Volta sozinho às {volta}.": "On backup since {hora}. Goes back on its own at {volta}."
 }

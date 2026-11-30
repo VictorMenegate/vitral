@@ -45,6 +45,10 @@ pub struct Bot {
     pub agente: Agente,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modelo: Option<String>,
+    /// Os modelos reserva, na ordem em que o bot passa por eles quando o plano bate o limite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reservas: Vec<Reserva>,
+    /// A reserva única das versões até 30/11/2026: ao abrir, vira a primeira de `reservas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserva: Option<Reserva>,
     /// Roda sem pedir permissão (dono: "pede permissão com opção"). Desligado, pede como um chat.
@@ -57,9 +61,44 @@ pub struct Bot {
     /// agente dele.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub na_reserva_desde: Option<u64>,
+    /// Quando o plano do agente dele renova, como o provedor informou ao recusar o turno: é a
+    /// hora de voltar da reserva. `None`: o provedor não disse, e vale a janela de 5 h.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volta_em: Option<u64>,
     /// Campos de uma versão mais nova: voltam para o arquivo como vieram.
     #[serde(flatten)]
     pub resto: Map<String, Value>,
+}
+
+/// Até quantos modelos reserva um bot tem.
+pub const RESERVAS_NO_MAXIMO: usize = 4;
+
+impl Bot {
+    /// A reserva única das versões de antes passa para a lista. Diz se mudou.
+    pub fn acertar_reservas(&mut self) -> bool {
+        let Some(antiga) = self.reserva.take() else {
+            return false;
+        };
+        if !self.reservas.contains(&antiga) {
+            self.reservas.insert(0, antiga);
+        }
+        true
+    }
+
+    /// Para qual reserva o bot passa quando o plano de onde ele está (`agente` e `modelo` do
+    /// chat) bate o limite: no agente dele, a primeira; já numa reserva, a seguinte da lista. Uma
+    /// reserva igual ao que acabou de bater o limite é pulada. `None`: acabaram.
+    pub fn proxima_reserva(&self, agente: Agente, modelo: Option<&str>) -> Option<usize> {
+        let igual = |r: &Reserva| r.agente == agente && r.modelo.as_deref() == modelo;
+        let depois = if self.na_reserva_desde.is_some() { self.reservas.iter().position(igual).map_or(0, |p| p + 1) } else { 0 };
+        self.reservas.iter().enumerate().skip(depois).find(|(_, r)| !igual(r)).map(|(n, _)| n)
+    }
+
+    /// Quando o bot que está na reserva volta ao agente dele: na hora que o provedor informou, ou
+    /// `janela` segundos depois de ter passado para ela.
+    pub fn volta_da_reserva(&self, janela: u64) -> Option<u64> {
+        self.na_reserva_desde.map(|desde| self.volta_em.unwrap_or(desde + janela))
+    }
 }
 
 /// Uma fala num canal. `de` vazio é você; senão, o nome de quem falou.
@@ -529,6 +568,32 @@ mod testes {
         }
         assert_eq!(fluxo.passadas.len(), PASSADAS_GUARDADAS);
         assert_eq!(fluxo.passadas.last().unwrap().comecou_em, 329);
+    }
+
+    #[test]
+    fn as_reservas_vao_em_ordem_e_a_volta_e_a_hora_do_provedor() {
+        let reserva = |agente, modelo: Option<&str>| Reserva { agente, modelo: modelo.map(str::to_string) };
+        let mut b = Bot { agente: Agente::Claude, reservas: vec![reserva(Agente::Codex, None), reserva(Agente::Claude, Some("haiku")), reserva(Agente::Codex, None)], ..Default::default() };
+        // No agente dele, a primeira; numa reserva, a seguinte; a repetida do que bateu é pulada.
+        assert_eq!(b.proxima_reserva(Agente::Claude, None), Some(0));
+        b.na_reserva_desde = Some(1000);
+        assert_eq!(b.proxima_reserva(Agente::Codex, None), Some(1));
+        assert_eq!(b.proxima_reserva(Agente::Claude, Some("haiku")), Some(2));
+        b.reservas.truncate(2);
+        assert_eq!(b.proxima_reserva(Agente::Claude, Some("haiku")), None);
+        // A reserva igual ao agente do bot não serve para o limite dele.
+        let so_ela = Bot { agente: Agente::Claude, reservas: vec![reserva(Agente::Claude, None)], ..Default::default() };
+        assert_eq!(so_ela.proxima_reserva(Agente::Claude, None), None);
+        // A volta: a hora que o provedor deu; sem ela, a janela.
+        assert_eq!(b.volta_da_reserva(5 * 3600), Some(1000 + 5 * 3600));
+        b.volta_em = Some(4321);
+        assert_eq!(b.volta_da_reserva(5 * 3600), Some(4321));
+        assert_eq!(Bot::default().volta_da_reserva(5 * 3600), None);
+        // O arquivo de antes, com uma reserva só.
+        let mut antigo: Bot = serde_json::from_str(r#"{"id":"b","nome":"B","reserva":{"agente":"codex","modelo":"gpt-5"}}"#).unwrap();
+        assert!(antigo.acertar_reservas() && !antigo.acertar_reservas());
+        assert_eq!((antigo.reserva.clone(), antigo.reservas.clone()), (None, vec![reserva(Agente::Codex, Some("gpt-5"))]));
+        assert!(!serde_json::to_string(&antigo).unwrap().contains("\"reserva\":"));
     }
 
     #[test]

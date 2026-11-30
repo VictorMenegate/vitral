@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -367,6 +367,17 @@ fn definicao(nome: &str) -> Option<Value> {
             json!({}),
             &[],
         ),
+        "navegador_pedir_ajuda" => ferramenta(
+            "navegador_pedir_ajuda",
+            "Pede ao usuário para assumir a página aberta na sua aba do navegador embutido e fazer o que só ele pode: \
+             digitar uma senha ou um código, resolver um CAPTCHA, confirmar um pagamento. O navegador abre na frente \
+             dele, e o que ele digita não passa por você. A chamada só volta quando ele diz que terminou (com a página \
+             como ficou) ou que não vai fazer. Nunca peça senha ou código pela conversa: use isto.",
+            json!({
+                "motivo": { "type": "string", "description": "o que ele precisa fazer na página, numa frase curta (\"entrar com a sua conta\", \"resolver o CAPTCHA\")" },
+            }),
+            &["motivo"],
+        ),
         _ => return None,
     })
 }
@@ -385,7 +396,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

@@ -503,5 +503,11 @@
  "Passadas": "Ejecuciones",
  "Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1.": "Cada etapa recibe lo que devolvió la anterior. En el pedido, {marca} se vuelve el resultado de la etapa 1.",
  "Falhou na etapa {n}": "Falló en la etapa {n}",
- "respondeu": "respondió"
+ "respondeu": "respondió",
+ "Não vou fazer": "No lo haré",
+ "{quem} pede você nesta página: {motivo}": "{quem} te necesita en esta página: {motivo}",
+ "Reservas": "Reservas",
+ "Tirar a reserva": "Quitar la reserva",
+ "Quando o plano bate o limite, o bot passa para a próxima reserva da lista e repete o turno.": "Cuando el plan llega al límite, el bot pasa a la siguiente reserva de la lista y repite el turno.",
+ "Na reserva desde {hora}. Volta sozinho às {volta}.": "En la reserva desde {hora}. Vuelve solo a las {volta}."
 }

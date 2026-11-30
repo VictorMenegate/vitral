@@ -19,7 +19,8 @@ mod importacao;
 mod conversas;
 mod ideias;
 mod bots;
-mod licenca;
+pub use bots::VOLTA_DA_RESERVA;
+pub mod licenca;
 mod agendadas;
 pub mod gasto;
 mod memoria;
@@ -482,6 +483,9 @@ pub struct Motor {
     pub janela_ativa: bool,
     /// A conversa que o clique numa notificação pediu para abrir; a Janela consome.
     pub pedido_de_abrir: Option<String>,
+    /// O chat que acabou de pedir para você assumir a página dele no navegador
+    /// (`navegador_pedir_ajuda`): a janela abre o navegador na aba dele.
+    pub ajuda_a_mostrar: Option<String>,
     /// Chats que começaram a rodar por pedido de OUTRO chat (`mensagem_para_chat`, `abrir_chat`):
     /// a Janela os põe numa aba de fundo (`Config.chat_chamado_abre_aba`).
     pub chats_trazidos: Vec<String>,
@@ -813,6 +817,7 @@ impl Motor {
             marcas_do_codex: HashMap::new(),
             janela_ativa: true,
             pedido_de_abrir: None,
+            ajuda_a_mostrar: None,
             chats_trazidos: Vec::new(),
             subconversa_do_mapa: None,
             avisos: Arc::default(),
@@ -6805,6 +6810,7 @@ fn texto_do_pedido(ferramenta: &str, entrada: &Value) -> String {
             let linha = comando.lines().next().unwrap_or_default().trim();
             format!("Precisa da sua permissão: Bash, $ {linha}")
         }
+        licenca::PEDIR_AJUDA => format!("Precisa de você no navegador: {}", entrada["motivo"].as_str().unwrap_or_default()),
         _ => {
             let resumo = claude::resumo_ferramenta(ferramenta, entrada);
             let detalhe = resumo.split_once(" · ").map(|(_, d)| d).unwrap_or_default();

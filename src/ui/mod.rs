@@ -1761,6 +1761,10 @@ impl Janela {
                 this.aplicar_abertura(abertura, window, cx);
                 window.activate_window();
             }
+            // Um chat espera você numa página (a senha, o CAPTCHA): o navegador vem para a frente.
+            if let Some(chat) = motor.update(cx, |m, _| m.ajuda_a_mostrar.take()) {
+                this.ver_pagina_do_chat(&chat, window, cx);
+            }
             // Os chats que outro chat pôs para trabalhar: uma aba de fundo, sem trocar o que está
             // à vista e sem trazer a janela para a frente.
             let trazidos = motor.update(cx, |m, _| std::mem::take(&mut m.chats_trazidos));

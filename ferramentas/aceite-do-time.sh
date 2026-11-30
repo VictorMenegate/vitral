@@ -15,6 +15,9 @@
 #   9. o aviso (pedir_ao_bot com espera_resposta false) é entregue sem deixar ninguém esperando;
 #  10. a sua fala sem @nome num canal com líder vai só para o líder (digitada na janela, com o
 #      wtype; sem ele, esta conferência é pulada).
+#  11. navegador_pedir_ajuda: sem página aberta é recusado; com uma página (servida daqui mesmo),
+#      o chat fica esperando você e o navegador vem para a frente (pulada sem navegador na
+#      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim).
 #
 # Uso: ferramentas/aceite-do-time.sh <binario do vitral>   (precisa do cage, do curl e do python3)
 # Sai com 0 se tudo passou. Leva um minuto e meio.
@@ -163,6 +166,28 @@ confere("o fluxo com um bot que não existe é recusado", bool(sem_bot) and sem_
 # 9: o aviso.
 aviso = texto(chamar(solto, "pedir_ao_bot", {"bot": "Conferente", "pedido": "Só para saber: saiu a versão.", "espera_resposta": False}, 10))
 confere("o aviso é entregue e nada volta", "Aviso entregue" in aviso, aviso)
+
+# 11: a ajuda no navegador. Fica por último: deixa o chat do Redator esperando você.
+sem_pagina = chamar(solto, "navegador_pedir_ajuda", {"motivo": "entrar com a sua conta"}, 10)
+confere("pedir ajuda sem página aberta é recusado", bool(sem_pagina) and sem_pagina.get("isError") is True and "navegador_abrir" in texto(sem_pagina), sem_pagina)
+import http.server, socketserver, threading
+open(t + "/loja/index.html", "w").write("<title>Entrar</title><h1>Entrar na loja</h1><input type='password' placeholder='Senha'><button>Entrar</button>")
+class Quieto(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k): super().__init__(*a, directory=t + "/loja", **k)
+    def log_message(self, *a): pass
+servidor = socketserver.TCPServer(("127.0.0.1", 0), Quieto)
+threading.Thread(target=servidor.serve_forever, daemon=True).start()
+abriu = chamar(solto, "navegador_abrir", {"url": f"http://localhost:{servidor.server_address[1]}/"}, 100)
+if abriu and not abriu.get("isError") and "Entrar na loja" in texto(abriu):
+    parado = chamar(solto, "navegador_pedir_ajuda", {"motivo": "digitar a senha da loja"}, 6) is None
+    linha = next((l for l in texto(chamar(pergunta, "listar_chats", {}, 10)).splitlines() if solto in l), "")
+    confere("o chat que pede ajuda no navegador fica esperando você", parado and "esperando você" in linha, linha)
+    foto = os.environ.get("FOTO_DA_AJUDA")
+    if foto and shutil.which("grim"):
+        time.sleep(2)
+        subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
+else:
+    print("pulou o chat que pede ajuda no navegador fica esperando você (a página não abriu: " + texto(abriu)[:120] + ")")
 
 print()
 print("PASSOU" if not falhas else f"FALHOU: {len(falhas)} de {len(falhas)} conferências acima")

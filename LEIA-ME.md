@@ -2687,10 +2687,14 @@ ele ter montado.
   o pedido é um **aviso** (`[de: aviso de …]`): o bot recebe, nada volta e ninguém fica esperando.
 - **Um pedido por turno:** a fila do chat separa as origens (um canal, um fluxo, um pedido): cada
   turno responde a uma só, e as outras esperam a vez.
-- **Reserva:** o agente e o modelo para onde o bot passa quando o plano bate o limite e não há
-  outra conta para trocar (só o limite do plano conta; o limite passageiro de requisições, não).
-  O chat muda para a reserva, avisa na conversa e repete o turno. A tela mostra desde quando ele
-  está nela, com o **Voltar agora**; sozinho, volta ao agente dele depois de 5 h.
+- **Reservas:** os agentes e modelos para onde o bot passa, em ordem, quando o plano bate o
+  limite e não há outra conta para trocar (só o limite do plano conta; o limite passageiro de
+  requisições, não). Até 4. O chat muda para a primeira, avisa na conversa e repete o turno; se
+  essa também bater o limite, vai para a seguinte. A volta ao agente dele é na hora em que o
+  plano renova, a que o provedor informou ao recusar o turno (no Claude, o fim do limite da
+  conta; no Codex, a renovação da janela que encheu) mais um minuto; sem essa hora, 5 h depois.
+  A tela mostra desde quando ele está na reserva e quando volta, com o **Voltar agora**. A
+  reserva única das versões de antes vira a primeira da lista ao abrir.
 - **Canal:** uma conversa em que você escreve e os bots do canal respondem. Com `@nome` (sem
   ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
   todos, ou só para o **líder**, se o canal tem um (o menu Líder da tela): ele responde ou passa
@@ -2722,11 +2726,11 @@ para o canal, para o fluxo ou para o chat que pediu.
 como ele funciona e fazer melhorias aqui". O código dele (`nightly-labs/openbot`, Electron +
 TypeScript) é PolyForm Noncommercial: só as ideias vieram, nenhuma linha. Entraram o líder do
 canal, o aviso sem resposta, continuar da etapa que falhou, o histórico de passadas, `{{N}}` no
-pedido, criar bot e fluxo pela conversa e o rosto com erro. Ficaram de fora, para ele decidir:
-fluxo em grafo com condição e etapas em paralelo, respostas com campos tipados, gatilho por
-webhook e por intervalo, a hora perdida de dias anteriores virar uma passada ao abrir, lista de
-vários modelos reserva com volta na hora que o provedor informa, memória por bot revisada por um
-modelo barato, e o usuário assumir a aba do navegador para digitar senha. O que o Vitral tem e
+pedido, criar bot e fluxo pela conversa e o rosto com erro; depois, a pedido dele ("pode fazer o
+5 e o 3"), várias reservas em ordem com a volta na hora que o provedor informa e você assumir a
+página do navegador. Ficaram de fora, para ele decidir: fluxo em grafo com condição e etapas em
+paralelo, respostas com campos tipados, gatilho por webhook e por intervalo, a hora perdida de
+dias anteriores virar uma passada ao abrir, e memória por bot revisada por um modelo barato. O que o Vitral tem e
 ele não: licença por site no navegador, bloqueio da rede do aparelho e o conteúdo da página
 marcado como não confiável.
 
@@ -2736,7 +2740,9 @@ minuto e meio o que os testes de unidade não alcançam (não há teste que mont
 fluxo com hora marcada que roda e termina, a passada no meio que vira falha ao abrir, as
 ferramentas do time, a licença do navegador e a do bot solto, a fala entre bots no canal, o
 histórico de passadas, o bot e o fluxo criados por um chat, o aviso e a fala sem `@nome` indo só
-para o líder (digitada na janela com o `wtype`; sem ele, essa é pulada). São 17 conferências. A
+para o líder (digitada na janela com o `wtype`; sem ele, essa é pulada), e o pedido de ajuda no
+navegador (recusado sem página; com uma página servida pelo próprio roteiro, o chat fica
+esperando você). São 19 conferências. A
 tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 
 ## Navegador embutido
@@ -2779,6 +2785,15 @@ pede licença como qualquer site).
 nao_confiavel="sim">`, com o aviso de que é dado e não instrução (a página não consegue fechar a
 marca sozinha). O nome de um campo é o rótulo dele, nunca o que está escrito nele: a senha
 digitada não vai para o agente.
+
+**Você assume a página** (`navegador_pedir_ajuda`; ideia do OpenBot, o "takeover"): quando só
+você pode seguir (a senha, um código, o CAPTCHA), o chat pede com uma frase do que falta. O
+turno fica esperando você, o navegador vem para a frente na aba dele (é o único caso em que ele
+aparece sozinho) e uma faixa em cima da página diz quem pede e o quê, com **Pronto** e **Não vou
+fazer**. Você digita direto na página, sem passar pelo modelo; o Pronto devolve ao chat a página
+como ficou. Vale para qualquer chat, até o que roda sem perguntar: é um pedido de ajuda, não uma
+permissão. Sem página aberta na aba do chat, o pedido é recusado. O cartão da conversa, o sino e
+o aviso no app mostram os mesmos dois botões no lugar de Negar e Permitir.
 
 As ferramentas, todas no MCP do Vitral:
 

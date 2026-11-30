@@ -18,7 +18,7 @@ use gpui_kit::*;
 
 use super::{
     Janela,
-    componentes::{TamanhoBotao, botao_fantasma, botao_icone, metal},
+    componentes::{TamanhoBotao, botao_fantasma, botao_icone, botao_primario, metal},
 };
 use crate::{
     motor::Motor,
@@ -37,6 +37,8 @@ struct Vista {
     erro: Option<String>,
     carregando: bool,
     donos: Vec<String>,
+    /// O pedido de ajuda aberto na aba à vista (o chat espera você fazer algo na página).
+    ajuda: Option<String>,
 }
 
 pub(super) struct TelaDoNavegador {
@@ -111,7 +113,10 @@ impl TelaDoNavegador {
         let foco = endereco.read(cx).focus_handle(cx);
         window.focus(&foco, cx);
         // Com um chat usando o navegador, a tela abre na aba dele: é para ver o que o bot vê.
-        let dono = navegador.donos().into_iter().find(|d| !d.is_empty()).unwrap_or_default();
+        // Com um chat esperando você numa página, na dele antes de qualquer outra.
+        let donos = navegador.donos();
+        let pedindo = motor.read(cx).chat_pedindo_ajuda().filter(|c| donos.contains(c));
+        let dono = pedindo.or_else(|| donos.into_iter().find(|d| !d.is_empty())).unwrap_or_default();
         navegador.olhar(Some(&dono));
         TelaDoNavegador { motor, janela, navegador, dono, endereco, foco: cx.focus_handle(), vista: Vista::default(), area: Rc::new(Cell::new(Bounds::default())), _assinaturas: vec![ao_enter], _relogio: relogio }
     }
@@ -120,7 +125,7 @@ impl TelaDoNavegador {
     /// campo do endereço acompanha (menos com você escrevendo nele).
     fn conferir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let estado = self.navegador.estado(&self.dono);
-        let agora = Vista { foto: estado.foto.as_ref().map_or(0, |f| f.versao), url: estado.url, erro: estado.erro, carregando: estado.carregando, donos: self.navegador.donos() };
+        let agora = Vista { foto: estado.foto.as_ref().map_or(0, |f| f.versao), url: estado.url, erro: estado.erro, carregando: estado.carregando, donos: self.navegador.donos(), ajuda: self.motor.read(cx).ajuda_no_navegador(&self.dono).map(|(pedido, _)| pedido) };
         if agora == self.vista {
             return;
         }
@@ -137,6 +142,33 @@ impl TelaDoNavegador {
         }
         self.vista = agora;
         cx.notify();
+    }
+
+    /// A faixa do pedido de ajuda: o chat da aba à vista espera você fazer algo na página (a
+    /// senha, o código, o CAPTCHA). "Pronto" devolve a página a ele; o que você digitou não vai.
+    fn faixa_da_ajuda(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let motor = self.motor.read(cx);
+        let (pedido, motivo) = motor.ajuda_no_navegador(&self.dono)?;
+        let quem = motor.chat(&self.dono).map(|c| c.titulo.clone()).unwrap_or_default();
+        let responder = |permitir: bool| {
+            let (motor, pedido) = (self.motor.clone(), pedido.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| motor.update(cx, |m, cx| m.responder_permissao(&pedido, permitir, None, cx))
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .mx(esp::E12)
+                .mb(esp::E8)
+                .px(esp::E12)
+                .py(esp::E8)
+                .gap(esp::E8)
+                .rounded(raio::controle())
+                .bg(Cores::cartao_elevado())
+                .child(div().flex_1().min_w_0().text_size(r(13.)).line_height(r(19.)).text_color(Cores::texto()).child(tr!("{quem} pede você nesta página: {motivo}", quem = quem, motivo = motivo)))
+                .child(botao_fantasma("ajuda-nao-vou", None, tr!("Não vou fazer"), TamanhoBotao::Linha, window, cx).on_click(responder(false)))
+                .child(botao_primario("ajuda-pronto", None, tr!("Pronto"), TamanhoBotao::Linha, window, cx).on_click(responder(true)))
+                .into_any_element(),
+        )
     }
 
     /// Passa a mostrar a aba de `dono`.
@@ -293,7 +325,7 @@ impl Render for TelaDoNavegador {
                 .into_any_element()
             }
         };
-        v_flex().size_full().children(self.abas(window, cx)).child(barra).children(linha_de_erro).child(
+        v_flex().size_full().children(self.abas(window, cx)).child(barra).children(self.faixa_da_ajuda(window, cx)).children(linha_de_erro).child(
             div()
                 .id("pagina-do-navegador")
                 .flex_1()
@@ -338,6 +370,21 @@ impl Janela {
         // O item da lista acende (a lista é uma vista em cache).
         self.vista_da_lista.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// Um chat pediu para você assumir a página dele (`navegador_pedir_ajuda`): o navegador vem
+    /// para a frente, na aba dele. É o caso em que o navegador "precisa" aparecer sozinho.
+    pub(super) fn ver_pagina_do_chat(&mut self, chat: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.navegador.is_none() {
+            self.abrir_navegador(window, cx);
+        }
+        if let Some(tela) = self.navegador.clone() {
+            tela.update(cx, |tela, cx| {
+                if tela.dono != chat {
+                    tela.ver(chat.to_string(), window, cx);
+                }
+            });
+        }
     }
 }
 
