@@ -1,79 +1,115 @@
-# Vitral
+# Vitral: an open-source ADE for AI coding agents
 
-> Português: [README.pt-BR.md](README.pt-BR.md) · Manual in Portuguese: [LEIA-ME.md](LEIA-ME.md)
+> Português: [README.pt-BR.md](README.pt-BR.md) · Manual: [English](docs/MANUAL.en.md), [Português](LEIA-ME.md)
 
-Several **Claude Code and Codex** chats open at the same time, side by side, each one working
-directly in a folder on your computer. One list with every chat, what is waiting for you at the
-top, and the conversations in panes and tabs.
+**Vitral is an ADE, an Agentic Development Environment.** It is a desktop app built around AI
+coding agents instead of around a text editor: the agents write the code, and you direct, review
+and approve. Run many agents at the same time, side by side, each one working directly in a folder
+on your computer. See every command and every edit they make. Put together a team of bots that hand
+work to each other, run multi-step workflows, let agents use a built-in browser, and talk instead of
+typing.
 
-Built in Rust with GPUI, the UI framework behind Zed. Linux, with Windows in preview. MIT license.
+Free and open source (MIT). Linux and Windows. Interface in English, Portuguese and Spanish.
 
-> The app interface is currently in Portuguese only. Menu and button names are quoted as they appear
-> in the app, with the English meaning in parentheses.
+**Works with the coding agents you already use:** Claude Code, Codex CLI, Gemini (Antigravity CLI),
+GitHub Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi and Grok. Vitral uses each agent's own
+login and plan, so **there is no API key to paste**.
 
 ![The Vitral window: the chat list on the left, with what is waiting for you at the top, and an open conversation showing a plan, a code block and the message box](docs/imagens/conversa.png)
 
-## What it does
+## Why an ADE
 
-- **One chat list.** All chats in a single list, one row each: what needs you (permission, plan,
-  stop, error, new reply) and what is running on top, then pinned chats and the rest, newest first.
-  Ctrl+K searches titles, messages and folder names.
-- **Each chat works directly in a folder.** The agent runs in your folder, as in a terminal: no copy
-  and no merge step. "+" and Ctrl+N open a new chat right away in the working folder you picked on
-  first use (or in the folder of the open chat if none was picked). **Novo chat em outra pasta…**
-  (New chat in another folder) offers the folders that already have chats, any folder on your
-  computer, or **Sem pasta** (No folder), just to talk.
-- **Side by side.** Up to 4 conversations in panes, each pane with tabs. Drag a conversation from the
-  list, or a tab, to the middle of a pane (it becomes a tab) or to the edge (it opens beside).
-- **Your Claude Code conversations come in.** Sessions from the VS Code extension and the terminal
-  become chats, with their history, in their own folder. The original conversation stays as it is
-  and can continue in VS Code: Vitral continues on a copy.
-- **Claude and Codex in the same chat.** Pick the other agent's model, or start a message with
-  `@codex` or `@claude`, and the conversation moves to it with what was already said. With **Os dois
-  em toda mensagem** (Both on every message), one answers and the other reviews. Each uses its own
-  login and plan.
-- **You see what the agent does.** A turn collapses into one line ("Trabalhou 6 min · 13 comandos ·
-  editou carrinho.py", meaning worked 6 min, 13 commands, edited carrinho.py) that opens the full
-  trail. Subagents show their tools, tokens and time. The agent's task list ("2/5") and the commands
-  it left running in the background sit on the turn line; a click there stops the command.
-- **Review and undo.** The **Este chat** (This chat) panel shows what the chat edited and, under
-  **Na pasta** (In the folder), everything git sees changed since the last commit, with the diff in
-  the file itself and an **Desfazer** (Undo) per file. On one of your messages, **voltar os arquivos**
-  (restore the files) puts back what Claude changed since then. When two chats edit the same file,
-  the conversation warns you.
-- **Permissions in plain sight.** Each permission request becomes a card with the full command.
-  Anything with a risky part (`rm -rf`, `sudo`, `| sh`) asks you to hold the button before allowing.
-- **Plan limits do not stop the work.** At an account's limit, **Continuar na outra** (Continue on
-  the other one) switches the chat's account and repeats the turn; **Às 14:20** (At 14:20) repeats
-  the turn by itself when the limit resets.
-- **Suggested next message.** After each reply, the box suggests what to send next; Tab accepts it.
-- **Nothing is lost on a crash.** If Vitral closes or the PC shuts down, what was running stays
-  paused with **Retomar** (Resume), and conversations come back as they were. While a chat is
-  working, the computer does not suspend.
-- **Team memory.** Connect an ai-memory server with its address and your key, on first use or later
-  in Configurações (Settings). Agents share what they learn, and you can search and read the pages
-  inside Vitral. You do not need to install ai-memory on your computer.
+An IDE is made for a person who writes code. An ADE is made for agents that write code while you
+supervise. The unit of work stops being the file and becomes the conversation with an agent, and
+what you need changes with it: one place for every agent session, what is waiting for you on top,
+permissions you can read before allowing, review and undo of what changed, plan limits that do not
+stop the work, and agents that can work together. That is what Vitral is.
+
+## Features
+
+### Many agents in parallel
+
+- **One list for every chat.** What needs you (a permission, a plan, a stop, an error, a new reply)
+  and what is running sit on top, then pinned chats, then the rest. Ctrl+K searches titles,
+  messages and folders.
+- **Each chat works directly in a folder.** The agent runs in your folder, as in a terminal: no
+  copy and no merge step. **New chat in another folder…** offers the folders that already have
+  chats, any folder on your computer, or **No folder**, just to talk.
+- **Side by side.** Up to 4 conversations in panes, each pane with tabs. Drag a chat to the middle
+  of a pane to make it a tab, or to the edge to open it beside.
+- **Switch agents mid-conversation.** Pick another agent's model and the chat moves to it with what
+  was already said. A second agent can review every edit automatically.
+- **Bring your history.** Claude Code sessions from the terminal and the VS Code extension become
+  chats, with their history, in their own folder.
+
+### See and control what agents do
+
+- **The whole trail of each turn.** A turn folds into one line ("Worked 6 min · 13 commands · edited
+  cart.py") that opens every command, edit and subagent, with tokens and time.
+- **Permissions in plain sight.** Each request is a card with the full command. Anything risky
+  (`rm -rf`, `sudo`, `| sh`) asks you to hold the button before allowing.
+- **Review and undo.** The **This chat** panel shows what the chat edited and, under **In the
+  folder**, everything git sees changed, with the diff and an **Undo** per file. **Restore files**
+  on one of your messages puts back what the agent changed since then.
+- **Plan limits do not stop the work.** At an account's limit, the chat continues on another
+  account, or repeats the turn by itself when the limit resets.
+
+### Bots, channels and workflows
+
+- **Bots.** Each bot has a name, instructions, an AI model, a folder, its own memory and a face that
+  shows whether it is working, waiting for you or stuck. A bot can ask another for help and wait
+  for the answer, or create new bots and workflows when you ask.
+- **Backup models.** When a bot's plan hits its limit, it moves to the next AI on its list and goes
+  back by itself when the plan resets.
+- **Channels.** A conversation with several bots: `@name` talks to one; without a name, the
+  channel's lead answers or hands the work to a teammate.
+- **Workflows.** Steps in sequence, each one done by a bot, with your approval before a step,
+  steps that run together, conditions, typed fields the answer must return, a time of day or an
+  interval, and a command line trigger: `vitral --fluxo "Report" "order 42"`. A run that failed
+  continues from the step where it stopped, and the history keeps the last runs.
+
+### A browser for agents
+
+Agents open pages, read them, click and fill forms in a browser inside Vitral, and you watch it
+happen. Each site asks your permission, addresses on your own machine's network never open, and
+what a page says reaches the agent marked as third-party text. When only you can go on (a password,
+a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes
+through the model. It needs a Chromium-based browser installed (Chrome, Chromium, Edge, Brave or
+Helium); on Linux, Vitral talks to it through a private pipe, with no port open.
+
+### Voice
+
+Click the microphone and talk: the text appears in the message box while you speak, transcribed on
+your own computer, so the audio never leaves it. The speech model (670 MB) downloads the first time.
+
+### And also
+
+- **Nothing is lost on a crash.** If Vitral closes or the computer shuts down, what was running
+  stays paused with **Resume**. While a chat is working, the computer does not suspend.
+- **Suggested next message.** After each reply the box suggests what to send next; Tab accepts it.
+- **Ideas board** (Ctrl+I) for what to do later.
+- **Team memory.** Connect a shared memory server and agents share what they learn; you search and
+  read it inside Vitral.
 
 ### A new chat in any folder
 
-![The "Novo chat · Em qual pasta?" palette: folders that already have chats, with the path under the name, Outra pasta… and Sem pasta](docs/imagens/novo-chat-em-outra-pasta.png)
+![The new chat palette: the folders that already have chats, with the path under each name, plus another folder and no folder](docs/imagens/novo-chat-em-outra-pasta.png)
 
 ### Finding what was said
 
-Ctrl+F searches inside the conversation, with a counter, F3 to move between matches and amber
-highlights, ignoring accents and case.
+Ctrl+F searches inside the conversation, with a counter, F3 to move between matches and the matches
+highlighted, ignoring accents and case.
 
-![Search inside the conversation: the field with "cupom", the counter "1 de 40" and the matches highlighted in amber along the conversation](docs/imagens/busca-na-conversa.png)
+![Search inside the conversation: the field with a search term, the match counter and the matches highlighted along the conversation](docs/imagens/busca-na-conversa.png)
 
 ## Install
 
 ### What you need first
 
-- **Claude Code or Codex CLI** installed and logged in. Vitral uses the login the agent itself
-  keeps: **it does not ask for a model API key**.
+- **At least one coding agent** installed and logged in (any of the ones above). Vitral offers to
+  install Codex and Gemini for you.
 - **Git.**
-- An **agent plan** that can handle several chats at once. For Claude, Vitral shows the 5-hour and
-  weekly usage rings.
+- A **plan** that handles several chats at once. Vitral shows the usage of each plan.
 - Anything missing shows up as a warning in the window.
 
 ### Linux (x86_64)
@@ -91,16 +127,12 @@ folder:
 - the desktop entry, icons and the `vitral` command in `~/.local/bin` (if that folder exists);
 - data in `~/.local/share/vitral` and preferences in `~/.config/vitral`.
 
-Needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40 and later). A prerelease, which "latest" does not
-show, is installed with the `instalar.sh` from its own release.
+Needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40 and later).
 
-**Updates are automatic.** When installed this way, Vitral looks for a new version on GitHub, checks
-the signature, downloads and installs it in the background, and notifies you once: "Versão X pronta
-· Reiniciar" (Version X ready, Restart). It **never restarts by itself**, and asks first if
-conversations are working. In **Configurações › Atualizações** (Settings, Updates) you can choose
-Automáticas, Só avisar or Desligadas (Automatic, Notify only, Off), check right now and read the
-release notes. If the new version fails to open twice, the third attempt rolls back to the previous
-one and tells you.
+**Updates are automatic.** Vitral looks for a new version, checks its signature, installs it in the
+background and tells you once: "Version X ready · Restart". It **never restarts by itself**, and asks
+first if chats are working. In **Settings › Updates** you choose Automatic, Notify only or Off. If a
+new version fails to open twice, the next attempt goes back to the previous one and tells you.
 
 ### Windows 10 (1809) and 11, x64
 
@@ -109,24 +141,20 @@ Download `vitral-<version>-windows-x86_64-instalador.exe` from the
 per user, **no administrator needed**.
 
 - **SmartScreen warns the first time.** The installer has no paid code-signing certificate, so
-  Windows shows the SmartScreen screen: **Mais informações › Executar assim mesmo** (More info, Run
-  anyway). The real check is the SHA-256 and the minisign signature, below.
+  Windows shows SmartScreen: **More info › Run anyway**. The real check is the SHA-256 and the
+  minisign signature, below.
 - The app goes to `%LOCALAPPDATA%\Programs\Vitral` with a Start menu shortcut; data in
-  `%LOCALAPPDATA%\vitral` and configuration in `%APPDATA%\vitral`. Uninstalling (in Installed apps)
-  removes only the program: data and configuration stay.
-- Besides Claude Code, you need **Git for Windows**: Claude Code runs its commands in its Git Bash.
-  Claude Code should be the native one (`irm https://claude.ai/install.ps1 | iex`, with
-  `claude.exe` in `%USERPROFILE%\.local\bin`).
-- **Automatic updates work from 0.3.0.** If you installed 0.3.0-rc.6, move to the next one with its
-  installer, once; from then on it works as on Linux.
-- There is also a **portable** `.zip`: run `vitral.exe` directly. It only notifies about new
-  versions, with **Baixar** (Download), which opens the release page.
+  `%LOCALAPPDATA%\vitral` and configuration in `%APPDATA%\vitral`. Uninstalling removes only the
+  program: data and configuration stay.
+- You also need **Git for Windows**: Claude Code runs its commands in its Git Bash.
+- There is a **portable** `.zip` too: run `vitral.exe` directly. It only tells you about new
+  versions, with **Download**, which opens the release page.
 
 ## Verify what you downloaded
 
 Every release file is listed in `SHA256SUMS`, which is signed with **minisign** (Ed25519). The public
-key is [`pacote/vitral.pub`](pacote/vitral.pub) in this repository, the same one embedded in the app
-that checks every automatic update.
+key is [`pacote/vitral.pub`](pacote/vitral.pub), the same one built into the app to check every
+automatic update.
 
 ```sh
 # in the folder where you downloaded the release files
@@ -134,8 +162,7 @@ minisign -Vm SHA256SUMS -P RWTYL8CpwbDBQDlQSSec/5qzypGrJ8CnO/aKN6XDMIuKEQajo8Zmy
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-With the repository cloned, `minisign -Vm SHA256SUMS -p pacote/vitral.pub` uses the key file instead
-of pasting its text. `vitral-versao.json` (the manifest the updater reads) has its own signature,
+`vitral-versao.json` (the manifest the updater reads) has its own signature,
 `vitral-versao.json.minisig`.
 
 ## How it works
@@ -143,80 +170,70 @@ of pasting its text. `vitral-versao.json` (the manifest the updater reads) has i
 ```
 you
  │
- ├─ chat "Cupom no carrinho" ─── directly in ~/Projetos/loja
- ├─ chat "Rodapé novo"       ─── directly in ~/Projetos/site
- ├─ chat "Ideias"            ─── Sem pasta (an empty folder just for it)
+ ├─ chat "Coupon in the cart" ─── directly in ~/Projects/shop
+ ├─ chat "New footer"         ─── directly in ~/Projects/site
+ ├─ bot  "Reviewer"           ─── in ~/Projects/shop, asked by the other chats
  └─ ...
 ```
 
-- **One chat, one folder.** Each chat runs the agent directly in its folder, with that folder's
-  session: what it changes is in your folder right away, as in a terminal. Permission mode, model,
-  effort and account are chosen per chat, in the message box.
-- **Chats that talk to each other.** A chat can open another in the same folder or message another
-  chat (through Vitral's local MCP server). After 6 automatic messages in a row between two chats
-  with you not in between, Vitral holds the next one and waits for you.
-- **Your data stays with you.** Conversations and state live in `~/.local/share/vitral`, written in
-  a way that survives power loss. The agent is the one calling the model, with its own login. With
-  team memory on, the recorded lessons go to the server you chose.
+- **One chat, one folder.** Each chat runs its agent directly in its folder: what it changes is in
+  your folder right away. Permission mode, model, effort and account are chosen per chat.
+- **Chats that talk to each other.** A chat can message another, open a new one or ask a bot.
+  After 6 automatic messages in a row between the same two chats, Vitral waits for you.
+- **Your data stays with you.** Conversations live on your computer, written in a way that survives
+  power loss. The agent calls its own model with its own login; voice is transcribed locally.
+
+## Questions
+
+**Is there a desktop app for Claude Code, Codex and the other coding agents?**
+Yes: Vitral runs them in one window, many at once, with their own logins.
+
+**Can I run several AI coding agents in parallel on the same project?**
+Yes. Each chat works in its folder, and the conversation warns you when two chats edit the same file.
+
+**Does it need an API key?**
+No. It uses the login and the plan of each agent you already have.
+
+**Does my code or my voice go anywhere new?**
+No. Code goes only where your agent already sends it, and voice is transcribed on your computer.
 
 ## What Vitral is not
 
-- **Not for several people on one machine.** It is one Vitral per user: opening it again hands the
-  request to the one already open instead of opening another window.
-- **Built for Linux.** Windows arrived in 0.3.0, is still new and lacks some things (extra Claude
-  accounts, for example).
-- **It uses the agent's plan.** Vitral has no model of its own: it uses the Claude Code or Codex
-  login and spends that plan. Several chats at once spend more.
-- **It does not run with the app closed.** There is no background service: closing the window leaves
-  whatever was working paused, with Retomar on the next launch.
-- **The look was made for GNOME on Wayland** (the metal, animations that follow GNOME's, the
-  notifications). Elsewhere it should work, but that is not where it is measured.
-- **Not an editor.** Vitral organizes conversations; the chosen agent writes the code.
+- **Not an editor.** Vitral organizes and supervises agents; the agents write the code.
+- **Not a model.** It has no AI of its own: it uses your agents' plans, and several chats at once
+  spend more of them.
+- **Not a server.** There is no background service: closing the window leaves what was working
+  paused, with **Resume** on the next launch, and workflows on a schedule run while Vitral is open.
+- **One per user.** Opening it again hands the request to the window that is already open.
 
 ## Building from source
 
 ```sh
 git clone https://github.com/VictorMenegate/vitral.git
 cd vitral
-cargo build                     # rust-toolchain.toml pins Rust to 1.99.1
-cargo test                      # engine, processes, data, migration, import, updates,
-                                # UI and the Windows launcher
+cargo build                     # rust-toolchain.toml pins the Rust version
+cargo test
 ./target/debug/vitral           # opens the app
-./target/debug/vitral --vitrine # the visual language components, no folder and no engine
 ./target/debug/vitral --versao  # version, channel and commit, no window
 ```
 
 On Fedora, build dependencies: `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel
-vulkan-loader-devel fontconfig-devel freetype-devel libxcb-devel`. On Ubuntu 24.04 (as in CI):
+vulkan-loader-devel fontconfig-devel freetype-devel libxcb-devel`. On Ubuntu 24.04:
 `pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libx11-dev
 libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev`.
 
-**Visual test bench.** It runs Vitral in a headless GNOME Shell (without touching your session, your
-dconf or your data), follows a script of clicks and keys, and takes screenshots:
-
-```sh
-ferramentas/bancada.sh ferramentas/roteiros/4c-antes.txt prints/ ./target/debug/vitral
-```
-
-`CLAUDE_FALSO=1` swaps `claude` for a fake one that does not call the API, and `RAIZ_SINTETICA=1`
-generates a demo folder. The images in this README came from there. The header of
-`ferramentas/bancada.sh` explains the rest.
+`CLAUDE_FALSO=1` swaps the agent for a fake one that does not call any model, for testing, and
+`ferramentas/aceite-do-time.sh <binary>` runs the end-to-end check of bots, channels, workflows and
+the browser.
 
 ## More documentation
 
 - **[Manual](docs/MANUAL.en.md)** (English translation of [LEIA-ME.md](LEIA-ME.md)): how each part
   works, what has been decided, and the gotchas.
-- **[CHANGELOG.md](CHANGELOG.md)**: the latest versions in English. The full history is in
-  [NOVIDADES.md](NOVIDADES.md) (Portuguese).
+- **[NOVIDADES.md](NOVIDADES.md)**: what changed in each version (Portuguese); the release notes
+  on GitHub carry the same text.
 
-## License and credits
+## License
 
-Vitral is MIT: see [LICENSE](LICENSE).
-
-- **[GPUI](https://github.com/zed-industries/zed)**, Zed's UI framework (Apache-2.0).
-- **[GPUI Kit](https://github.com/longbridge/gpui-component)**, the desktop components
-  (Apache-2.0). Lives in `vendor/gpui-component` with few changes, all marked "Vitral:" in the code.
-- **[Lucide](https://lucide.dev)**, the icons (ISC).
-- **[Inter](https://github.com/rsms/inter)** and
-  **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)**, the fonts, embedded in the app
-  unmodified under the SIL Open Font License 1.1 ([`assets/fontes/OFL.txt`](assets/fontes/OFL.txt)).
+Vitral is MIT: see [LICENSE](LICENSE). Bundled third-party code and fonts keep their own licenses,
+next to them in the repository (`vendor/`, `assets/fontes/OFL.txt`).

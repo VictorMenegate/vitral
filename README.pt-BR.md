@@ -1,74 +1,117 @@
-# Vitral
+# Vitral: uma ADE de código aberto para agentes de IA que programam
 
-> English: [README.md](README.md)
+> English: [README.md](README.md) · Manual: [Português](LEIA-ME.md), [English](docs/MANUAL.en.md)
 
-Vários chats do **Claude Code e do Codex** abertos ao mesmo tempo, lado a lado, cada um trabalhando
-direto numa pasta do seu computador. Uma lista com todos os
-chats, o que espera você em cima, e as conversas em painéis e abas.
+**O Vitral é uma ADE, um Ambiente de Desenvolvimento Agêntico** (Agentic Development Environment).
+É um app de desktop feito em volta dos agentes de IA que programam, e não em volta de um editor de
+texto: os agentes escrevem o código, e você dirige, revisa e aprova. Rode vários agentes ao mesmo
+tempo, lado a lado, cada um trabalhando direto numa pasta do seu computador. Veja cada comando e
+cada edição que eles fazem. Monte um time de bots que passam trabalho um para o outro, rode fluxos
+de várias etapas, deixe os agentes usarem um navegador embutido e fale em vez de digitar.
 
-Feito em Rust com GPUI, o motor de interface do Zed. Linux, com o Windows em prévia. Licença MIT.
+Gratuito e de código aberto (MIT). Linux e Windows. Interface em português, inglês e espanhol.
+
+**Funciona com os agentes que você já usa:** Claude Code, Codex CLI, Gemini (Antigravity CLI),
+GitHub Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi e Grok. O Vitral usa o login e o plano
+de cada agente, então **não há chave de API para colar**.
 
 ![A janela do Vitral: a lista de chats à esquerda, com o que espera você em cima, e uma conversa aberta com o plano, um bloco de código e a caixa de mensagem](docs/imagens/conversa.png)
 
+## Por que uma ADE
+
+Uma IDE é feita para uma pessoa que escreve código. Uma ADE é feita para agentes que escrevem
+código enquanto você acompanha. A unidade de trabalho deixa de ser o arquivo e passa a ser a
+conversa com um agente, e o que você precisa muda junto: um lugar para todas as sessões dos
+agentes, o que espera você em cima, permissões que dá para ler antes de permitir, revisar e
+desfazer o que mudou, limites do plano que não param o trabalho, e agentes que trabalham juntos. É
+isso que o Vitral é.
+
 ## O que ele faz
 
-- **Uma lista de chats.** Todos os chats numa lista só, uma linha cada: o que precisa de você
-  (permissão, plano, parada, erro, resposta nova) e o que está rodando em cima, depois as fixadas e
-  o resto, do mais recente ao mais antigo. Ctrl+K busca no título, nas mensagens e no nome da pasta.
-- **Cada chat direto numa pasta.** O agente roda na pasta, como no terminal: sem cópia e sem
-  passo de juntar. O "+" e o Ctrl+N abrem um chat novo na hora, na pasta de trabalho escolhida no
-  primeiro uso (ou na pasta do chat aberto, se não houver uma escolhida); **Novo chat
-  em outra pasta…** oferece as pastas que já têm chat, uma pasta qualquer do computador ou **Sem
-  pasta**, só para conversar.
-- **Lado a lado.** Até 4 conversas em painéis, cada painel com abas; arraste uma conversa da lista
-  ou uma aba para o meio de um painel (vira aba) ou para a borda (abre ao lado).
-- **As suas conversas do Claude Code entram.** As da extensão do VS Code e do terminal viram chats,
-  com o histórico, direto na pasta delas. A conversa original fica como está e pode seguir no VS
-  Code: o Vitral continua numa cópia dela.
-- **Claude e Codex no mesmo chat.** Escolha o modelo do outro agente ou comece a mensagem com
-  `@codex` ou `@claude`, e a conversa passa para ele com o que já foi dito. Com **Os dois em toda
-  mensagem**, um responde e o outro revisa. Cada um usa seu próprio login e plano.
-- **Você vê o que o agente faz.** O que ele fez num turno vira uma linha ("Trabalhou 6 min · 13
-  comandos · editou carrinho.py"), que abre a trilha inteira. Os subagentes mostram as ferramentas,
-  os tokens e o tempo de cada um. A lista de passos do agente ("2/5") e os comandos que ele deixou
-  rodando no fundo ficam na linha do turno; um clique ali interrompe o comando.
+### Vários agentes em paralelo
+
+- **Uma lista com todos os chats.** O que precisa de você (uma permissão, um plano, uma parada, um
+  erro, uma resposta nova) e o que está rodando ficam em cima, depois os fixados, depois o resto.
+  Ctrl+K busca nos títulos, nas mensagens e nas pastas.
+- **Cada chat mexe direto numa pasta.** O agente roda na sua pasta, como no terminal: sem cópia e
+  sem etapa de juntar. **Novo chat em outra pasta…** oferece as pastas que já têm chat, qualquer
+  pasta do computador ou **Sem pasta**, só para conversar.
+- **Lado a lado.** Até 4 conversas em painéis, cada painel com abas. Arraste um chat para o meio de
+  um painel para virar aba, ou para a borda para abrir ao lado.
+- **Troque de agente no meio da conversa.** Escolha o modelo de outro agente e o chat passa para
+  ele com o que já foi dito. Um segundo agente pode revisar cada edição sozinho.
+- **Traga o seu histórico.** As sessões do Claude Code do terminal e da extensão do VS Code viram
+  chats, com o histórico, na pasta delas.
+
+### Ver e controlar o que os agentes fazem
+
+- **A trilha inteira de cada turno.** Um turno dobra numa linha ("Trabalhou 6 min · 13 comandos ·
+  editou carrinho.py") que abre cada comando, edição e subagente, com tokens e tempo.
+- **Permissões à vista.** Cada pedido vira um cartão com o comando inteiro. O que tem parte
+  arriscada (`rm -rf`, `sudo`, `| sh`) pede para segurar o botão antes de permitir.
 - **Revisar e desfazer.** O painel **Este chat** mostra o que o chat editou e, em **Na pasta**, tudo
-  o que o git vê mudado desde o último commit, com o diff no próprio arquivo e um **Desfazer** por
-  arquivo. No balão de uma mensagem sua, **voltar os arquivos** devolve o que o Claude mudou desde
-  ela. Quando dois chats editam o mesmo arquivo, a conversa avisa.
-- **Permissões à vista.** Cada pedido de permissão vira um cartão com o comando inteiro; o que tem
-  um trecho arriscado (`rm -rf`, `sudo`, `| sh`) pede para segurar o botão antes de permitir.
-- **O limite do plano não para o trabalho.** No limite de uma conta, **Continuar na outra** troca a
-  conta do chat e repete o turno; **Às 14:20** repete o turno sozinho quando o limite volta.
-- **A próxima mensagem sugerida.** Depois de cada resposta, a caixa sugere o que mandar em seguida;
-  o Tab aceita.
-- **Nada se perde numa queda.** Se o Vitral fecha ou o PC desliga, o que estava rodando fica parado,
-  com **Retomar**, e as conversas voltam como estavam. Enquanto um chat trabalha, o computador não
-  suspende sozinho.
-- **Memória da equipe.** Conecte um servidor ai-memory com o endereço e sua chave, já no primeiro
-  uso ou depois nas Configurações. Os agentes compartilham aprendizados, e você pode buscar e ler
-  as páginas dentro do Vitral. Não precisa instalar o ai-memory no seu computador.
+  o que o git vê mudado, com o diff e um **Desfazer** por arquivo. **Voltar os arquivos**, numa
+  mensagem sua, põe de volta o que o agente mudou desde ela.
+- **O limite do plano não para o trabalho.** No limite de uma conta, o chat segue em outra conta,
+  ou repete o turno sozinho quando o limite renova.
+
+### Bots, canais e fluxos
+
+- **Bots.** Cada bot tem nome, instruções, a IA, uma pasta, uma memória própria e um rosto que
+  mostra se ele está trabalhando, esperando você ou travado. Um bot pede ajuda a outro e espera a
+  resposta, ou cria bots e fluxos novos quando você pede.
+- **IAs reserva.** Quando o plano de um bot bate o limite, ele passa para a próxima IA da lista e
+  volta sozinho quando o plano renova.
+- **Canais.** Uma conversa com vários bots: `@nome` fala com um; sem citar ninguém, o líder do canal
+  responde ou passa o trabalho a um colega.
+- **Fluxos.** Etapas em sequência, cada uma de um bot, com a sua aprovação antes de uma etapa,
+  etapas que rodam juntas, condições, campos que a resposta tem de trazer, hora marcada ou
+  intervalo, e um gatilho pela linha de comando: `vitral --fluxo "Relatório" "pedido 42"`. A
+  passada que falhou continua da etapa em que parou, e o histórico guarda as últimas.
+
+### Um navegador para os agentes
+
+Os agentes abrem páginas, leem, clicam e preenchem formulários num navegador dentro do Vitral, e
+você vê acontecer. Cada site pede a sua permissão, os endereços da rede do próprio aparelho nunca
+abrem, e o que a página diz chega ao agente marcado como texto de terceiros. Quando só você pode
+seguir (uma senha, um código, um CAPTCHA), o agente pede, o navegador vem para a frente, e o que
+você digita nunca passa pelo modelo. Precisa de um navegador da família Chromium instalado (Chrome,
+Chromium, Edge, Brave ou Helium); no Linux, o Vitral fala com ele por um cano privado, sem porta
+aberta.
+
+### Voz
+
+Clique no microfone e fale: o texto vai aparecendo na caixa enquanto você fala, transcrito no seu
+próprio computador, então o áudio não sai dele. O modelo de voz (670 MB) é baixado na primeira vez.
+
+### E mais
+
+- **Nada se perde numa queda.** Se o Vitral fechar ou o computador desligar, o que estava rodando
+  fica parado com **Retomar**. Com um chat trabalhando, o computador não suspende.
+- **Próxima mensagem sugerida.** Depois de cada resposta, a caixa sugere o que mandar; o Tab aceita.
+- **Quadro de ideias** (Ctrl+I) para o que fazer depois.
+- **Memória da equipe.** Ligue um servidor de memória compartilhada e os agentes dividem o que
+  aprendem; você busca e lê dentro do Vitral.
 
 ### Um chat novo em qualquer pasta
 
-![A paleta "Novo chat · Em qual pasta?": as pastas que já têm chat, com o caminho embaixo do nome, Outra pasta… e Sem pasta](docs/imagens/novo-chat-em-outra-pasta.png)
+![A paleta de chat novo: as pastas que já têm chat, com o caminho embaixo do nome, outra pasta e sem pasta](docs/imagens/novo-chat-em-outra-pasta.png)
 
-### Achar o que foi dito na conversa
+### Achar o que foi dito
 
-Ctrl+F procura dentro da conversa, com contador, F3 para andar e realce em âmbar, sem ligar para
-acento nem maiúscula.
+O Ctrl+F busca dentro da conversa, com o contador, o F3 para andar entre os achados e os achados
+destacados, sem ligar para acento e caixa.
 
-![A busca dentro da conversa: o campo com "cupom", o contador "1 de 40" e as ocorrências realçadas em âmbar ao longo da conversa](docs/imagens/busca-na-conversa.png)
+![A busca dentro da conversa: o campo com o termo, o contador de achados e os achados destacados ao longo da conversa](docs/imagens/busca-na-conversa.png)
 
 ## Instalar
 
 ### O que você precisa ter antes
 
-- **Claude Code ou Codex CLI** instalado e com a sessão iniciada. O Vitral usa o login que o
-  próprio agente guarda: **ele não pede chave de API do modelo**.
+- **Pelo menos um agente** instalado e com login feito (qualquer um dos de cima). O Vitral oferece
+  instalar o Codex e o Gemini para você.
 - **Git.**
-- Um **plano do agente escolhido** que aguente vários chats ao mesmo tempo. Para o Claude, o
-  Vitral mostra os anéis de uso de 5 h e da semana.
+- Um **plano** que aguente vários chats ao mesmo tempo. O Vitral mostra o uso de cada plano.
 - O que faltar aparece como aviso na janela.
 
 ### Linux (x86_64)
@@ -77,49 +120,42 @@ acento nem maiúscula.
 curl -fsSL https://github.com/VictorMenegate/vitral/releases/latest/download/instalar.sh | sh
 ```
 
-Não precisa de `sudo` e não precisa compilar. O script confere o `SHA256SUMS` (e a assinatura, se o
-`minisign` estiver instalado), baixa o pacote, testa se o binário abre e instala só na sua pasta:
+Sem `sudo` e sem compilar. O script confere o `SHA256SUMS` (e a assinatura, se o `minisign`
+estiver instalado), baixa o pacote, testa se o binário abre e instala só na sua pasta pessoal:
 
 - o app em `~/.local/share/vitral/app/<versão>/`, com os links `atual` e `anterior`;
-- o atalho no menu do sistema, os ícones e o comando `vitral` em `~/.local/bin` (se essa pasta
-  existir);
+- o atalho, os ícones e o comando `vitral` em `~/.local/bin` (se a pasta existir);
 - os dados em `~/.local/share/vitral` e as preferências em `~/.config/vitral`.
 
-Precisa de glibc 2.39 ou mais nova (Ubuntu 24.04, Fedora 40 em diante). Um pré-lançamento, que o
-"latest" não mostra, se instala pelo `instalar.sh` do release dele.
+Precisa da glibc 2.39 ou mais nova (Ubuntu 24.04, Fedora 40 e seguintes).
 
-**A atualização é automática.** Instalado assim, o Vitral procura versão nova no GitHub, confere a
-assinatura, baixa e instala em segundo plano, e avisa uma vez: "Versão X pronta · Reiniciar". Ele
-**nunca reinicia sozinho**, e com conversas trabalhando pergunta antes. Em **Configurações ›
-Atualizações** dá para escolher Automáticas, Só avisar ou Desligadas, procurar na hora e ver as
-novidades. Se a versão nova não abrir duas vezes, a terceira tentativa volta sozinha para a
-anterior e avisa.
+**As atualizações são automáticas.** O Vitral procura a versão nova, confere a assinatura, instala
+em segundo plano e avisa uma vez: "Versão X pronta · Reiniciar". Ele **nunca reinicia sozinho**, e
+pergunta antes se há chats trabalhando. Em **Configurações › Atualizações** você escolhe
+Automáticas, Só avisar ou Desligadas. Se a versão nova não abrir duas vezes, a próxima tentativa
+volta para a anterior e avisa.
 
 ### Windows 10 (1809) e 11, x64
 
 Baixe o `vitral-<versão>-windows-x86_64-instalador.exe` do
-[último release](https://github.com/VictorMenegate/vitral/releases/latest) e rode. A instalação é
-só para o seu usuário, **sem administrador**.
+[release mais recente](https://github.com/VictorMenegate/vitral/releases/latest) e rode. A
+instalação é por usuário, **sem administrador**.
 
-- **O SmartScreen avisa na primeira vez.** O instalador não tem certificado de assinatura pago, e
-  sem ele o Windows põe a tela do SmartScreen na frente: **Mais informações › Executar assim
-  mesmo**. Quem confere de verdade é o SHA-256 e a assinatura minisign, logo abaixo.
-- O app fica em `%LOCALAPPDATA%\Programs\Vitral`, com o atalho no Menu Iniciar; os dados em
-  `%LOCALAPPDATA%\vitral` e a configuração em `%APPDATA%\vitral`. Desinstalar (em Aplicativos
-  instalados) tira só o programa: os dados e a configuração ficam.
-- Além do Claude Code, precisa do **Git para Windows**: o Claude Code roda os comandos no Git Bash
-  dele. O Claude Code é o nativo
-  (`irm https://claude.ai/install.ps1 | iex`, o `claude.exe` em `%USERPROFILE%\.local\bin`).
-- **A atualização automática vale a partir da 0.3.0.** Quem instalou a 0.3.0-rc.6 passa para a
-  seguinte pelo instalador dela, uma vez; daí em diante é como no Linux.
-- Há também o `.zip` **portátil**: abra o `vitral.exe` direto. Ele só avisa das versões novas, com
-  o **Baixar**, que abre a página do release.
+- **O SmartScreen avisa na primeira vez.** O instalador não tem certificado pago de assinatura,
+  então o Windows mostra o SmartScreen: **Mais informações › Executar assim mesmo**. A conferência
+  de verdade é o SHA-256 e a assinatura minisign, abaixo.
+- O app vai para `%LOCALAPPDATA%\Programs\Vitral`, com atalho no menu Iniciar; os dados em
+  `%LOCALAPPDATA%\vitral` e a configuração em `%APPDATA%\vitral`. Desinstalar tira só o programa:
+  os dados e a configuração ficam.
+- Precisa também do **Git for Windows**: o Claude Code roda os comandos dele no Git Bash.
+- Há também o `.zip` **portátil**: rode o `vitral.exe` direto. Ele só avisa das versões novas, com
+  **Baixar**, que abre a página do release.
 
 ## Conferir o que você baixou
 
-Todo arquivo do release entra no `SHA256SUMS`, que é assinado com **minisign** (Ed25519). A chave
-pública é a [`pacote/vitral.pub`](pacote/vitral.pub) deste repositório, a mesma que vai embutida
-no app e confere cada atualização automática.
+Todo arquivo do release está no `SHA256SUMS`, assinado com **minisign** (Ed25519). A chave pública
+é a [`pacote/vitral.pub`](pacote/vitral.pub), a mesma que vai dentro do app para conferir toda
+atualização automática.
 
 ```sh
 # na pasta onde você baixou os arquivos do release
@@ -127,9 +163,8 @@ minisign -Vm SHA256SUMS -P RWTYL8CpwbDBQDlQSSec/5qzypGrJ8CnO/aKN6XDMIuKEQajo8Zmy
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-Com o repositório clonado, `minisign -Vm SHA256SUMS -p pacote/vitral.pub` usa o arquivo da chave em
-vez de colar o texto dela. O `vitral-versao.json` (o manifesto que o atualizador lê) tem a própria
-assinatura, o `vitral-versao.json.minisig`.
+O `vitral-versao.json` (o manifesto que o atualizador lê) tem a assinatura dele,
+`vitral-versao.json.minisig`.
 
 ## Como funciona
 
@@ -138,72 +173,69 @@ você
  │
  ├─ chat "Cupom no carrinho" ─── direto em ~/Projetos/loja
  ├─ chat "Rodapé novo"       ─── direto em ~/Projetos/site
- ├─ chat "Ideias"            ─── Sem pasta (uma pasta vazia só dele)
+ ├─ bot  "Revisor"           ─── em ~/Projetos/loja, chamado pelos outros chats
  └─ ...
 ```
 
-- **Um chat, uma pasta.** Cada chat roda o agente direto na pasta dele, com a sessão daquela
-  pasta: o que ele muda está na sua pasta na hora, como no terminal. O modo de permissão, o modelo,
-  o esforço e a conta são escolhidos por chat, na caixa de mensagem.
-- **Chats que conversam.** Um chat pode abrir outro na mesma pasta ou mandar uma mensagem a outro
-  chat (pelo servidor MCP local do Vitral); depois de 6 mensagens automáticas seguidas entre dois
-  chats sem você no meio, o Vitral segura a próxima e espera você.
-- **Os dados ficam com você.** As conversas e o estado ficam em `~/.local/share/vitral`, gravados de
-  um jeito que aguenta queda de energia; quem chama o modelo é o agente, com o login dele.
-  Com a memória da equipe ligada, os aprendizados registrados vão para o servidor escolhido.
+- **Um chat, uma pasta.** Cada chat roda o agente dele direto na pasta: o que ele muda já está na
+  sua pasta. Permissão, modelo, esforço e conta são escolhidos por chat.
+- **Chats que conversam.** Um chat manda mensagem a outro, abre um novo ou pede a um bot. Depois de
+  6 mensagens automáticas seguidas entre os mesmos dois chats, o Vitral espera você.
+- **Os seus dados ficam com você.** As conversas ficam no seu computador, gravadas de um jeito que
+  aguenta queda de energia. O agente chama o modelo dele com o login dele; a voz é transcrita na
+  máquina.
+
+## Perguntas
+
+**Existe um app de desktop para o Claude Code, o Codex e os outros agentes que programam?**
+Sim: o Vitral roda todos numa janela, vários ao mesmo tempo, com o login de cada um.
+
+**Dá para rodar vários agentes de IA em paralelo no mesmo projeto?**
+Dá. Cada chat trabalha na pasta dele, e a conversa avisa quando dois chats editam o mesmo arquivo.
+
+**Precisa de chave de API?**
+Não. Usa o login e o plano de cada agente que você já tem.
+
+**O meu código ou a minha voz vão para algum lugar novo?**
+Não. O código só vai para onde o seu agente já manda, e a voz é transcrita no seu computador.
 
 ## O que o Vitral não é
 
-- **Não é para várias pessoas na mesma máquina.** É um Vitral por usuário: abrir de novo entrega o
-  pedido ao que já está aberto, em vez de abrir outra janela.
-- **Foi feito para Linux.** O Windows chegou na 0.3.0, ainda é recente e não tem tudo (contas extras
-  do Claude, por exemplo).
-- **Usa o plano do agente.** O Vitral não tem modelo próprio: ele usa o login do Claude Code ou do
-  Codex e gasta o plano dele. Vários chats ao mesmo tempo gastam mais.
-- **Não roda com o app fechado.** Não há serviço em segundo plano: fechando a janela, o que estava
-  trabalhando fica parado, com Retomar na próxima abertura.
-- **O visual foi feito para o GNOME com Wayland** (o metal, as animações que seguem as do GNOME, as
-  notificações). Fora dali deve funcionar, mas não é onde ele é medido.
-- **Não é um editor.** O Vitral organiza as conversas; quem escreve o código é o agente escolhido.
+- **Não é um editor.** O Vitral organiza e acompanha os agentes; quem escreve o código são eles.
+- **Não é um modelo.** Ele não tem IA própria: usa os planos dos seus agentes, e vários chats ao
+  mesmo tempo gastam mais deles.
+- **Não é um servidor.** Não há serviço em segundo plano: fechar a janela deixa parado o que
+  trabalhava, com **Retomar** na próxima abertura, e os fluxos com hora rodam com o Vitral aberto.
+- **Um por usuário.** Abrir de novo passa o pedido para a janela que já está aberta.
 
 ## Para desenvolver
 
 ```sh
 git clone https://github.com/VictorMenegate/vitral.git
 cd vitral
-cargo build                     # o rust-toolchain.toml fixa o Rust em 1.99.1
-cargo test                      # motor, processos, dados, migração, importação, atualização,
-                                # interface e o lançador do Windows
+cargo build                     # o rust-toolchain.toml fixa a versão do Rust
+cargo test
 ./target/debug/vitral           # abre o app
-./target/debug/vitral --vitrine # os componentes da linguagem visual, sem pasta e sem motor
-./target/debug/vitral --versao  # a versão, o canal e o commit, sem janela
+./target/debug/vitral --versao  # versão, canal e commit, sem janela
 ```
 
-No Fedora, para compilar: `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel
-vulkan-loader-devel fontconfig-devel freetype-devel libxcb-devel`.
+No Fedora, as dependências de compilação: `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel
+vulkan-loader-devel fontconfig-devel freetype-devel libxcb-devel`. No Ubuntu 24.04:
+`pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libx11-dev
+libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev`.
 
-**Bancada de testes visuais.** Roda o Vitral num GNOME Shell headless (sem tocar na sua sessão, no
-seu dconf nem nos seus dados), segue um roteiro de cliques e teclas e tira prints:
+`CLAUDE_FALSO=1` troca o agente por um de mentira, que não chama modelo nenhum, para testar, e o
+`ferramentas/aceite-do-time.sh <binário>` roda a conferência de ponta a ponta dos bots, canais,
+fluxos e do navegador.
 
-```sh
-ferramentas/bancada.sh ferramentas/roteiros/4c-antes.txt prints/ ./target/debug/vitral
-```
+## Mais documentação
 
-`CLAUDE_FALSO=1` troca o `claude` por um de mentira, que não chama a API, e `RAIZ_SINTETICA=1` gera
-uma pasta de demonstração. As imagens deste README saíram daí. O cabeçalho do `ferramentas/bancada.sh` explica o resto.
+- **[LEIA-ME.md](LEIA-ME.md)**: o manual, com como cada parte funciona, o que foi decidido e as
+  armadilhas ([em inglês](docs/MANUAL.en.md)).
+- **[NOVIDADES.md](NOVIDADES.md)**: o que mudou em cada versão; as notas do release no GitHub têm o
+  mesmo texto.
 
-O manual completo é o **[LEIA-ME.md](LEIA-ME.md)**: como cada parte funciona, o que já foi decidido
-e as pegadinhas. O que entrou em cada versão fica no **[NOVIDADES.md](NOVIDADES.md)**.
+## Licença
 
-## Licença e créditos
-
-O Vitral é MIT: veja o [LICENSE](LICENSE).
-
-- **[GPUI](https://github.com/zed-industries/zed)**, o motor de interface do Zed (Apache-2.0).
-- **[GPUI Kit](https://github.com/longbridge/gpui-component)**, os componentes de desktop
-  (Apache-2.0). Vai em `vendor/gpui-component`, com poucas mudanças, todas marcadas com "Vitral:"
-  no código.
-- **[Lucide](https://lucide.dev)**, os ícones (ISC).
-- **[Inter](https://github.com/rsms/inter)** e
-  **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)**, as fontes, embutidas no app sem
-  modificação sob a SIL Open Font License 1.1 ([`assets/fontes/OFL.txt`](assets/fontes/OFL.txt)).
+O Vitral é MIT: veja a [LICENSE](LICENSE). O código e as fontes de terceiros que vão junto mantêm
+as licenças deles, ao lado deles no repositório (`vendor/`, `assets/fontes/OFL.txt`).
