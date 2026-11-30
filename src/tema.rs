@@ -1205,16 +1205,19 @@ pub mod superficie {
     /// de elevação. As cores são as que ele escolheu na Aparência do protótipo (Destaque #3170ff,
     /// painel #090a15, lista #030926, contraste 74): a moldura da caixa, os menus e os diálogos no
     /// mesmo quase preto (#030307), e o escolhido da lista, a aba aberta e o seu balão na MESMA cor
-    /// cheia (o destaque a 22% sobre a lista, #0d2056).
+    /// cheia (o destaque a 22% sobre a lista, #0d2056). O painel subiu de #090a15 para #0e1020
+    /// (dono, 30/11/2026: "deixa a página que estou um pouco mais clara"), e o que sai dele nas
+    /// contas da paleta (a caixa, o cartão, a moldura e os textos) subiu junto: é a
+    /// `Paleta::default()`, que o teste de lá confere.
     pub const LINEAR: Variante = Variante {
         vidro: 0x030926ff,
         vidro_leitura: 0x030926e3,
-        cartao: 0x090a15f2,
-        cartao_elevado: 0x191a24ff,
-        flutuante: 0x030307ff,
-        dialogo: 0x050509ff,
-        gaveta: 0x090a15fa,
-        preto: 0x030307ff,
+        cartao: 0x0e1020f2,
+        cartao_elevado: 0x1e1f2eff,
+        flutuante: 0x05050aff,
+        dialogo: 0x070810ff,
+        gaveta: 0x0e1020fa,
+        preto: 0x05050aff,
         aro: 0x00000000,
         brilho_topo: 0x00000000,
         sombra_de_baixo: 0x00000000,
@@ -1222,19 +1225,19 @@ pub mod superficie {
         reflexo: 0.,
         sombra: 0.,
         selecao: 0x0d2056ff,
-        caixa_quente: 0x13141fff,
-        caixa_preta: 0x13141fff,
+        caixa_quente: 0x181a29ff,
+        caixa_preta: 0x181a29ff,
         raio_peca: 20.,
         texto: 0xf0f0f1ff,
-        tenue: 0xacacb0ff,
-        apagado: 0x939398ff,
-        fantasma: 0xacacb099,
-        base_da_tinta: 0x090a15ff,
+        tenue: 0xadaeb3ff,
+        apagado: 0x95969dff,
+        fantasma: 0xadaeb399,
+        base_da_tinta: 0x0e1020ff,
         destaque: 0x3170ffff,
         destaque_hover: 0x5085ffff,
         destaque_ativo: 0x2459e0ff,
         destaque_texto: 0x8eb0ffff,
-        divisoria: 0x03030780,
+        divisoria: 0x05050a80,
         texto_da_lista: 0xdcdde1ff,
         tenue_da_lista: 0xa1a3aeff,
         selecao_da_lista: 0x0d2056ff,

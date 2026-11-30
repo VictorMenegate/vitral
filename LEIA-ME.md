@@ -2742,6 +2742,16 @@ ele ter montado.
   pulada. No pedido, `{{2.total}}` e `{{total}}` viram o campo, e `{{entrada}}` o que o gatilho
   passou. A condição ou os campos mal escritos aparecem em vermelho e o fluxo não roda. É uma
   lista com ramos, não um grafo: não há laço nem editor de nós.
+- **A tela do fluxo é um quadro** (dono, 30/11/2026: "esse fluxo tem que melhorar bastante";
+  desenho tirado do canvas de fluxos do OpenBot): em cima, o símbolo, o nome (escrito ali mesmo),
+  como está a passada e as ações (Aprovar, Parar, Continuar, Rodar agora, apagar e o ×); embaixo,
+  num fundo pontilhado, os nós de cima para baixo ligados por um tracejado. O **Gatilho** tem a
+  hora marcada, quando roda de novo e a linha de comando; antes da etapa que espera você vem um
+  nó de **Aprovação** (com o Aprovar quando é a vez dela); cada **Etapa** tem o rosto e o bot, o
+  pedido, o Só se e os Campos, as chaves **Espera você antes** e **Junto com a anterior**, e a
+  última resposta; as que rodam juntas ficam lado a lado, sob "Rodam juntas"; a que trabalha
+  acende a borda. No fim, o **Adicionar etapa** tracejado, a dica do `{{1}}` e as **Passadas**.
+  Os nós não se arrastam: a ordem é a da lista.
 - **Mais gatilhos:** **A cada** roda o fluxo de tanto em tanto tempo (de 5 min a uma semana); a
   primeira passada é um intervalo depois de ligar. A hora de um dia anterior que passou em branco
   com o Vitral fechado vira UMA passada ao abrir, por mais dias que tenham sido (a de hoje
@@ -2791,26 +2801,37 @@ tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem
 (`src/navegador.rs` e `src/ui/navegador.rs`; dono, 27/11/2026: "usa o navegador embutido").
 
-**Mora no painel da direita, como os arquivos** (dono, 30/11/2026: "faz o navegador ficar na
-parte da direita invés da esquerda, tipo igual fica os arquivos"): é a aba **Navegador** do painel,
-ao lado da conversa que o usa, com a largura do arquivo aberto (que se arrasta e fica guardada).
-Não tem item na lista. Abre pelo Ctrl+Shift+B, pela bússola dos Bots, pelo **Ver** da faixa da
-conversa e sozinho quando um chat pede para você assumir a página. Fechar (o ×) tira a aba.
+**Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
+que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):
+
+- **As páginas, no painel da direita** (a aba **Navegador**, ao lado da conversa, como os
+  arquivos): cada página aberta em miniatura na proporção dela, a do chat à vista primeiro, com o
+  rosto de quem a abriu, o título, e embaixo o que o agente faz nela agora ou o nome e o site.
+  Sem página nenhuma, a aba diz isso e oferece abrir o navegador. Em cima, abrir na janela
+  inteira e fechar a aba.
+- **O navegador, na janela inteira** (`Janela::navegador_por_cima`, por cima de tudo): as abas
+  em cima (uma por chat com página, com o rosto e o título) e o **Voltar ao chat**; voltar,
+  avançar, recarregar e o endereço; e a página no espaço todo, em tamanho real: a aba passa a ter
+  o tamanho do lugar (`Pedido::Tamanho`, que ajusta o `Emulation.setDeviceMetricsOverride`, uma
+  vez por tamanho novo; os de uma janela sendo arrastada viram o último). No alto da página
+  flutua o que o agente faz agora; embaixo, a caixa de falar com ele (a doca do OpenBot), que
+  manda para o chat dono da aba.
+
+O Ctrl+Shift+B sobe um degrau por vez: mostra as páginas no painel; com elas à vista, abre a do
+chat na janela inteira; com o navegador na janela inteira, volta ao chat. A bússola dos Bots, a
+miniatura, o **Ver** da faixa da conversa e o chat que pede para você assumir a página abrem
+direto na janela inteira, com a conversa dele selecionada embaixo.
 
 **Quando um chat abre uma página** (estudo do OpenBot, 30/11/2026: lá a conversa avisa "abriu tal
 página", com Abrir e Ocultar), a conversa dele ganha uma faixa em cima da caixa: a miniatura da
 página (a aba de um agente tira uma foto depois de cada ação, mesmo sem ninguém olhando), o título,
-o que o agente faz nela agora ("clicando em “Apply”…") e o **Ver**, que abre o navegador na aba
-dele com a conversa à vista. O × esconde a faixa daquele endereço. Com o navegador já à vista, a
+o que o agente faz nela agora ("clicando em “Apply”…") e o **Ver**, que abre a página dele no
+navegador da janela inteira. O × esconde a faixa daquele endereço. Com o navegador já à vista, a
 faixa não aparece.
 
-**A tela é a aba do chat ao lado** (dono, 30/11/2026: "o navegador tem que ser pro agente mexer,
-igual no openbot"): o navegador é do agente. Ela mostra a aba do chat à vista, a mesma em que as
-ferramentas `navegador_*` dele agem, e troca junto quando você troca de chat; sem conversa à vista
-(as Ideias, a tela dos Bots), a aba é a sua. Em cima, voltar, avançar e recarregar em ícones, o
-endereço com o rosto do bot dono da aba e o cadeado (o Enter abre; o que não é endereço vira busca)
-e o fechar; depois, a linha do que o agente faz agora ou acabou de fazer (some depois de 20 s), e a
-página. O endereço que você abre ali abre na aba do chat, e o site fica liberado para ele
+**O navegador é do agente** (dono, 30/11/2026: "o navegador tem que ser pro agente mexer, igual
+no openbot"): a aba de cada chat é a mesma em que as ferramentas `navegador_*` dele agem. O
+endereço que você abre nela abre na aba do chat, e o site fica liberado para ele
 (`Motor::abrir_na_aba_do_chat`; os da rede do aparelho, não). A sua próxima mensagem a um chat com
 página aberta leva ao agente, sem aparecer na conversa, a linha "[Vitral] A sua aba no navegador do
 Vitral está em <endereço>…" (`Entrada.extra`, `Motor::pagina_na_aba_do_chat`): só o endereço, que

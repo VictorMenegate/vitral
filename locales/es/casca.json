@@ -597,5 +597,20 @@
  "Ex.: Pesquisador": "Ej.: Investigador",
  "Ex.: Pesquisa": "Ej.: Investigación",
  "O que ele faz, o que confere e o que nunca faz.": "Qué hace, qué revisa y qué nunca hace.",
- "Dá para mudar tudo depois, nas configurações dele.": "Puedes cambiarlo todo después, en su configuración."
+ "Dá para mudar tudo depois, nas configurações dele.": "Puedes cambiarlo todo después, en su configuración.",
+ "1 etapa": "1 paso",
+ "Páginas abertas": "Páginas abiertas",
+ "Abrir o navegador (Ctrl+Shift+B)": "Abrir el navegador (Ctrl+Shift+B)",
+ "Nenhuma página aberta": "Ninguna página abierta",
+ "Peça a um chat para abrir uma página, ou abra uma você.": "Pide a un chat que abra una página, o ábrela tú.",
+ "Apagar o fluxo": "Eliminar el flujo",
+ "Roda pelo botão Rodar agora ou pela linha de comando.": "Se ejecuta con el botón Ejecutar ahora o desde la línea de comandos.",
+ "Gatilho": "Disparador",
+ "Às": "A las",
+ "Espera você antes": "Te espera antes",
+ "Última resposta": "Última respuesta",
+ "Aprovação": "Aprobación",
+ "Espera você aprovar antes da etapa {n}.": "Espera tu aprobación antes del paso {n}.",
+ "Rodam juntas": "Se ejecutan juntos",
+ "Adicionar etapa": "Agregar paso"
 }

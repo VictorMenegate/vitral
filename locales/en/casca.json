@@ -597,5 +597,20 @@
  "Ex.: Pesquisador": "E.g. Researcher",
  "Ex.: Pesquisa": "E.g. Research",
  "O que ele faz, o que confere e o que nunca faz.": "What it does, what it checks and what it never does.",
- "Dá para mudar tudo depois, nas configurações dele.": "You can change everything later, in its settings."
+ "Dá para mudar tudo depois, nas configurações dele.": "You can change everything later, in its settings.",
+ "1 etapa": "1 step",
+ "Páginas abertas": "Open pages",
+ "Abrir o navegador (Ctrl+Shift+B)": "Open the browser (Ctrl+Shift+B)",
+ "Nenhuma página aberta": "No open pages",
+ "Peça a um chat para abrir uma página, ou abra uma você.": "Ask a chat to open a page, or open one yourself.",
+ "Apagar o fluxo": "Delete the workflow",
+ "Roda pelo botão Rodar agora ou pela linha de comando.": "Runs from the Run now button or from the command line.",
+ "Gatilho": "Trigger",
+ "Às": "At",
+ "Espera você antes": "Waits for you first",
+ "Última resposta": "Last answer",
+ "Aprovação": "Approval",
+ "Espera você aprovar antes da etapa {n}.": "Waits for your approval before step {n}.",
+ "Rodam juntas": "Run together",
+ "Adicionar etapa": "Add step"
 }

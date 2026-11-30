@@ -895,6 +895,9 @@ pub enum Pedido {
     Recarregar,
     Clique { x: f32, y: f32 },
     Rolar { x: f32, y: f32, dy: f32 },
+    /// A página passa a ter este tamanho (em px de CSS): o do lugar em que a tela a mostra, para
+    /// ela ocupar o espaço inteiro sem esticar a foto. Nasce com `LARGURA` por `ALTURA`.
+    Tamanho { largura: u32, altura: u32 },
     Texto(String),
     /// Ctrl+A: seleciona tudo no campo (ou na página) com o foco.
     SelecionarTudo,
@@ -1114,6 +1117,19 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             }
             pedido = Some(Pedido::Rolar { x, y, dy });
         }
+        // Os tamanhos de uma janela sendo arrastada viram o último.
+        if let Some(Pedido::Tamanho { mut largura, mut altura }) = pedido {
+            while let Ok(seguinte) = fila.try_recv() {
+                match seguinte {
+                    Pedido::Tamanho { largura: l, altura: a } => (largura, altura) = (l, a),
+                    outro => {
+                        atrasados.push_back(outro);
+                        break;
+                    }
+                }
+            }
+            pedido = Some(Pedido::Tamanho { largura, altura });
+        }
         if let Some(pedido) = pedido {
             ultimo_uso = Instant::now();
             // A aba (e o Chromium) sobem no primeiro pedido, e de novo se a ligação caiu.
@@ -1224,6 +1240,10 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
         }
         Pedido::Rolar { x, y, dy } => {
             cdp.chamar("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy }))?;
+        }
+        Pedido::Tamanho { largura, altura } => {
+            let (largura, altura) = (largura.clamp(320, 3840), altura.clamp(240, 2400));
+            cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": 1, "mobile": false }))?;
         }
         Pedido::Texto(texto) => {
             cdp.chamar("Input.insertText", json!({ "text": texto }))?;

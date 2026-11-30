@@ -57,7 +57,7 @@ impl Janela {
         if self.aba_direita == AbaDireita::Arquivos {
             return AbaDireita::Arquivos;
         }
-        if self.aba_direita == AbaDireita::Navegador && self.navegador.is_some() {
+        if self.aba_direita == AbaDireita::Navegador && self.navegador_no_painel {
             return AbaDireita::Navegador;
         }
         if let AbaDireita::Arquivo(i) = self.aba_direita
@@ -118,11 +118,11 @@ impl Janela {
                 .when(!ativa, |a| a.on_click(cx.listener(|this, _, window, cx| this.abrir_aba_arquivos(window, cx))));
             abas.push(super::sem_arrastar().flex().flex_none().child(aba).into_any_element());
         }
-        if self.navegador.is_some() || motor.navegador_em_uso() {
+        if self.navegador_no_painel || motor.navegador_em_uso() {
             let ativa = visivel == AbaDireita::Navegador;
             let aba = aba_da_direita("aba-navegador", Lucide::Compass, tr!("Navegador"), ativa, window)
                 .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Navegador")).build(window, cx))
-                .when(!ativa, |a| a.on_click(cx.listener(|this, _, window, cx| this.abrir_navegador(window, cx))));
+                .when(!ativa, |a| a.on_click(cx.listener(|this, _, window, cx| this.mostrar_paginas(window, cx))));
             abas.push(super::sem_arrastar().flex().flex_none().child(aba).into_any_element());
         }
         for (i, aba) in self.abas_de_arquivo.iter().enumerate() {

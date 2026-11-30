@@ -1398,6 +1398,7 @@ impl Janela {
                         _ => (SharedString::default(), Cores::tenue_da_lista()),
                     },
                     Some(EstadoDaCorrida::Feita) => (tr!("Terminou"), Cores::tenue_da_lista()),
+                    _ if f.etapas.len() == 1 => (tr!("1 etapa"), Cores::tenue_da_lista()),
                     _ => (tr!("{n} etapas", n = f.etapas.len()), Cores::tenue_da_lista()),
                 };
                 let hora = f.passadas.last().map(|p| super::tempo_relativo_na_tela(p.terminou_em)).unwrap_or_default();
@@ -1420,7 +1421,10 @@ impl Janela {
             .child(secao(
                 tr!("Bots"),
                 vec![
-                    botao("navegador-dos-bots", Lucide::Compass, tr!("Abrir o navegador"), |this, window, cx| this.abrir_navegador(window, cx)),
+                    botao("navegador-dos-bots", Lucide::Compass, tr!("Abrir o navegador"), |this, window, cx| {
+                        let dono = this.chat_ao_lado_do_navegador().unwrap_or_default();
+                        this.abrir_navegador_cheio(dono, window, cx)
+                    }),
                     botao("configurar-bots", Lucide::Pencil, tr!("Configurar os bots"), |this, window, cx| this.configurar_bots(None, window, cx)),
                     botao("novo-bot-na-lista", Lucide::Plus, tr!("Novo bot"), |this, window, cx| this.abrir_no_time(Some(Escolha::NovoBot), window, cx)),
                 ],

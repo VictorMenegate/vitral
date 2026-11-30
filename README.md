@@ -70,7 +70,7 @@ stop the work, and agents that can work together. That is what Vitral is.
 
 ![A channel with three bots, each with its own face: you ask what is missing for a launch, the lead bot hands the work to the writer and the reviewer, and their answers come back to the channel](docs/imagens/bots-canal.png)
 
-![A workflow with a weekly schedule: each step has a bot, a request, a condition and the fields its answer must return, and shows what it returned on the last run](docs/imagens/fluxo.png)
+![A workflow drawn as a board: the trigger with a daily schedule, then two steps that run together side by side, each with its bot, its request, a condition, the fields its answer must return and its last answer](docs/imagens/fluxo.png)
 
 ![Creating a bot: a big face with a color to pick, the name, the role, what it does, the AI, and ready-made templates below](docs/imagens/bot-novo.png)
 
@@ -78,17 +78,17 @@ stop the work, and agents that can work together. That is what Vitral is.
 
 ### A browser for agents
 
-Agents open pages, read them, click and fill forms in a browser inside Vitral, and you watch it
-happen in the right panel, next to the chat. The browser belongs to the agent: the panel shows the
-tab of the chat you are looking at, you can click and type on the same page, and an address you
-open there is one the agent sees and can use. The chat shows when its agent opened a page, with a
-thumbnail and what the agent is doing on it. Each site asks your permission, addresses on your own machine's network never open, and
+Agents open pages, read them, click and fill forms in a browser inside Vitral. The right panel
+shows the pages they opened as thumbnails, with what each agent is doing on its page; click one and
+the browser takes the whole window, with the page at full size, the agents' tabs on top and a box
+to talk to the agent below it. The browser belongs to the agent: you can click and type on the same
+page, and an address you open in its tab is one it sees and can use. Each site asks your permission, addresses on your own machine's network never open, and
 what a page says reaches the agent marked as third-party text. When only you can go on (a password,
 a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes
 through the model. It needs a Chromium-based browser installed (Chrome, Chromium, Edge, Brave or
 Helium); on Linux, Vitral talks to it through a private pipe, with no port open.
 
-![A bot's chat on the left and, in the right panel, the browser with the bot's tab on a shop checkout page where it applied a discount code](docs/imagens/navegador.png)
+![A bot's chat on the left and, in the right panel, the page it opened as a thumbnail: a shop checkout where it applied a discount code](docs/imagens/navegador.png)
 
 ### Voice
 

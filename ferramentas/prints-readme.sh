@@ -99,11 +99,14 @@ foto novo-chat-em-outra-pasta.png "" 9 s:p "new chat in another" p:1 k:Return
 foto bots-canal.png bots:canal 9
 foto fluxo.png bots:fluxo 9
 # O navegador com um agente nele: o chat aberto pede ao agente de mentira que abra a loja e clique
-# no Apply (as chamadas [mcp ...] dele vão ao Vitral de verdade); a conversa ganha a faixa da página
-# (navegador-na-conversa.png) e o Ctrl+Shift+B abre o navegador na aba dele.
+# no Apply (as chamadas [mcp ...] dele vão ao Vitral de verdade), e o Ctrl+Shift+B mostra a página
+# dele em miniatura no painel da direita. Um segundo Ctrl+Shift+B a abre na janela inteira
+# (navegador-cheio.png, que o README não usa: é para conferir o desenho).
 cat > "$T/extra.txt" <<EXTRA
 [mcp navegador_abrir {"url": "http://localhost:$PORTA/"}] [mcp navegador_clicar {"alvo": "Apply"}] [responde .resposta-do-navegador.md]
 EXTRA
-EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 g:navegador-na-conversa.png s:b p:4
+EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 s:b p:3
 foto ia-do-bot.png bots:config 9
 foto bot-novo.png bots:novo 9
+[ -n "${FOTOS:-}" ] && [[ " $FOTOS " == *" navegador-cheio.png "* ]] && \
+    EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador-cheio.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 s:b p:2 s:b p:5

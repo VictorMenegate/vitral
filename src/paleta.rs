@@ -105,13 +105,15 @@ pub struct Paleta {
 }
 
 /// As cores que o dono deixou na Aparência do protótipo (25/11/2026): é o tema com que o Vitral
-/// abre, e o que a variante `LINEAR` do tema guardava fixo.
+/// abre, e o que a variante `LINEAR` do tema guardava fixo. O painel subiu de #090a15 para #0e1020
+/// (dono, 30/11/2026: "deixa a página que estou um pouco mais clara"); a caixa, o cartão e os
+/// textos, que saem dele nas contas, subiram junto.
 impl Default for Paleta {
     fn default() -> Self {
         Paleta {
             nome: PERSONALIZADO.into(),
             destaque: Cor(0x3170ff),
-            fundo: Cor(0x090a15),
+            fundo: Cor(0x0e1020),
             contraste: 74,
             lista: DaLista { ligada: true, destaque: Cor(0x3170ff), fundo: Cor(0x030926), contraste: 50 },
             fundo_vivo: FundoVivo::Smoke,
@@ -280,28 +282,28 @@ mod testes {
 
     /// A paleta que o Vitral abre é a que o dono deixou no protótipo, e as contas dão as mesmas cores
     /// que o navegador calculou lá (medidas com getComputedStyle em 26/11/2026) e que a variante
-    /// `LINEAR` guardava.
+    /// `LINEAR` guarda. O painel subiu para #0e1020 em 30/11/2026, e com ele o que sai dele.
     #[test]
     fn a_paleta_padrao_da_as_cores_medidas_no_prototipo() {
         let v = Paleta::default().variante();
         let rgb = |c: u32| c >> 8;
         assert_eq!(rgb(v.vidro), 0x030926, "--t-base");
-        assert_eq!(rgb(v.cartao), 0x090a15, "--t-painel");
-        assert_eq!(rgb(v.caixa_preta), 0x13141f, "--t-caixa");
-        assert_eq!(rgb(v.cartao_elevado), 0x191a24, "--t-cartao");
-        assert_eq!(rgb(v.preto), 0x030307, "--t-moldura");
+        assert_eq!(rgb(v.cartao), 0x0e1020, "--t-painel");
+        assert_eq!(rgb(v.caixa_preta), 0x181a29, "--t-caixa");
+        assert_eq!(rgb(v.cartao_elevado), 0x1e1f2e, "--t-cartao");
+        assert_eq!(rgb(v.preto), 0x05050a, "--t-moldura");
         assert_eq!(rgb(v.selecao), 0x0d2056, "--t-escolhido");
         assert_eq!(rgb(v.selecao_da_lista), 0x0d2056, "--t-lista-escolhido");
         assert_eq!(rgb(v.texto_da_lista), 0xdcdde1, "--t-lista-texto");
         assert_eq!(rgb(v.tenue_da_lista), 0xa1a3ae, "--t-lista-tenue");
         assert_eq!(rgb(v.texto), 0xf0f0f1, "--texto");
-        assert_eq!(rgb(v.texto_2), 0xe1e1e3, "--texto-2");
-        assert_eq!(rgb(v.tenue), 0xacacb0, "--tenue");
-        assert_eq!(rgb(v.apagado), 0x939398, "--apagado");
+        assert_eq!(rgb(v.texto_2), 0xe2e2e4, "--texto-2");
+        assert_eq!(rgb(v.tenue), 0xadaeb3, "--tenue");
+        assert_eq!(rgb(v.apagado), 0x95969d, "--apagado");
         assert_eq!(rgb(v.destaque), 0x3170ff, "--azul");
         assert_eq!(rgb(v.destaque_hover), 0x5085ff, "--azul-hover");
         assert_eq!(rgb(v.destaque_texto), 0x8eb0ff, "--azul-texto");
-        assert_eq!(v.divisoria, 0x03030780, "--t-fio");
+        assert_eq!(v.divisoria, 0x05050a80, "--t-fio");
         // E o resto (raio, margem, sem aro) é o do acabamento Linear.
         assert_eq!((v.margem, v.raio_peca, v.aro, v.sombra), (LINEAR.margem, LINEAR.raio_peca, 0, 0.));
     }
@@ -321,7 +323,7 @@ mod testes {
         p.lista = DaLista { ligada: false, destaque: Cor(0xff0000), fundo: Cor(0xffffff), contraste: 0 };
         let v = p.variante();
         // O fundo do tema 30% mais escuro, e o escolhido no destaque do tema.
-        assert_eq!(v.vidro >> 8, 0x06070f);
+        assert_eq!(v.vidro >> 8, 0x0a0b16);
         assert_eq!(v.selecao_da_lista, v.selecao);
     }
 

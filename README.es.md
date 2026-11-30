@@ -72,7 +72,7 @@ Vitral.
 
 ![Un canal con tres bots, cada uno con su cara: preguntas qué falta para un lanzamiento, el bot líder le pasa el trabajo al redactor y al revisor, y sus respuestas vuelven al canal](docs/imagens/bots-canal.png)
 
-![Un flujo con horario semanal: cada etapa tiene un bot, un pedido, una condición y los campos que debe traer su respuesta, y muestra lo que devolvió en la última ejecución](docs/imagens/fluxo.png)
+![Un flujo dibujado como un tablero: el disparador con horario diario y, debajo, dos etapas que se ejecutan juntas, lado a lado, cada una con su bot, su pedido, una condición, los campos que debe traer su respuesta y su última respuesta](docs/imagens/fluxo.png)
 
 ![La creación de un bot: una cara grande con un color para elegir, el nombre, el rol, lo que hace, la IA y plantillas listas abajo](docs/imagens/bot-novo.png)
 
@@ -81,9 +81,11 @@ Vitral.
 ### Un navegador para los agentes
 
 Los agentes abren páginas, las leen, hacen clic y llenan formularios en un navegador dentro de
-Vitral, y tú lo ves pasar en el panel derecho, junto al chat. El navegador es del agente: el panel
-muestra la pestaña del chat que tienes a la vista, puedes hacer clic y escribir en la misma página,
-y la dirección que abres ahí el agente la ve y la usa. La conversación avisa cuando su agente
+Vitral. El panel derecho muestra en miniatura las páginas que abrieron, con lo que cada agente
+hace en la suya; un clic en una y el navegador ocupa toda la ventana, con la página a tamaño real,
+las pestañas de los agentes arriba y una caja para hablar con el agente abajo. El navegador es del
+agente: puedes hacer clic y escribir en la misma página, y la dirección que abres en su pestaña él
+la ve y la usa. La conversación avisa cuando su agente
 abrió una página, con una miniatura y lo que está haciendo en ella. Cada sitio pide tu permiso, las direcciones de la red de tu propia máquina
 nunca se abren, y lo que dice una página llega al agente marcado como texto de terceros. Cuando solo
 tú puedes seguir (una contraseña, un código, un CAPTCHA), el agente lo pide, el navegador pasa al
@@ -91,7 +93,7 @@ frente y lo que escribes nunca pasa por el modelo. Necesita un navegador basado 
 instalado (Chrome, Chromium, Edge, Brave o Helium); en Linux, Vitral habla con él por un canal
 privado, sin ningún puerto abierto.
 
-![La conversación de un bot a la izquierda y, en el panel derecho, el navegador en su pestaña, en la página de pago de una tienda donde aplicó un código de descuento](docs/imagens/navegador.png)
+![La conversación de un bot a la izquierda y, en el panel derecho, la página que abrió en miniatura: el pago de una tienda donde aplicó un código de descuento](docs/imagens/navegador.png)
 
 ### Voz
 

@@ -228,6 +228,67 @@ fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
     }
 }
 
+/// A largura de um nó no quadro do fluxo.
+const LARGURA_DO_NO: f32 = 480.;
+
+/// Um nó do quadro do fluxo: o rótulo em cima (o símbolo, o tipo e, se houver, a situação) e o
+/// cartão. `aceso`: a borda na cor de quando ele trabalha ou espera você.
+fn no_do_fluxo(simbolo: Lucide, tipo: SharedString, situacao: Option<(SharedString, Hsla)>, aceso: Option<Hsla>, window: &Window) -> Div {
+    v_flex()
+        .w(r(LARGURA_DO_NO))
+        .gap(esp::E12)
+        .p(esp::E16)
+        .rounded(raio::cartao())
+        .bg(Cores::cartao_elevado())
+        .border_1()
+        .border_color(aceso.unwrap_or_else(Cores::borda))
+        .child(
+            h_flex()
+                .gap(esp::E6)
+                .text_color(Cores::tenue())
+                .child(super::componentes::icone(simbolo, 13., window))
+                .child(div().metadado().font_weight(FontWeight::MEDIUM).child(tipo))
+                .children(situacao.map(|(texto, cor)| div().ml(esp::E4).px(esp::E6).rounded(raio::de(16.)).bg(Cores::preto()).metadado().text_color(cor).child(texto))),
+        )
+}
+
+/// A ligação entre dois nós: um tracejado com a bolinha no meio.
+fn ligacao() -> AnyElement {
+    let traco = || v_flex().items_center().gap(px(3.)).children((0..3).map(|_| div().w(px(2.)).h(px(4.)).rounded_full().bg(Cores::tenue().opacity(0.6))));
+    v_flex()
+        .items_center()
+        .py(px(3.))
+        .gap(px(3.))
+        .child(traco())
+        .child(div().size(r(10.)).rounded_full().border_2().border_color(Cores::tenue().opacity(0.8)).bg(Cores::cartao_opaco()))
+        .child(traco())
+        .into_any_element()
+}
+
+/// O fundo pontilhado do quadro do fluxo (o canvas do OpenBot), parado enquanto os nós rolam.
+fn pontos_do_quadro() -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        |limites, _, window, _| {
+            let passo = 22.;
+            let cor = Cores::tenue().opacity(0.16);
+            let (largura, altura) = (limites.size.width.as_f32(), limites.size.height.as_f32());
+            let mut y = passo / 2.;
+            while y < altura {
+                let mut x = passo / 2.;
+                while x < largura {
+                    window.paint_quad(fill(Bounds { origin: point(limites.origin.x + px(x), limites.origin.y + px(y)), size: size(px(1.5), px(1.5)) }, cor));
+                    x += passo;
+                }
+                y += passo;
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 impl TelaDoTime {
     pub(super) fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, modo: Modo, escolha: Option<Escolha>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // O motor mudou (um bot respondeu, uma etapa andou): a tela redesenha.
@@ -1163,6 +1224,13 @@ impl TelaDoTime {
             .into_any_element()
     }
 
+    /// O fluxo como um quadro (estudo do OpenBot, 30/11/2026: lá o fluxo é um canvas pontilhado
+    /// com nós ligados, Gatilho, Agente, Aprovação e Saída; dono: "esse fluxo tem que melhorar
+    /// bastante"). Em cima, o nome, como está a passada e as ações; no quadro, de cima para baixo,
+    /// o nó do gatilho (a hora marcada), um nó de aprovação antes da etapa que espera você, os nós
+    /// das etapas (as que rodam juntas lado a lado), e o "Adicionar etapa". Embaixo, as passadas.
+    /// Era uma ficha: o nome num campo, a hora num segmentado solto e as etapas em cartões
+    /// iguais, com a aprovação num segmentado de cada uma.
     fn tela_do_fluxo(&self, fluxo: &Fluxo, campos: &Campos, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Campos::Fluxo { nome, hora, intervalo, pedidos, condicoes, campos: campos_das_etapas } = campos else {
             return div().into_any_element();
@@ -1212,7 +1280,32 @@ impl TelaDoTime {
                     .into_any_element(),
             );
         }
-        // A hora marcada: sem hora, todo dia ou só nos dias úteis.
+        let id_x = id.clone();
+        let cabecalho = h_flex()
+            .flex_none()
+            .w_full()
+            .px(esp::E24)
+            .pt(esp::E16)
+            .pb(esp::E12)
+            .gap(esp::E12)
+            .border_b_1()
+            .border_color(Cores::borda())
+            .child(div().flex_none().size(r(36.)).rounded(raio::de(36.)).bg(Cores::cartao_elevado()).flex().items_center().justify_center().text_color(Cores::destaque_texto()).child(super::componentes::icone(Lucide::Workflow, 18., window)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().titulo_cartao().child(Input::new(nome).appearance(false)))
+                    .child(div().px(esp::E12).metadado().text_color(if esperando { Cores::espera() } else { Cores::tenue() }).child(estado_do_fluxo(fluxo, m))),
+            )
+            .children(acoes)
+            .child(botao_icone("apagar-fluxo", Lucide::Trash, tr!("Apagar o fluxo"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.motor.update(cx, |m, cx| m.apagar_fluxo(&id_x, cx));
+                this.escolher(None, window, cx);
+            })))
+            .child(botao_icone("fechar-time", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.fechar(window, cx))));
+
+        // O nó do gatilho: sem hora, todo dia, dias úteis ou a cada tanto.
         let uteis = fluxo.horario.as_ref().is_some_and(|h| h.dias == [0, 1, 2, 3, 4]);
         let quando = match (fluxo.com_hora, fluxo.a_cada.is_some(), uteis) {
             (false, ..) => 0,
@@ -1234,29 +1327,59 @@ impl TelaDoTime {
             });
         })
         .with_size(Size::Small);
-
-        let etapas: Vec<AnyElement> = fluxo
-            .etapas
-            .iter()
-            .enumerate()
-            .map(|(n, etapa)| {
-                let mut opcoes: Vec<Opcao> = m.time().bots.iter().map(|b| Opcao::new(b.id.clone(), b.nome.clone())).collect();
-                if m.time().bot(&etapa.bot).is_none() {
-                    opcoes.insert(0, Opcao::new("", tr!("Escolha o bot")));
+        let proxima = match fluxo.horario.as_ref().filter(|_| fluxo.com_hora && fluxo.a_cada.is_none()) {
+            _ if fluxo.com_hora && fluxo.a_cada.is_some() => tr!("Roda a cada {tempo}. Com o Vitral fechado, roda uma vez ao abrir.", tempo = intervalo_escrito(fluxo.a_cada.unwrap_or_default())),
+            Some(horario) => {
+                use chrono::Datelike as _;
+                let local = crate::modelo::no_fuso_local(crate::modelo::agora() as i64);
+                let hoje = (local.year(), local.ordinal());
+                match horario.dias_ate_rodar(local.weekday().num_days_from_monday() as u8, fluxo.dia_da_ultima == Some(hoje)) {
+                    0 => tr!("Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.", hora = horario.escrito()),
+                    1 => tr!("Roda amanhã às {hora}.", hora = horario.escrito()),
+                    dias => tr!("Roda em {dias} dias, às {hora}.", dias = dias, hora = horario.escrito()),
                 }
-                let atual = if m.time().bot(&etapa.bot).is_some() { etapa.bot.clone() } else { String::new() };
-                let (motor_b, id_b) = (self.motor.clone(), id.clone());
-                let chave: SharedString = format!("bot-da-etapa-{n}").into();
-                // Com a passada andando, o bot de cada etapa não troca: a etapa em curso é fechada
-                // pelo chat do bot dela, e trocá-lo no meio deixava o fluxo preso.
-                let bot = if viva {
-                    div().flex_none().rotulo().text_color(Cores::tenue()).child(m.time().bot(&etapa.bot).map(|b| b.nome.clone()).unwrap_or_default()).into_any_element()
-                } else {
-                    menu_escolha(
-                    chave,
+            }
+            None => tr!("Roda pelo botão Rodar agora ou pela linha de comando."),
+        };
+        let gatilho = no_do_fluxo(Lucide::Zap, tr!("Gatilho"), None, None, window).child(
+            v_flex()
+                .gap(esp::E12)
+                .child(escolha_da_hora)
+                .children(fluxo.com_hora.then(|| {
+                    h_flex()
+                        .gap(esp::E8)
+                        .child(div().flex_none().metadado().text_color(Cores::tenue()).child(if fluxo.a_cada.is_some() { tr!("A cada") } else { tr!("Às") }))
+                        .child(div().w(r(96.)).child(Input::new(if fluxo.a_cada.is_some() { intervalo } else { hora }).small()))
+                }))
+                .child(h_flex().gap(esp::E6).items_start().child(div().flex_none().pt(px(2.)).text_color(Cores::tenue()).child(super::componentes::icone(Lucide::Clock, 13., window))).child(div().flex_1().min_w_0().metadado().text_color(Cores::tenue()).child(proxima)))
+                .child(div().px(esp::E8).py(esp::E6).rounded(raio::controle()).bg(Cores::preto()).mono_pequeno().text_color(Cores::tenue()).child(format!("vitral --fluxo \"{}\"", fluxo.nome))),
+        );
+
+        // As etapas em grupos: a primeira de cada grupo e as que rodam junto com ela.
+        let mut grupos: Vec<Vec<usize>> = Vec::new();
+        for (n, etapa) in fluxo.etapas.iter().enumerate() {
+            match grupos.last_mut() {
+                Some(grupo) if etapa.junto && n > 0 => grupo.push(n),
+                _ => grupos.push(vec![n]),
+            }
+        }
+        let no_da_etapa = |n: usize, etapa: &Etapa, largura: f32| -> AnyElement {
+            let mut opcoes: Vec<Opcao> = m.time().bots.iter().map(|b| Opcao::new(b.id.clone(), b.nome.clone())).collect();
+            if m.time().bot(&etapa.bot).is_none() {
+                opcoes.insert(0, Opcao::new("", tr!("Escolha o bot")));
+            }
+            let bot_da_etapa = m.time().bot(&etapa.bot);
+            let atual = if bot_da_etapa.is_some() { etapa.bot.clone() } else { String::new() };
+            let (motor_b, id_b) = (self.motor.clone(), id.clone());
+            // Com a passada andando, o bot de cada etapa não troca: a etapa em curso é fechada
+            // pelo chat do bot dela, e trocá-lo no meio deixava o fluxo preso.
+            let escolha_do_bot = if viva {
+                div().rotulo().text_color(Cores::texto()).child(bot_da_etapa.map(|b| b.nome.clone()).unwrap_or_default()).into_any_element()
+            } else {
+                menu_escolha_campo(
+                    SharedString::from(format!("bot-da-etapa-{n}")),
                     Anchor::TopLeft,
                     opcoes,
-                    &atual,
                     &atual,
                     move |valor, _, cx| {
                         motor_b.update(cx, |m, cx| {
@@ -1274,114 +1397,168 @@ impl TelaDoTime {
                     window,
                     cx,
                 )
-                };
-                // "Junto": roda ao mesmo tempo que a anterior (a primeira não tem anterior).
-                let junto = (n > 0 && !viva).then(|| {
-                    let (motor_j, id_j, marcado) = (self.motor.clone(), id.clone(), etapa.junto);
-                    botao_fantasma(SharedString::from(format!("junto-da-etapa-{n}")), Some(if marcado { Lucide::CircleCheckBig } else { Lucide::Circle }.into()), tr!("Junto com a anterior"), TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| {
-                        motor_j.update(cx, |m, cx| {
-                            m.mudar_fluxo(
-                                &id_j,
-                                |f| {
-                                    if let Some(e) = f.etapas.get_mut(n) {
-                                        e.junto = !marcado;
-                                    }
-                                },
-                                cx,
-                            )
-                        });
-                    })
-                });
-                let (motor_a, id_a) = (self.motor.clone(), id.clone());
-                let chave_a: SharedString = format!("aprovar-da-etapa-{n}").into();
-                let aprovar = ControleSegmentado::new(chave_a, [Segmento::new(tr!("Segue direto")), Segmento::new(tr!("Espera você"))], usize::from(etapa.aprovar), move |qual, _, cx| {
-                    motor_a.update(cx, |m, cx| {
+            };
+            let id_t = id.clone();
+            let tirar = (fluxo.etapas.len() > 1 && !viva).then(|| {
+                botao_icone(SharedString::from(format!("tirar-etapa-{n}")), Lucide::X, tr!("Tirar a etapa"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
+                    this.motor.update(cx, |m, cx| {
                         m.mudar_fluxo(
-                            &id_a,
+                            &id_t,
+                            |f| {
+                                if n < f.etapas.len() {
+                                    f.etapas.remove(n);
+                                }
+                            },
+                            cx,
+                        )
+                    });
+                    this.escolher(Some(Escolha::Fluxo(id_t.clone())), window, cx);
+                }))
+            });
+            // As duas chaves da etapa: esperar você antes (só a primeira de um grupo: as que rodam
+            // juntas seguem a dela) e rodar junto com a anterior (a primeira não tem anterior).
+            let chave = |nome: String, ligada: bool, texto: SharedString, mudar: fn(&mut Etapa, bool)| {
+                let (motor_c, id_c) = (self.motor.clone(), id.clone());
+                botao_fantasma(SharedString::from(nome), Some(if ligada { Lucide::CircleCheckBig } else { Lucide::Circle }.into()), texto, TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| {
+                    motor_c.update(cx, |m, cx| {
+                        m.mudar_fluxo(
+                            &id_c,
                             |f| {
                                 if let Some(e) = f.etapas.get_mut(n) {
-                                    e.aprovar = qual == 1;
+                                    mudar(e, !ligada);
                                 }
                             },
                             cx,
                         )
                     });
                 })
-                .with_size(Size::Small);
-                let id_t = id.clone();
-                let chave_t: SharedString = format!("tirar-etapa-{n}").into();
-                let tirar = (fluxo.etapas.len() > 1 && !viva).then(|| {
-                    botao_icone(chave_t, Lucide::X, tr!("Tirar a etapa"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {
-                        this.motor.update(cx, |m, cx| {
-                            m.mudar_fluxo(
-                                &id_t,
-                                |f| {
-                                    if n < f.etapas.len() {
-                                        f.etapas.remove(n);
-                                    }
-                                },
-                                cx,
-                            )
-                        });
-                        this.escolher(Some(Escolha::Fluxo(id_t.clone())), window, cx);
-                    }))
-                });
-                // O que a etapa devolveu na última passada.
-                let devolvidos = corrida.and_then(|c| c.campos.get(&n)).filter(|c| !c.is_empty()).map(|c| div().metadado().text_color(Cores::tenue()).child(campos_escritos(c)));
-                let saida = corrida.and_then(|c| c.saidas.get(n)).filter(|s| !s.is_empty()).map(|s| {
-                    div()
-                        .px(esp::E12)
-                        .py(esp::E8)
-                        .rounded(raio::controle())
-                        .bg(Cores::flutuante())
-                        .text_size(r(12.5))
-                        .line_height(r(18.))
-                        .text_color(Cores::tenue())
-                        .line_clamp(8)
-                        .child(s.clone())
-                });
-                let agora = corrida.and_then(|c| {
-                    if esperando && c.etapa == n {
-                        Some((tr!("espera você"), Cores::destaque_texto()))
-                    } else if c.estado == EstadoDaCorrida::Rodando && c.pendentes.contains(&n) {
-                        Some((tr!("rodando"), Cores::destaque_texto()))
-                    } else {
-                        c.puladas.contains(&n).then(|| (tr!("pulada"), Cores::tenue()))
-                    }
-                });
-                let agora = agora.map(|(texto, cor)| div().metadado().text_color(cor).child(texto));
+            };
+            let espera = (!etapa.junto && !viva).then(|| chave(format!("aprovar-da-etapa-{n}"), etapa.aprovar, tr!("Espera você antes"), |e, v| e.aprovar = v));
+            let junto = (n > 0 && !viva).then(|| chave(format!("junto-da-etapa-{n}"), etapa.junto, tr!("Junto com a anterior"), |e, v| e.junto = v));
+            // O que a etapa devolveu na última passada.
+            let devolvidos = corrida.and_then(|c| c.campos.get(&n)).filter(|c| !c.is_empty()).map(|c| div().metadado().text_color(Cores::tenue()).child(campos_escritos(c)));
+            let saida = corrida.and_then(|c| c.saidas.get(n)).filter(|s| !s.is_empty()).map(|s| {
                 v_flex()
+                    .gap(esp::E4)
+                    .px(esp::E12)
+                    .py(esp::E8)
+                    .rounded(raio::controle())
+                    .bg(Cores::preto())
+                    .child(div().metadado().text_color(Cores::apagado()).child(tr!("Última resposta")))
+                    .child(div().text_size(r(12.5)).line_height(r(18.)).text_color(Cores::tenue()).line_clamp(6).child(s.clone()))
+            });
+            let situacao = corrida.and_then(|c| {
+                if esperando && c.etapa == n {
+                    Some((tr!("espera você"), Cores::espera()))
+                } else if c.estado == EstadoDaCorrida::Rodando && c.pendentes.contains(&n) {
+                    Some((tr!("rodando"), Cores::destaque_texto()))
+                } else if c.puladas.contains(&n) {
+                    Some((tr!("pulada"), Cores::apagado()))
+                } else {
+                    None
+                }
+            });
+            let rodando = situacao.as_ref().is_some_and(|(_, cor)| *cor == Cores::destaque_texto());
+            let rosto_da_etapa = bot_da_etapa.map(|b| rosto(b, 22., olhar_do_bot(b, m)).into_any_element());
+            no_do_fluxo(Lucide::Bot, tr!("Etapa {n}", n = n + 1), situacao, rodando.then(Cores::destaque), window)
+                .w(r(largura))
+                .child(h_flex().gap(esp::E8).children(rosto_da_etapa).child(escolha_do_bot).child(div().flex_1()).children(tirar))
+                .children(pedidos.get(n).map(Textarea::new))
+                .child(
+                    v_flex()
+                        .gap(esp::E6)
+                        // Com rótulo: o campo preenchido perde a dica de dentro.
+                        .children(condicoes.get(n).map(|campo| h_flex().gap(esp::E8).child(div().flex_none().w(r(52.)).metadado().text_color(Cores::tenue()).child(tr!("Só se"))).child(div().flex_1().min_w_0().child(Input::new(campo).small()))))
+                        .children(campos_das_etapas.get(n).map(|campo| h_flex().gap(esp::E8).child(div().flex_none().w(r(52.)).metadado().text_color(Cores::tenue()).child(tr!("Campos"))).child(div().flex_1().min_w_0().child(Input::new(campo).small())))),
+                )
+                .children((espera.is_some() || junto.is_some()).then(|| h_flex().flex_wrap().gap(esp::E4).children(espera).children(junto)))
+                .children(saida)
+                .children(devolvidos)
+                .into_any_element()
+        };
+        let mut quadro: Vec<AnyElement> = vec![gatilho.into_any_element()];
+        for grupo in &grupos {
+            let primeira = grupo[0];
+            let Some(etapa) = fluxo.etapas.get(primeira) else { continue };
+            quadro.push(ligacao());
+            // A aprovação antes da etapa vira um nó próprio, como no OpenBot.
+            if etapa.aprovar {
+                let espera_aqui = esperando && corrida.is_some_and(|c| c.etapa == primeira);
+                let (motor_a, alvo) = (self.motor.clone(), id.clone());
+                quadro.push(
+                    no_do_fluxo(Lucide::Hand, tr!("Aprovação"), espera_aqui.then(|| (tr!("espera você"), Cores::espera())), espera_aqui.then(Cores::espera), window)
+                        .child(
+                            h_flex()
+                                .gap(esp::E8)
+                                .child(div().flex_1().min_w_0().text_size(r(13.)).line_height(r(19.)).text_color(Cores::texto()).child(tr!("Espera você aprovar antes da etapa {n}.", n = primeira + 1)))
+                                .children(espera_aqui.then(|| {
+                                    botao_primario("aprovar-no-no", Some(Lucide::CircleCheckBig.into()), tr!("Aprovar"), TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| motor_a.update(cx, |m, cx| m.aprovar_etapa(&alvo, cx)))
+                                })),
+                        )
+                        .into_any_element(),
+                );
+                quadro.push(ligacao());
+            }
+            let largura = match grupo.len() {
+                1 => LARGURA_DO_NO,
+                2 => 340.,
+                _ => 280.,
+            };
+            let nos: Vec<AnyElement> = grupo.iter().filter_map(|n| fluxo.etapas.get(*n).map(|e| no_da_etapa(*n, e, largura))).collect();
+            if grupo.len() > 1 {
+                quadro.push(
+                    v_flex()
+                        .items_center()
+                        .gap(esp::E6)
+                        .child(div().metadado().text_color(Cores::tenue()).child(tr!("Rodam juntas")))
+                        .child(h_flex().items_start().justify_center().flex_wrap().gap(esp::E16).children(nos))
+                        .into_any_element(),
+                );
+            } else {
+                quadro.extend(nos);
+            }
+        }
+        let id_m = id.clone();
+        if !viva {
+            quadro.push(ligacao());
+            quadro.push(
+                h_flex()
+                    .id("nova-etapa")
+                    .w(r(LARGURA_DO_NO))
+                    .h(r(44.))
+                    .justify_center()
                     .gap(esp::E8)
-                    .p(esp::E12)
                     .rounded(raio::cartao())
-                    .bg(Cores::cartao_elevado())
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(esp::E8)
-                            .child(Self::rotulo(tr!("Etapa {n}", n = n + 1)))
-                            .child(bot)
-                            // A que roda junto não tem aprovação própria: vale a da primeira do grupo.
-                            .children((!etapa.junto).then_some(aprovar))
-                            .children(junto)
-                            .children(agora)
-                            .child(div().flex_1())
-                            .children(tirar),
-                    )
-                    .children(pedidos.get(n).map(Textarea::new))
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(esp::E8)
-                            // Com rótulo: o campo preenchido perde a dica de dentro.
-                            .children(condicoes.get(n).map(|campo| h_flex().flex_1().min_w(r(240.)).gap(esp::E8).child(div().flex_none().metadado().text_color(Cores::tenue()).child(tr!("Só se"))).child(div().flex_1().child(Input::new(campo).small()))))
-                            .children(campos_das_etapas.get(n).map(|campo| h_flex().flex_1().min_w(r(240.)).gap(esp::E8).child(div().flex_none().metadado().text_color(Cores::tenue()).child(tr!("Campos"))).child(div().flex_1().child(Input::new(campo).small())))),
-                    )
-                    .children(saida)
-                    .children(devolvidos)
-                    .into_any_element()
-            })
-            .collect();
+                    .border_1()
+                    .border_dashed()
+                    .border_color(Cores::borda_forte())
+                    .text_color(Cores::tenue())
+                    .cursor_pointer()
+                    .hover(|d| d.bg(Cores::hover()).text_color(Cores::texto()))
+                    .child(super::componentes::icone(Lucide::Plus, 14., window))
+                    .child(div().rotulo().child(tr!("Adicionar etapa")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.motor.update(cx, |m, cx| {
+                            let bot = m.time().bots.first().map(|b| b.id.clone()).unwrap_or_default();
+                            m.mudar_fluxo(&id_m, |f| f.etapas.push(Etapa { bot, ..Default::default() }), cx)
+                        });
+                        this.escolher(Some(Escolha::Fluxo(id_m.clone())), window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if fluxo.etapas.len() > 1 {
+            quadro.push(
+                div()
+                    .w(r(LARGURA_DO_NO))
+                    .pt(esp::E8)
+                    .text_center()
+                    .metadado()
+                    .text_color(Cores::apagado())
+                    .child(tr!("Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1 e {campo}, um campo dela.", marca = "{{1}}", campo = "{{1.total}}"))
+                    .into_any_element(),
+            );
+        }
         // As passadas que já acabaram, a mais nova em cima.
         let passadas: Vec<AnyElement> = fluxo
             .passadas
@@ -1403,65 +1580,23 @@ impl TelaDoTime {
                     .into_any_element()
             })
             .collect();
-        let historico = (!passadas.is_empty()).then(|| v_flex().gap(esp::E8).child(Self::rotulo(tr!("Passadas"))).children(passadas));
-        let dica_das_etapas = (fluxo.etapas.len() > 1).then(|| Self::dica(tr!("Cada etapa recebe o que a anterior devolveu. No pedido, {marca} vira o resultado da etapa 1 e {campo}, um campo dela.", marca = "{{1}}", campo = "{{1.total}}")));
-        let (id_m, id_x) = (id.clone(), id.clone());
+        if !passadas.is_empty() {
+            quadro.push(div().h(r(16.)).into_any_element());
+            quadro.push(no_do_fluxo(Lucide::RotateCcwClock, tr!("Passadas"), None, None, window).gap(esp::E12).children(passadas).into_any_element());
+        }
         v_flex()
-            .w_full()
-            .max_w(r(760.))
-            .gap(esp::E16)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(esp::E8)
-                    .child(div().flex_1().min_w(r(160.)).child(Input::new(nome)))
-                    .children(acoes)
-                    .child(botao_perigo("apagar-fluxo", Some(Lucide::Trash.into()), tr!("Apagar"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(move |this, _, window, cx| {
-                        this.motor.update(cx, |m, cx| m.apagar_fluxo(&id_x, cx));
-                        this.escolher(None, window, cx);
-                    }))),
-            )
-            .child(div().metadado().text_color(if esperando { Cores::espera() } else { Cores::tenue() }).child(estado_do_fluxo(fluxo, m)))
+            .size_full()
+            .child(cabecalho)
             // A condição ou os campos mal escritos: o fluxo não roda até consertar.
-            .children(fluxo.erro_de_escrita().map(|erro| div().metadado().text_color(Cores::vermelho()).child(erro)))
+            .children(fluxo.erro_de_escrita().map(|erro| div().flex_none().px(esp::E24).py(esp::E8).metadado().text_color(Cores::vermelho()).child(erro)))
             .child(
-                v_flex()
-                    .gap(esp::E4)
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(esp::E8)
-                            .child(Self::rotulo(tr!("Hora marcada")))
-                            .child(escolha_da_hora)
-                            .children(fluxo.com_hora.then(|| div().w(r(88.)).child(Input::new(if fluxo.a_cada.is_some() { intervalo } else { hora }).small()))),
-                    )
-                    .child(Self::dica(match fluxo.horario.as_ref().filter(|_| fluxo.com_hora && fluxo.a_cada.is_none()) {
-                        _ if fluxo.com_hora && fluxo.a_cada.is_some() => tr!("Roda a cada {tempo}. Com o Vitral fechado, roda uma vez ao abrir.", tempo = intervalo_escrito(fluxo.a_cada.unwrap_or_default())),
-                        Some(horario) => {
-                            use chrono::{Datelike as _};
-                            let local = crate::modelo::no_fuso_local(crate::modelo::agora() as i64);
-                            let hoje = (local.year(), local.ordinal());
-                            match horario.dias_ate_rodar(local.weekday().num_days_from_monday() as u8, fluxo.dia_da_ultima == Some(hoje)) {
-                                0 => tr!("Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.", hora = horario.escrito()),
-                                1 => tr!("Roda amanhã às {hora}.", hora = horario.escrito()),
-                                dias => tr!("Roda em {dias} dias, às {hora}.", dias = dias, hora = horario.escrito()),
-                            }
-                        }
-                        None => tr!("Roda pelo botão ou pelo comando {comando}", comando = format!("vitral --fluxo \"{}\"", fluxo.nome)),
-                    })),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(pontos_do_quadro())
+                    .child(div().id("quadro-do-fluxo").absolute().inset_0().overflow_y_scroll().child(v_flex().w_full().items_center().px(esp::E24).py(esp::E32).children(quadro))),
             )
-            .children(etapas)
-            .children((!viva).then(|| {
-                h_flex().child(botao_fantasma("nova-etapa", Some(Lucide::Plus.into()), tr!("Etapa"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(move |this, _, window, cx| {
-                    this.motor.update(cx, |m, cx| {
-                        let bot = m.time().bots.first().map(|b| b.id.clone()).unwrap_or_default();
-                        m.mudar_fluxo(&id_m, |f| f.etapas.push(Etapa { bot, ..Default::default() }), cx)
-                    });
-                    this.escolher(Some(Escolha::Fluxo(id_m.clone())), window, cx);
-                })))
-            }))
-            .children(dica_das_etapas)
-            .children(historico)
             .into_any_element()
     }
 
@@ -1503,6 +1638,14 @@ impl Render for TelaDoTime {
             && let Some(canal) = time.canal(id)
         {
             let tela = self.tela_do_canal(canal, m, window, cx);
+            return self.moldura(tela, window, cx);
+        }
+        // O fluxo também: é um quadro, com o cabeçalho e o × dele, e os nós rolam por dentro.
+        if self.modo == Modo::Usar
+            && let Some(Escolha::Fluxo(id)) = &self.escolha
+            && let Some(fluxo) = time.fluxo(id)
+        {
+            let tela = self.tela_do_fluxo(fluxo, &self.campos, m, window, cx);
             return self.moldura(tela, window, cx);
         }
         let detalhe = match &self.escolha {

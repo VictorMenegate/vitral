@@ -831,8 +831,10 @@ pub struct Janela {
     quadro: Option<Entity<quadro_ideias::QuadroDeIdeias>>,
     /// O time (os bots, os canais e os fluxos) aberto no lugar das conversas (`bots`).
     time: Option<Entity<bots::TelaDoTime>>,
-    /// O navegador embutido aberto no lugar das conversas (`navegador`).
+    /// O navegador embutido na janela inteira, por cima de tudo (`navegador`).
     navegador: Option<Entity<navegador::TelaDoNavegador>>,
+    /// A aba Navegador do painel da direita, com as páginas abertas em miniatura.
+    navegador_no_painel: bool,
     /// As faixas "abriu tal página no navegador" que você fechou (o chat e o endereço).
     faixas_do_navegador_fechadas: std::collections::HashSet<String>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
@@ -1112,6 +1114,7 @@ impl Janela {
             quadro: None,
             time: None,
             navegador: None,
+            navegador_no_painel: false,
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             motor: None,
             selecionado: None,
@@ -1859,7 +1862,8 @@ impl Janela {
         if let Ok(tela) = std::env::var("VITRAL_TELA")
             && let Some(resto) = tela.strip_prefix("navegador")
         {
-            self.abrir_navegador(window, cx);
+            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            self.abrir_navegador_cheio(dono, window, cx);
             if let (Some(navegador), Some(endereco)) = (self.navegador.clone(), resto.strip_prefix(':')) {
                 navegador.update(cx, |n, _| n.abrir(endereco));
             }
@@ -2135,7 +2139,7 @@ impl Janela {
             && match self.aba_direita {
                 abas_direita::AbaDireita::Arquivo(_) => self.arquivo_aberto.is_some() || self.selecionado.is_some(),
                 abas_direita::AbaDireita::Arquivos => true,
-                abas_direita::AbaDireita::Navegador => self.navegador.is_some(),
+                abas_direita::AbaDireita::Navegador => self.navegador_no_painel,
                 abas_direita::AbaDireita::Chat => {
                     self.selecionado.is_some() || self.arquivo_aberto.is_some()
                 }
@@ -2748,6 +2752,8 @@ impl Janela {
                     .children(barra_de_baixo),
             )
             .children(self.faixa_de_gravacao(&motor, cx))
+            // O navegador na janela inteira, como no OpenBot: por cima de tudo, até o "Voltar ao chat".
+            .children(self.navegador_por_cima())
             // O uso do plano flutua no canto de cima, à direita, embaixo do × (dono, 16/11/2026), só
             // sem a barra de baixo, que já o mostra (Linear, 25/11/2026).
             .children(self.uso_no_canto(cx).filter(|_| !self.lista))
