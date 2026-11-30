@@ -50,6 +50,16 @@ pub fn formatar_custo(usd: f64) -> String {
 /// "19 s", "2 min 13 s", "1 h 05 min": quanto algo levou (ou leva), com espaço como o resto do
 /// app ("2 min", "1 h"). Os segundos e os minutos de dentro têm dois dígitos, para o tempo que
 /// anda não mudar de largura a cada batida.
+/// O que os dois botões de um pedido dizem: "Negar" e "Permitir", menos no pedido de ajuda no
+/// navegador, que não é uma permissão (o bot espera você fazer algo na página).
+pub fn rotulos_do_pedido(ferramenta: &str) -> (gpui_kit::SharedString, gpui_kit::SharedString) {
+    if ferramenta == crate::motor::licenca::PEDIR_AJUDA {
+        (crate::tr!("Não vou fazer"), crate::tr!("Pronto"))
+    } else {
+        (crate::tr!("Negar"), crate::tr!("Permitir"))
+    }
+}
+
 pub fn duracao_curta(s: u64) -> String {
     match s {
         0..60 => format!("{s} s"),

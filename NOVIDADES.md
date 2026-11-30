@@ -3,6 +3,33 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.14.0
+
+Fala no lugar de digitar, um time de bots que trabalha junto e um navegador dentro do Vitral.
+
+- **Voz.** O microfone da caixa: o que você fala vai aparecendo escrito na caixa, transcrito no
+  próprio computador (o áudio não sai dele). Na primeira vez o Vitral baixa o modelo de voz, de
+  670 MB. **Concluir** fecha a fala sem enviar; o X desfaz.
+- **Bots.** O item Bots da lista abre a aba do time: cada bot com nome, instruções, IA, pasta e
+  memória próprios, um rosto e o estado dele. Um bot passa trabalho a outro e espera a resposta.
+  Os campos ficam em Configurações > Bots.
+- **Canais.** Uma conversa com vários bots: @nome fala com um só; sem citar ninguém, responde o
+  líder do canal (ou todos).
+- **Fluxos.** Etapas em sequência, cada uma de um bot: a sua aprovação antes de uma etapa,
+  etapas que rodam juntas, condição para rodar, campos que a resposta tem de trazer, hora
+  marcada, intervalo e o comando `vitral --fluxo <nome>`. A passada que falhou continua da etapa
+  em que parou, e o histórico guarda as últimas.
+- **Reservas.** Quando o plano de um bot bate o limite, ele passa para a próxima IA da lista e
+  volta sozinho na hora em que o plano renova.
+- **Navegador embutido.** Páginas abertas dentro do Vitral, por você e pelos chats e bots, que
+  leem, clicam e preenchem. Cada site pede a sua permissão, o endereço da rede do próprio aparelho
+  não abre, e o que a página diz chega ao agente marcado como texto de terceiros. Quando só você
+  pode seguir (uma senha, um CAPTCHA), o bot pede e o navegador vem para a frente. Usa o Chrome,
+  Chromium, Edge, Brave ou Helium que já estiver instalado.
+- **Ideias.** O quadro volta a ser só das ideias.
+- **Desenho.** No modo foco, a lista e a barra de baixo deslizam juntas; a miniatura do anexo
+  com os cantos redondos; a lista sem o item "Arquivos".
+
 ## 0.13.1
 
 Conserta a 0.13.0, que fechava sozinha, e traz ajustes de desenho e de uso.

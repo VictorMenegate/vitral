@@ -387,5 +387,15 @@
  "… mais {quantas} saíram": "… {quantas} more removed",
  "Limpa a conversa e começa do zero": "Clears the conversation and starts over",
  "Economia de tokens": "Token saving",
- "Limpar a conversa": "Clear the conversation"
+ "Limpar a conversa": "Clear the conversation",
+ "Parar de ouvir": "Stop listening",
+ "Falar a mensagem": "Speak the message",
+ "Ouvindo": "Listening",
+ "Baixando o modelo de voz (670 MB)": "Downloading the voice model (670 MB)",
+ "Transcrevendo": "Transcribing",
+ "O microfone \"{nome}\" não captou som. Troque a entrada de áudio do sistema e fale de novo.": "The microphone \"{nome}\" picked up no sound. Change the system audio input and speak again.",
+ "O microfone não captou som. Confira a entrada de áudio do sistema e fale de novo.": "The microphone picked up no sound. Check the system audio input and speak again.",
+ "Ouvi som, mas não entendi nenhuma palavra.": "I heard sound but couldn't make out any words.",
+ "O microfone \"{nome}\" só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.": "The microphone \"{nome}\" sent only noise, no voice. Check that it is on or change the system audio input.",
+ "O microfone só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.": "The microphone sent only noise, no voice. Check that it is on or change the system audio input."
 }

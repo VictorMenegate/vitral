@@ -1509,8 +1509,8 @@ na descrição ("(user)", "(project)", "(plugin) …", `builtin`) e o arquivo se
 `.claude/skills` da pasta e das pastas de cima, na conta (`CLAUDE_CONFIG_DIR` ou `~/.claude`) e nos
 plugins de `installed_plugins.json`. Vale 10 minutos (`precisa_perguntar`) e é refeito ao trocar o
 agente do chat. O menu abre para a palavra sob o cursor, e não só para a última (`gatilho_em`): o
-`/`, o `@` e o `#` em qualquer palavra (no meio do texto o `/` só oferece as skills, e um caminho
-como `/home/x` não abre o menu); escolher troca a palavra inteira
+`/`, o `@` e o `#` em qualquer palavra (no meio do texto, um caminho como `/home/x` não abre o
+menu); escolher troca a palavra inteira
 (`trocar_palavra`) e passa pelo espaço que já existia. Caminho com espaço vai entre aspas
 (`@"minha pasta/a b.rs"`, também em `mencao.rs`). Na caixa estreita (3 painéis a 150%) o chip do
 modelo mantém o nome da família ("Opus", "Fable"); modo e esforço ficam só com o ícone, e o nome
@@ -2567,46 +2567,30 @@ por pasta e, em cada chat, a frase, o tempo, a pendência e os arquivos).
   dias, do começo do dia de seis dias atrás até agora. O resumo é montado ao abrir e ao trocar de
   período, não a cada quadro.
 
-## Tarefas (Ctrl+I)
+## Ideias (Ctrl+I)
 
-Todos os chats e as ideias num quadro só, no jeito do Better Paseo, o plugin do Paseo que põe os
-agentes num quadro (`src/ideias.rs`, `src/motor/ideias.rs` e `src/ui/quadro_ideias.rs`; dono,
-26/11/2026: "faz o quadro de ideias ser tipo esse better paseo, pode trocar o nome também, e faz
-ele abrir no lugar dos chats e ainda ter como salvar as ideias"). Era o Quadro de ideias, num
-diálogo. Abre pelo Ctrl+I (de novo, volta às conversas), pelo item **Tarefas** da lista, embaixo
-de Conversas e Arquivos, e por **Ideias deste chat** no menu de uma conversa (o botão direito na
-lista ou no cabeçalho, ou Shift+F10), que mostra só as ideias dela e o cartão dela.
+O quadro das ideias que você anota para não esquecer (`src/ideias.rs`, `src/motor/ideias.rs` e
+`src/ui/quadro_ideias.rs`). Só ideias: entre 26 e 27/11/2026 ele se chamou Tarefas e trazia
+também todos os chats, em raias pelo estado deles, no jeito do Better Paseo; o dono achou que
+assim não servia ("faz o tarefas ser só de ideias de novo, tava meio inútil antes") e os chats
+saíram. Abre pelo Ctrl+I (de novo, volta às conversas), pelo item **Ideias** da lista, embaixo de
+Conversas, e por **Ideias deste chat** no menu de uma conversa (o botão direito na lista ou no
+cabeçalho, ou Shift+F10), que mostra só as ideias dela.
 
 O quadro ocupa o lugar das conversas e da direita, num cartão só; a lista fica. O ×, o Esc (o
 primeiro limpa a busca), o item **Conversas** e abrir qualquer conversa voltam a elas. Em cima, o
-nome, como está o Linear (com o ⟳ e a tomada) e o fechar; embaixo, os filtros: o agente (Todos,
-Claude, Codex, Gemini, só os que têm chat), a pasta, a origem das ideias (com o Linear ligado) e a
-busca, que procura no título, na pasta, no modelo e no primeiro pedido dos chats, e no título, no
-pedido e no porquê das ideias.
+nome, como está o Linear (com o ⟳ e a tomada) e o fechar; embaixo, os filtros: a pasta, a origem
+das ideias (com o Linear ligado) e a busca, que procura no título, no pedido e no porquê.
 
-São cinco raias, que dividem a largura e rolam de lado abaixo de 180 cada:
+São quatro colunas, que dividem a largura e rolam de lado abaixo de 200 cada: **Ideias**,
+**Próximas**, **Fazendo** e **Feitas**. Só você anota: nenhum chat põe ideia no quadro sozinho
+(dono, 18/11/2026: "essas ideias é pra ser coisas do futuro que vou colocando pra não esquecer").
+O campo do alto da primeira coluna anota com o Enter; a ideia entra na pasta do filtro, na do chat
+à vista (sem chat, na pasta de trabalho), ou, no quadro de um chat, já dele. O cartão se arrasta
+de uma coluna para outra (ou pelo botão direito, **Mover para**), e ao abrir o chat de uma ideia
+ela passa para Fazendo.
 
-- **Ideias:** o kanban das ideias. Só você anota: nenhum chat põe ideia no quadro sozinho (dono,
-  18/11/2026: "essas ideias é pra ser coisas do futuro que vou colocando pra não esquecer"). O
-  campo do alto anota com o Enter; a ideia entra na pasta do filtro, na do chat à vista (sem chat,
-  na pasta de trabalho), ou, no quadro de um chat, já dele. As Próximas vêm primeiro, com o selo.
-- **Esperando você:** os chats com pedido de permissão, plano, pergunta, erro ou parada. A
-  permissão se responde no cartão (**Negar** e **Permitir**; um comando perigoso ou comprido leva à
-  conversa, como no aviso).
-- **Trabalhando:** os chats com turno andando, com o que fazem agora ("Leu admin.py") e quantos
-  subagentes trabalham; a ideia em Fazendo sem chat também fica aqui.
-- **Para ver:** as respostas que você ainda não viu.
-- **Feitas:** os chats parados das últimas duas semanas, até 30 (**Mostrar mais** traz o resto; com
-  busca ou pasta, vêm todos), e as ideias feitas sem chat.
-
-O cartão de um chat não se arrasta: a raia sai do estado dele. Ele mostra o estado, a marca do
-agente e a pasta, o título, o que pede ou faz (ou a primeira linha da última resposta), os selos
-(o modelo, "Ideia" quando uma ideia virou ele, os subagentes, Fixada) e há quanto tempo mexeu. Com
-o ponteiro, **Parar** (trabalhando) ou **Arquivar**; o clique abre a conversa; o botão direito
-tem abrir, parar, fixar e arquivar. A ideia que virou chat (Fazendo ou Feita, com o chat vivo)
-aparece só no cartão do chat.
-
-- **Cartão de ideia:** o cinza dos cartões sobre o preto da raia, um degrau mais claro com o
+- **Cartão de ideia:** o cinza dos cartões sobre o preto da coluna, um degrau mais claro com o
   ponteiro, sem borda. O título (até 2 linhas), o porquê ou o começo do pedido (2 linhas) e uma
   linha de fatos, cortada na borda sem reticências: o chat da ideia com o estado dele (ou a
   pasta), o código da issue e o responsável. Com o ponteiro em cima, o botão de mandar.
@@ -2615,7 +2599,7 @@ aparece só no cartão do chat.
   dela, sem cortar o turno que estiver rodando, e abre a conversa; sem chat, **Abrir chat** cria
   um na pasta do cartão, com o pedido como primeira mensagem, e liga o cartão a ele. Nos dois
   casos o cartão vai para Fazendo. O botão direito de um cartão com chat tem os dois.
-- **Arrastar:** o cartão de ideia vai para Ideias, Trabalhando (Fazendo) ou Feitas; solto em cima
+- **Arrastar:** o cartão vai para qualquer uma das quatro colunas; solto em cima
   de outro, entra logo antes dele (a ordem de uma coluna é a `ordem` de cada cartão, crescente).
 - **Clique:** abre a edição, com a seta de voltar: título, **Pedido para o chat** (vazio, vai o
   título), **Chat**, **Pasta** (só para o chat novo), **Coluna**, **Apagar** (com Desfazer no
@@ -2654,6 +2638,221 @@ do Vitral, guardados no cartão.
   também fica só no Vitral (o campo diz "Nova ideia só no Vitral"). O quadro abre no último filtro
   escolhido, até fechar o app. Sem o Linear ligado, o filtro não aparece.
 - **Desligar** (o ícone da tomada) apaga a chave; os cartões das issues saem do quadro.
+
+## Bots, canais e fluxos
+
+Um time de agentes no computador, no jeito do OpenBot (`src/bots.rs`, `src/motor/bots.rs` e
+`src/ui/bots.rs`; dono, 27/11/2026: "quero fazer um tipo o OpenBot", "faz tudo sem ser o app de
+celular", "pede permissão com opção"). O item **Bots** da lista troca a lista de conversas pela
+**aba dos bots** (dono, 30/11/2026: "os bots têm que estar mais separados das conversas"): os
+bots com o rosto e o estado de cada um (trabalhando, esperando você, com erro, respondeu), os
+canais e os fluxos, cada grupo com o **+**. Clicar num bot abre a conversa dele; num canal ou
+num fluxo, a tela dele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
+bot (nome, instruções, memória, IA, reservas, pasta, permissão) ficam em **Configurações >
+Bots** (o lápis da aba). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
+IA"): os agentes instalados em grupos, cada um com o padrão dele e os modelos que oferece (as
+famílias do Claude, o catálogo do Codex e o dos ACP), com a marca; o chip mostra "Codex · Padrão".
+Cada reserva usa o mesmo menu. Era um menu de agente e um campo para escrever o nome do modelo. Fica em `time.json`, na pasta de dados (os campos que esta versão não
+conhece são regravados como vieram; ilegível, o arquivo é copiado ao lado e o time abre vazio).
+
+Em 13/11/2026 o dono cortou o Mestre, as rotinas e os ajudantes por não usar. Isto traz parte
+disso de volta a pedido dele, com uma diferença: nada existe de fábrica e nada roda sozinho sem
+ele ter montado.
+
+- **Bot:** um agente com nome, instruções, pasta, agente e modelo próprios. Ele conversa num chat
+  comum, criado na primeira vez (**Conversar** o abre), com o nome dele no título; as instruções
+  vão no prompt de sistema desse chat, junto de quem são os outros bots (os outros chats só
+  recebem os nomes). Os campos da tela gravam a cada tecla, mas só o bot muda: o agente e o modelo
+  passam para o chat quando o próximo turno dele começa, e mudar a pasta dá a ele um chat novo.
+  Apagar o bot deixa o chat na lista, como um chat comum.
+- **Rosto:** cada bot tem o dele (`src/ui/componentes/rosto.rs`; dono, 30/11/2026: "um rostinho,
+  tipo algo bem simples como uns olhos e shaders diferentes e o formato do logo"): o quadrado de
+  cantos redondos do botão do logo, com a malha dele numa cor e num desenho que saem do id do bot,
+  e dois olhos. Olha para baixo e aperta os olhos quando trabalha; olha para você quando espera;
+  fecha os olhos num traço quando o último turno deu erro.
+- **Permissão:** **Roda sem perguntar** solta o bot (o modo sem perguntas do agente). **Pede
+  permissão** pede mesmo com o Vitral inteiro em "Sem perguntar", que é como ele vem de fábrica:
+  aí o chat do bot fica em "Aceitar edições" (as edições na pasta passam, o resto pergunta). O
+  modo escolhido à mão no chat dele vale por cima. Acordar um bot solto a mando de um chat que
+  pergunta (`pedir_ao_bot`, ou citá-lo no canal) pede a sua licença antes (`motor/licenca.rs`).
+- **Montar pela conversa:** `criar_bot` e `criar_fluxo` deixam um chat montar o time a seu pedido
+  ("cria um bot que confere os números", "monta um fluxo que…"). O bot nasce pedindo permissão,
+  sem reserva, na pasta vazia dele ou na do chat que o criou; o fluxo nasce sem hora e não roda
+  sozinho. Soltar um bot, marcar hora e rodar continuam só com você. Há um teto (12 bots, 20
+  fluxos, 8 etapas por fluxo criado assim) e o nome repetido é recusado.
+- **Passar tarefa:** todo chat tem `listar_bots`, `pedir_ao_bot` e `falar_no_canal`. O pedido
+  entra na fila do chat do bot como `[de: pedido de …]`, e a resposta final dele volta sozinha
+  para quem pediu, como `[de: resposta de …]`. Quem pede a um colega no meio de um trabalho
+  (uma etapa, uma fala do canal) fica devendo a resposta desse trabalho até a do colega chegar: o
+  que segue para quem pediu a ele é o texto do turno em que ela chega, não o "pedi ao fulano".
+  Vale o freio de ciclo dos chats (a sétima mensagem seguida entre os mesmos dois espera você
+  falar), e ele recomeça quando você fala no canal ou roda um fluxo. Com `espera_resposta` falso,
+  o pedido é um **aviso** (`[de: aviso de …]`): o bot recebe, nada volta e ninguém fica esperando.
+- **Um pedido por turno:** a fila do chat separa as origens (um canal, um fluxo, um pedido): cada
+  turno responde a uma só, e as outras esperam a vez.
+- **Reservas:** os agentes e modelos para onde o bot passa, em ordem, quando o plano bate o
+  limite e não há outra conta para trocar (só o limite do plano conta; o limite passageiro de
+  requisições, não). Até 4. O chat muda para a primeira, avisa na conversa e repete o turno; se
+  essa também bater o limite, vai para a seguinte. A volta ao agente dele é na hora em que o
+  plano renova, a que o provedor informou ao recusar o turno (no Claude, o fim do limite da
+  conta; no Codex, a renovação da janela que encheu) mais um minuto; sem essa hora, 5 h depois.
+  A tela mostra desde quando ele está na reserva e quando volta, com o **Voltar agora**. A
+  reserva única das versões de antes vira a primeira da lista ao abrir.
+- **Canal:** uma conversa em que você escreve e os bots do canal respondem. Com `@nome` (sem
+  ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
+  todos, ou só para o **líder**, se o canal tem um (o menu Líder da tela): ele responde ou passa
+  a um colega citando-o na resposta, em vez de cada bot gastar um turno com a mesma fala. Cada
+  bot recebe as últimas 8 falas junto, e a resposta final do turno dele entra no
+  canal. A fala de um bot só chama outro se o citar. O canal guarda as últimas 400 falas e mostra
+  as 120 mais novas, a mais nova em cima.
+- **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o pedido da etapa e o que a
+  anterior devolveu. No pedido, `{{1}}` (ou `{{etapa 1}}`) vira o resultado da etapa 1, para citar
+  qualquer etapa de antes e não só a anterior. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
+  o ponto âmbar, e o aviso do sistema sai com a janela em segundo plano). **Rodar agora** começa
+  uma passada; **Parar** a encerra (interrompe o bot se ele está na etapa; se a etapa ainda
+  esperava na fila dele, só a tira da fila). Com a passada andando, o bot de cada etapa não troca.
+  A **hora marcada** roda uma vez por dia, todo dia ou só nos dias úteis, na hora do computador;
+  marcada para um momento que hoje já passou, começa no dia seguinte, e a tela diz quando roda.
+  Com o Vitral fechado na hora, roda ao abrir no mesmo dia. A passada que falhou ou foi parada
+  ganha o **Continuar da etapa N**: repete só aquela etapa, com o pedido como está agora, e as
+  de antes ficam com o que já devolveram. A tela guarda as últimas 20 **passadas** (quando, como
+  acabou, quanto durou e o começo do resultado) e mostra as 8 mais novas.
+- **Etapas juntas, condição e campos** (30/11/2026, o que ficou de fora do estudo do OpenBot):
+  **Junto com a anterior** põe a etapa para rodar ao mesmo tempo que a de antes; as seguidas
+  assim formam um grupo, a etapa depois dele espera todas e recebe o que cada uma devolveu. A
+  aprovação de um grupo é a da primeira etapa dele. **Campos** ("urgente: sim/não, total:
+  número, tipo: troca|defeito, obs") são o que a resposta da etapa tem de trazer além do texto:
+  o pedido diz quais, o bot os entrega por `responder_etapa`, o Vitral confere na hora (o tipo
+  errado volta para ele consertar) e a etapa que termina sem eles faz o fluxo falhar. **Só se**
+  ("urgente = sim", "2.total > 100", "1 contém urgente"; =, !=, >, <, >=, <=, contém, não
+  contém) é conferido pelo Vitral, sem modelo, antes de a etapa começar: a que não vale é
+  pulada. No pedido, `{{2.total}}` e `{{total}}` viram o campo, e `{{entrada}}` o que o gatilho
+  passou. A condição ou os campos mal escritos aparecem em vermelho e o fluxo não roda. É uma
+  lista com ramos, não um grafo: não há laço nem editor de nós.
+- **Mais gatilhos:** **A cada** roda o fluxo de tanto em tanto tempo (de 5 min a uma semana); a
+  primeira passada é um intervalo depois de ligar. A hora de um dia anterior que passou em branco
+  com o Vitral fechado vira UMA passada ao abrir, por mais dias que tenham sido (a de hoje
+  continua valendo). E `vitral --fluxo <nome> [entrada]` roda o fluxo no app aberto, de um
+  script, do cron ou de outro programa: é o lugar do webhook do OpenBot sem abrir porta, pelo
+  mesmo canal com senha que o `vitral <pasta>` usa. O que não roda vira um aviso na janela.
+- **Memória do bot:** cada bot tem a dele (até 8000 letras), que vai no prompt de sistema do chat
+  dele. Ele guarda com `lembrar` e tira com `esquecer`; a cada 10 turnos, com ele livre, recebe
+  o pedido de rever a memória das últimas conversas. Você lê e corrige em Configurações > Bots
+  (uma lembrança por linha).
+- **O turno que não termina:** o Parar no chat do bot e o processo que cai avisam o canal, a
+  etapa e quem pediu ("o turno foi interrompido"); ao abrir o app, a passada que tinha ficado
+  "rodando" vira falha, para o Rodar agora e a hora marcada voltarem a valer.
+
+O que liga um turno a quem o pediu é o `de` da entrada da fila ("canal <id> …", "fluxo <id> …",
+"pedido de …"): no fim do turno, `fim_de_turno_do_time` lê as entradas dele e leva o texto final
+para o canal, para o fluxo ou para o chat que pediu.
+
+**O que veio do estudo do OpenBot (30/11/2026).** O dono pediu "baixa o open bot pra entender
+como ele funciona e fazer melhorias aqui". O código dele (`nightly-labs/openbot`, Electron +
+TypeScript) é PolyForm Noncommercial: só as ideias vieram, nenhuma linha. Entraram o líder do
+canal, o aviso sem resposta, continuar da etapa que falhou, o histórico de passadas, `{{N}}` no
+pedido, criar bot e fluxo pela conversa e o rosto com erro; depois, a pedido dele ("pode fazer o
+5 e o 3"), várias reservas em ordem com a volta na hora que o provedor informa e você assumir a
+página do navegador; e, no fim ("pode fazer o resto que ficou de fora"), etapas juntas,
+condição, campos, intervalo, a hora perdida, o gatilho por comando e a memória do bot. Ficou
+diferente do OpenBot de propósito: o fluxo é uma lista com ramos, não um grafo desenhado; o
+webhook virou `vitral --fluxo` (sem porta aberta); a memória é revista pelo próprio bot no
+modelo dele, não por um modelo barato à parte. O que o Vitral tem e ele não: licença por site
+no navegador, bloqueio da rede do aparelho e o conteúdo da página
+marcado como não confiável.
+
+**O aceite de ponta a ponta:** `ferramentas/aceite-do-time.sh <binario>` abre o Vitral de verdade
+num compositor sem tela (`cage`), com dados só do teste e o agente de mentira, e confere em um
+minuto e meio o que os testes de unidade não alcançam (não há teste que monte o motor inteiro): o
+fluxo com hora marcada que roda e termina, a passada no meio que vira falha ao abrir, as
+ferramentas do time, a licença do navegador e a do bot solto, a fala entre bots no canal, o
+histórico de passadas, o bot e o fluxo criados por um chat, o aviso e a fala sem `@nome` indo só
+para o líder (digitada na janela com o `wtype`; sem ele, essa é pulada), e o pedido de ajuda no
+navegador (recusado sem página; com uma página servida pelo próprio roteiro, o chat fica
+esperando você), as etapas juntas com campos e condição, o `vitral --fluxo` com entrada e a
+memória do bot. São 27 conferências. A
+tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
+
+## Navegador embutido
+
+Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem
+(`src/navegador.rs` e `src/ui/navegador.rs`; dono, 27/11/2026: "usa o navegador embutido").
+
+**Não é um lugar fixo da lista** (dono, 30/11/2026: "não é pra virar aba, é pra ser usado só
+quando precisa"): o item **Navegador** só aparece enquanto um chat tem uma página aberta, e a
+tela abre na aba desse chat, para você ver o que o bot vê (e mexer, se quiser). À mão, abre pelo
+botão da bússola no cabeçalho dos Bots. A tela tem as abas em cima (a sua e a de cada chat),
+voltar, avançar, recarregar e o endereço (o Enter abre; o que não é endereço vira busca), e a
+página embaixo.
+
+O Vitral não tem um motor de páginas, e o GPUI não embute uma webview no Wayland. O navegador é
+um Chromium que já está no computador (Chrome, Chromium, Edge, Brave ou Helium; `VITRAL_NAVEGADOR`
+aponta outro), aberto sem janela, com um perfil só do Vitral em `<cache>/navegador/perfil` (sem os
+seus logins) e comandado pelo protocolo de depuração dele. No Linux e no macOS a conversa é por
+dois canos que só o Vitral e ele têm (`--remote-debugging-pipe`, os descritores 3 e 4, passados por
+`processos::passar_canos`), com uma sessão por aba; nenhuma porta abre. Era uma porta local sem
+senha, e qualquer programa da máquina comandava o navegador (inclusive numa página em que você
+entrou pelo "Pronto"); trocado em 30/11/2026. No Windows continua a porta, num WebSocket escrito à
+mão (o cano pede passar os descritores pelo `lpReserved2` do `CreateProcess`, fora do `std`). Um
+lançador no PATH que abre a porta sozinho (um script com `--remote-debugging-port`, como o
+`~/.local/bin/helium` do dono, que deixa o Helium dele na 9222) é trocado pelo programa que ele
+chama (`exec …`): senão o navegador do Vitral abria a porta do mesmo jeito. A tela mostra a foto da página (sempre de 1280 por 800,
+tirada duas vezes por segundo, e só vira imagem nova quando a página muda); o clique, a roda e o
+teclado de quem está com o foco nela vão para a página (com Ctrl+A, Ctrl+V e Shift+Tab). Sem
+nenhum Chromium instalado, a tela diz o que instalar.
+
+**Uma aba por dono:** a sua e a de cada chat, cada uma com a thread e a ligação dela (um bot não
+navega na página do outro, e o pedido demorado de um não segura o seu clique). O Chromium é um só,
+sobe quando a tela abre ou no primeiro pedido, e morre com o Vitral; a aba parada há 15 min sem
+ninguém olhando se fecha, e a última leva o Chromium. No Helium a primeira página depois de subir
+demora (ele segura a rede enquanto carrega as listas do bloqueador): a navegação que não sai do
+lugar em 6 s é pedida de novo uma vez.
+
+**A sua licença, por site** (`src/motor/licenca.rs`): as ferramentas `navegador_*` passam pelo
+cartão de permissão do Vitral, para qualquer agente. **Permitir** vale para aquela chamada;
+**Não perguntar de novo** guarda `site:<servidor>` na conversa. O chat em "Sem perguntar" (o bot
+solto) passa direto. Depois de abrir, clicar ou escrever, se a página foi parar num site não
+liberado (um redirecionamento, um link), o conteúdo não volta ao agente. Os endereços da faixa
+169.254 e fe80 não abrem para agente nenhum. O modo "só HTTPS" do perfil fica desligado (o http
+pede licença como qualquer site).
+
+**O que volta ao agente:** a leitura vem entre as marcas `<conteudo_da_pagina
+nao_confiavel="sim">`, com o aviso de que é dado e não instrução (a página não consegue fechar a
+marca sozinha). O nome de um campo é o rótulo dele, nunca o que está escrito nele: a senha
+digitada não vai para o agente.
+
+**Você assume a página** (`navegador_pedir_ajuda`; ideia do OpenBot, o "takeover"): quando só
+você pode seguir (a senha, um código, o CAPTCHA), o chat pede com uma frase do que falta. O
+turno fica esperando você, o navegador vem para a frente na aba dele (é o único caso em que ele
+aparece sozinho) e uma faixa em cima da página diz quem pede e o quê, com **Pronto** e **Não vou
+fazer**. Você digita direto na página, sem passar pelo modelo; o Pronto devolve ao chat a página
+como ficou. Vale para qualquer chat, até o que roda sem perguntar: é um pedido de ajuda, não uma
+permissão. Sem página aberta na aba do chat, o pedido é recusado. O cartão da conversa, o sino e
+o aviso no app mostram os mesmos dois botões no lugar de Negar e Permitir.
+
+As ferramentas, todas no MCP do Vitral:
+
+- `navegador_abrir`: abre o endereço e devolve o título, o texto (até 12 mil letras) e, numerado,
+  o que dá para clicar ou preencher (até 150 itens). Só `http` e `https`.
+- `navegador_ler`: a mesma leitura, da página que está aberta.
+- `navegador_clicar` e `navegador_digitar`: o alvo é o número da leitura, o texto do botão (ou o
+  rótulo do campo) ou um seletor CSS. O número que sumiu é erro, não vira busca por texto; o
+  elemento com outro por cima (um aviso de cookies) não é clicado, e o agente fica sabendo o que
+  o cobre. O digitar troca o que estava no campo, escolhe a opção de uma lista pelo texto e pode
+  apertar Enter. Devolvem a leitura de como a página FICOU (esperam o documento trocar).
+- `navegador_captura`: grava a foto em `<cache>/navegador/capturas` (dez arquivos que se revezam)
+  e devolve o caminho.
+
+O `alert()` da página é fechado com OK e contado ao agente (antes travava tudo por meio minuto); o
+link de aba nova abre na mesma aba; um erro do protocolo não derruba o navegador, só a ligação
+caída. O navegador se apresenta como o Chrome comum, não como "HeadlessChrome": a loja do dono
+respondia 401 a isso. O teste `navegador_de_verdade` (ignorado) confere isso tudo num Chromium de
+verdade, com um servidor local de mentira.
+
+Falta: no Windows ainda é a porta de depuração local e sem senha; iframes e shadow DOM não entram
+na leitura; não há copiar da página nem arrastar; nada disto foi testado no Windows. A navegação
+que termina na página de erro do próprio navegador, ou que recria a página de antes no mesmo
+endereço (o Helium aborta as primeiras enquanto sobe), conta como página que não abriu.
 
 ## Línguas
 
@@ -2868,7 +3067,10 @@ conversa).
 
 Precisa do `claude` (Claude Code) no PATH ou em `~/.local/bin`, do `git`, e no Fedora de
 `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel fontconfig-devel
-freetype-devel libxcb-devel` para compilar. Das dependências em Rust, o `chrono` dá as datas no fuso
+freetype-devel libxcb-devel alsa-lib-devel` para compilar (o `alsa-lib-devel` é do microfone da
+mensagem por voz; no Debian e no Ubuntu, `libasound2-dev`). A transcrição da voz usa o
+`sherpa-onnx`, cujo `build.rs` baixa a biblioteca nativa pronta do GitHub na primeira compilação;
+o modelo (Parakeet, 670 MB) é baixado pelo app na primeira fala, para `voz/` nos dados. Das dependências em Rust, o `chrono` dá as datas no fuso
 local; já vinha no `Cargo.lock` pelo vendor.
 
 **No Windows** (10 1809 ou mais novo, x64): precisa do **Git para Windows** (o Claude Code roda os

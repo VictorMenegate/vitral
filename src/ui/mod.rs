@@ -52,6 +52,8 @@ mod painel_arquivo;
 mod paleta;
 mod pergunta;
 mod previa_markdown;
+mod bots;
+mod navegador;
 mod quadro_ideias;
 mod ramo;
 pub(crate) mod paineis;
@@ -67,6 +69,7 @@ mod trilho;
 mod onde_uso;
 mod uso_plano;
 mod visor_imagem;
+mod voz;
 mod vista_mensagens;
 pub mod zoom;
 
@@ -407,12 +410,92 @@ fn na_faixa_de_redimensionar(ponto: Point<Pixels>, window: &Window) -> bool {
 }
 
 /// A margem do cartão das conversas na peça dela: 8 em cima; 8 à direita na última; e, sem a
-/// lista (que leva junto a barra de baixo), 8 embaixo e 8 à esquerda na primeira.
-fn margem_do_cartao(d: Div, primeira: bool, ultima: bool, lista: bool) -> Div {
-    d.pt(esp::E8)
-        .when(ultima, |d| d.pr(esp::E8))
-        .when(!lista, |d| d.pb(esp::E8))
-        .when(!lista && primeira, |d| d.pl(esp::E8))
+/// lista (que leva junto a barra de baixo), 8 embaixo e 8 à esquerda na primeira. As duas folgas
+/// vão de 0 (lista ancorada) a 1 (sem ela).
+fn margem_do_cartao(d: Div, primeira: bool, ultima: bool, esquerda: f32, embaixo: f32) -> Div {
+    let folga = |f: f32| crate::tema::r(8. * f.clamp(0., 1.));
+    d.pt(esp::E8).when(ultima, |d| d.pr(esp::E8)).pb(folga(embaixo)).when(primeira, |d| d.pl(folga(esquerda)))
+}
+
+/// A lista (com a barra de baixo) saindo de vista e voltando: o modo foco e o Ctrl+B (dono,
+/// 27/11/2026: "faz a animação do modo foco direito").
+///
+/// O que dá para animar é pouco: mexer no cartão das conversas, na largura ou só no lugar, refaz
+/// o desenho de cada conversa a cada quadro (uns 45 ms por conversa, medido com o
+/// `VITRAL_QUADROS`), e a troca de largura refaz a quebra de todo o texto à vista (mais de 100 ms
+/// com três conversas). As três primeiras tentativas esbarraram nisso: alargar a fileira aos
+/// poucos saía em dois ou três saltos ("tá dando umas flicadas"), e deslizar só a lista deixava
+/// as conversas pularem para o tamanho novo à vista ("o BO é o texto dos chats bugando").
+///
+/// Então as conversas nunca se mexem durante a animação, e a troca de tamanho delas acontece
+/// escondida. No quadro da mudança a fileira já vai para o tamanho final, com um véu na cor do
+/// cartão fechado por cima dela; daí em diante, num relógio só e na mesma curva, o véu abre e a
+/// lista e a barra de baixo deslizam para fora (ou para dentro), tudo em vistas próprias (a
+/// batida avisa só elas; as conversas saem do cache). Uma versão em etapas, com o véu num tempo
+/// e o deslize em outro, lia como peças soltas (dono: "cada um tá com um tempo diferente"). O
+/// relógio só começa no quadro seguinte ao da mudança, que é o pesado.
+#[derive(Clone, Copy)]
+struct Recolhe {
+    /// O alvo do último desenho (1 com a lista ancorada, 0 sem ela); NaN antes do primeiro.
+    visto: f32,
+    fase: FaseDoRecolhe,
+    /// Sobe a cada mudança de fase: as vistas do que anima se redesenham quando ela muda.
+    geracao: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum FaseDoRecolhe {
+    Parado,
+    /// A fileira já no tamanho final, o véu abrindo, e a lista e a barra deslizando para fora
+    /// (`saindo`) ou para dentro. `inicio`: quando o relógio começou; `None` no quadro da mudança.
+    Desliza { saindo: bool, inicio: Option<std::time::Instant> },
+}
+
+/// O que a Janela faz depois de um passo do `Recolhe`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PassoDoRecolhe {
+    Nada,
+    /// Redesenhar no quadro seguinte: é nele que o relógio começa.
+    ProximoQuadro,
+    /// Redesenhar quando a animação acabar. No meio dela a Janela não é avisada.
+    Daqui(std::time::Duration),
+}
+
+impl Default for Recolhe {
+    fn default() -> Self {
+        Recolhe { visto: f32::NAN, fase: FaseDoRecolhe::Parado, geracao: 0 }
+    }
+}
+
+impl Recolhe {
+    const DESLIZE: std::time::Duration = std::time::Duration::from_millis(320);
+
+    /// Um desenho da Janela com o alvo `real`, no instante `agora`.
+    fn passo(&mut self, real: f32, agora: std::time::Instant) -> PassoDoRecolhe {
+        use FaseDoRecolhe::*;
+        let antes = std::mem::replace(&mut self.visto, real);
+        let (fase, passo) = if !antes.is_nan() && antes != real {
+            (Desliza { saindo: real == 0., inicio: None }, PassoDoRecolhe::ProximoQuadro)
+        } else {
+            match self.fase {
+                Desliza { saindo, inicio: None } => (Desliza { saindo, inicio: Some(agora) }, PassoDoRecolhe::Daqui(Self::DESLIZE)),
+                Desliza { inicio: Some(i), .. } if agora.saturating_duration_since(i) >= Self::DESLIZE => (Parado, PassoDoRecolhe::Nada),
+                outra => (outra, PassoDoRecolhe::Nada),
+            }
+        };
+        if fase != self.fase {
+            self.fase = fase;
+            self.geracao += 1;
+        }
+        passo
+    }
+
+    /// Quanto da lista e da barra está à vista (de 0 a 1) no caminho de uma fase que desliza, e
+    /// o pedido do próximo quadro. É a única conta de tempo da animação: o véu é o que falta.
+    fn a_vista(saindo: bool, inicio: Option<std::time::Instant>, window: &mut Window, cx: &mut App) -> f32 {
+        let andou = inicio.map_or(0., |i| movimento::progresso_desde(i, Self::DESLIZE, movimento::Curva::Entrar, window, cx));
+        if saindo { 1. - andou } else { andou }
+    }
 }
 
 /// O orçamento desta janela. A margem da esquerda só existe com a lista ancorada (dono,
@@ -449,6 +532,9 @@ struct ArquivosLidos {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AbaLateral {
     Conversas,
+    /// Os bots, os canais e os fluxos no lugar das conversas (dono, 30/11/2026: "os bots têm
+    /// que estar mais separados das conversas, por isso ter uma aba deles").
+    Bots,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -504,10 +590,7 @@ pub struct Janela {
     /// Onde a linha do chat escolhido estava no último desenho da lista (do topo do conteúdo),
     /// para o marcador que desliza atrás das linhas; e o topo do conteúdo, que a linha usa na
     /// conta. `None` quando a linha não foi desenhada.
-    /// Quando a lista voltou (saindo do modo foco, Ctrl+B): ela e a barra de baixo entram com fade
-    /// nesse desenho (o `.lista, .rodape` do protótipo), e não a cada vez que a casca remonta.
-    mostrou_lista_em: Option<std::time::Instant>,
-    /// Quando as Tarefas fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
+    /// Quando as Ideias fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
     voltou_do_quadro_em: Option<std::time::Instant>,
     marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     topo_da_lista: std::rc::Rc<std::cell::Cell<f32>>,
@@ -608,6 +691,13 @@ pub struct Janela {
     /// voltam às `larguras` na escala nova.
     estado_partes: Entity<ResizableState>,
     chave_partes: Option<(usize, bool, bool, u32, u32, Option<u64>, bool)>,
+    /// A largura da lista da última vez em que ela esteve ancorada, em px: é dela que a lista
+    /// encolhe quando sai (o orçamento já não a conta).
+    lista_vista_px: f32,
+    /// A lista e a barra de baixo saindo ou voltando (ver `Recolhe`).
+    recolhe: Recolhe,
+    /// A mensagem por voz em curso: o microfone aberto e o painel que o pediu (`voz.rs`).
+    voz: Option<voz::VozAtiva>,
     gaveta: Option<Gaveta>,
     /// Sobe a cada abertura da gaveta: a entrada dela toca uma vez por abertura.
     geracao_gaveta: u64,
@@ -737,8 +827,12 @@ pub struct Janela {
     vista_da_direita: Entity<vista_mensagens::VistaDaDireita>,
     /// O painel da direita acabou de abrir ou trocar (o fade dele, dentro da vista em cache).
     direita_nova: bool,
-    /// As Tarefas abertas no lugar das conversas (`quadro_ideias`).
+    /// As Ideias abertas no lugar das conversas (`quadro_ideias`).
     quadro: Option<Entity<quadro_ideias::QuadroDeIdeias>>,
+    /// O time (os bots, os canais e os fluxos) aberto no lugar das conversas (`bots`).
+    time: Option<Entity<bots::TelaDoTime>>,
+    /// O navegador embutido aberto no lugar das conversas (`navegador`).
+    navegador: Option<Entity<navegador::TelaDoNavegador>>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -1014,6 +1108,8 @@ impl Janela {
             vista_da_direita,
             direita_nova: false,
             quadro: None,
+            time: None,
+            navegador: None,
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,
@@ -1038,7 +1134,6 @@ impl Janela {
             vistos_no_canto: Default::default(),
             rolagem_lista: ScrollHandle::new(),
             secoes_recolhidas: HashSet::from(RECOLHIDAS_DE_INICIO),
-            mostrou_lista_em: None,
             voltou_do_quadro_em: None,
             marcador_da_lista: std::rc::Rc::new(std::cell::Cell::new(None)),
             topo_da_lista: std::rc::Rc::new(std::cell::Cell::new(0.)),
@@ -1089,6 +1184,9 @@ impl Janela {
             larguras: Larguras::default(),
             estado_partes: cx.new(|_| ResizableState::default()),
             chave_partes: None,
+            lista_vista_px: 0.,
+            recolhe: Recolhe::default(),
+            voz: None,
             gaveta: None,
             geracao_gaveta: 0,
             foco_gaveta: cx.focus_handle(),
@@ -1296,7 +1394,6 @@ impl Janela {
         } else {
             // Pedida também na gaveta: ao alargar a janela, ela fica ao lado e a gaveta fecha.
             self.lista = true;
-            self.mostrou_lista_em = Some(std::time::Instant::now());
             if !self.orcamento.cabe_lista {
                 self.abrir_gaveta(Gaveta::Lista, window, cx);
             }
@@ -1323,6 +1420,26 @@ impl Janela {
             self.painel = false;
         }
         cx.notify();
+    }
+
+    /// Marca o próximo desenho da Janela que o `Recolhe` pediu.
+    fn acompanhar_recolhe(&mut self, passo: PassoDoRecolhe, window: &mut Window, cx: &mut Context<Self>) {
+        match passo {
+            PassoDoRecolhe::Nada => {}
+            PassoDoRecolhe::ProximoQuadro => {
+                let janela = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    let _ = janela.update(cx, |_, cx| cx.notify());
+                });
+            }
+            PassoDoRecolhe::Daqui(quanto) => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(quanto + std::time::Duration::from_millis(16)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        }
     }
 
     /// Se o modo foco está ligado.
@@ -1356,7 +1473,6 @@ impl Janela {
     /// Mostra a lista: ao lado das conversas, ou como gaveta quando não cabe.
     pub(super) fn mostrar_lista(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lista = true;
-        self.mostrou_lista_em = Some(std::time::Instant::now());
         if !self.orcamento.cabe_lista && self.gaveta != Some(Gaveta::Lista) {
             self.abrir_gaveta(Gaveta::Lista, window, cx);
         }
@@ -1645,6 +1761,10 @@ impl Janela {
                 this.aplicar_abertura(abertura, window, cx);
                 window.activate_window();
             }
+            // Um chat espera você numa página (a senha, o CAPTCHA): o navegador vem para a frente.
+            if let Some(chat) = motor.update(cx, |m, _| m.ajuda_a_mostrar.take()) {
+                this.ver_pagina_do_chat(&chat, window, cx);
+            }
             // Os chats que outro chat pôs para trabalhar: uma aba de fundo, sem trocar o que está
             // à vista e sem trazer a janela para a frente.
             let trazidos = motor.update(cx, |m, _| std::mem::take(&mut m.chats_trazidos));
@@ -1725,6 +1845,22 @@ impl Janela {
             self.selecionar(recente, window, cx);
         }
         self.arranjo_ligado = true;
+        // `VITRAL_TELA=bots` (ou `bots:canal`, `bots:fluxo`) abre o time já na frente, para ver o
+        // desenho sem clicar (as capturas da bancada).
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && tela.starts_with("bots")
+        {
+            self.tela_da_bancada(tela.split(':').nth(1).unwrap_or_default(), window, cx);
+        }
+        // `VITRAL_TELA=navegador:<endereço>` abre o navegador embutido já numa página.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(resto) = tela.strip_prefix("navegador")
+        {
+            self.abrir_navegador(window, cx);
+            if let (Some(navegador), Some(endereco)) = (self.navegador.clone(), resto.strip_prefix(':')) {
+                navegador.update(cx, |n, _| n.abrir(endereco));
+            }
+        }
         // Na primeira abertura (nenhum chat ainda e nenhuma pasta de trabalho escolhida), a tela
         // de boas-vindas; `VITRAL_BOAS_VINDAS=1` a abre de novo, para ver o desenho.
         let primeira_vez = self.motor.as_ref().is_some_and(|m| {
@@ -2132,7 +2268,6 @@ impl Janela {
     /// A árvore da janela inteira (o `render`, que só mede quanto ela leva para o `VITRAL_QUADROS`).
     fn montar_janela(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         contar_quadro();
-        let lista_voltou = self.mostrou_lista_em.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(150));
         // O Ctrl solto com a janela fora do caminho do evento (um diálogo com o foco, a janela
         // desativada) não avisa: sem o Ctrl de fato apertado, o relógio dos números zera.
         if !window.modifiers().control {
@@ -2378,9 +2513,42 @@ impl Janela {
         if !perguntas.is_empty() || !self.perguntas.is_empty() {
             self.acertar_perguntas(perguntas, window, cx);
         }
-        // Com as Tarefas no lugar das conversas, a fileira é uma peça só, sem a direita.
-        let (pecas, direita) = if self.quadro.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
+        // Com as Ideias no lugar das conversas, a fileira é uma peça só, sem a direita.
+        let (pecas, direita) = if self.quadro.is_some() || self.time.is_some() || self.navegador.is_some() { (1, false) } else { (self.paineis.len(), self.direita_pedida()) };
         self.orcamento = orcamento_da_janela(window, pecas, self.lista, direita);
+        // A lista saindo ou voltando (ver `Recolhe`).
+        let passo = self.recolhe.passo(if self.orcamento.lista { 1. } else { 0. }, cx.background_executor().now());
+        self.acompanhar_recolhe(passo, window, cx);
+        // A barra de baixo: parada, fica no fluxo, embaixo da fileira. Deslizando, anda numa vista
+        // própria, no relógio da lista: saindo, por cima da fileira (que já tem a altura inteira),
+        // numa chapa opaca; voltando, dentro do lugar dela no fluxo, que já está guardado.
+        let barra_de_baixo: Option<AnyElement> = match self.recolhe.fase {
+            FaseDoRecolhe::Desliza { saindo, inicio } => {
+                let da_barra = self.vista_da_barra.clone();
+                let desliza = componentes::vista_viva::em_vista_propria(
+                    "recolhe-barra".to_string(),
+                    StyleRefinement::default().size_full(),
+                    self.recolhe.geracao,
+                    cx,
+                    move |window, cx| {
+                        let t = Recolhe::a_vista(saindo, inicio, window, cx);
+                        let vista = AnyView::from(da_barra.clone()).cached(StyleRefinement::default().w_full().h(crate::tema::r(34.)).flex_none());
+                        let chapa = div().absolute().left_0().right_0().top(crate::tema::r(34. * (1. - t))).h(crate::tema::r(34.)).when(saindo, |d| d.bg(Cores::gaveta()));
+                        div().relative().size_full().overflow_hidden().child(chapa.child(vista)).into_any_element()
+                    },
+                );
+                let lugar = div().h(crate::tema::r(34.)).child(desliza);
+                Some(if saindo { lugar.absolute().left_0().right_0().bottom_0().into_any_element() } else { lugar.w_full().flex_none().into_any_element() })
+            }
+            FaseDoRecolhe::Parado if self.lista => Some(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .child(AnyView::from(self.vista_da_barra.clone()).cached(StyleRefinement::default().w_full().h(crate::tema::r(34.)).flex_none()))
+                    .into_any_element(),
+            ),
+            FaseDoRecolhe::Parado => None,
+        };
         // A lista saiu de vista (um painel novo a empurrou, Ctrl+B, a janela estreitou) com o foco
         // nela: o foco vai para a caixa do painel ativo. Sem isso o foco ficava num elemento fora
         // da árvore e nenhuma tecla chegava às ações da janela até um clique (teste de
@@ -2572,17 +2740,7 @@ impl Janela {
                     )
                     // Linear (25/11/2026): a barra de baixo da janela, com o logo, o uso, o contexto,
                     // a Revisão, as Arquivadas e os Avisos. Some junto com a lista (Ctrl+B).
-                    .when(self.lista, |d| {
-                        d.child(movimento::entrada(
-                            "barra-de-baixo-volta",
-                            lista_voltou,
-                            movimento::De::Baixo,
-                            div().w_full().flex_none().child(
-                                AnyView::from(self.vista_da_barra.clone())
-                                    .cached(StyleRefinement::default().w_full().h(crate::tema::r(34.)).flex_none()),
-                            ),
-                        ))
-                    }),
+                    .children(barra_de_baixo),
             )
             .children(self.faixa_de_gravacao(&motor, cx))
             // O uso do plano flutua no canto de cima, à direita, embaixo do × (dono, 16/11/2026), só
@@ -2712,15 +2870,18 @@ impl Janela {
         motor: &Entity<Motor>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let lista_voltou = self.mostrou_lista_em.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(150));
+    ) -> AnyElement {
         let voltou_do_quadro = self.voltou_do_quadro_em.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(150));
-        let o = self.orcamento;
         self.normalizar_maximizado();
         let ids: Vec<u64> = self.paineis.iter().map(|p| p.id).collect();
         let visiveis = paineis::paineis_a_mostrar(&ids, self.maximizado);
-        let quadro = self.quadro.clone();
+        // As Ideias, o time ou o navegador: um deles no lugar das conversas.
+        let quadro: Option<AnyView> =
+            self.quadro.clone().map(AnyView::from).or_else(|| self.time.clone().map(AnyView::from)).or_else(|| self.navegador.clone().map(AnyView::from));
         let n = if quadro.is_some() { 1 } else { visiveis.len().max(1) };
+        // A lista saindo ou voltando (ver `Recolhe`).
+        let o = self.orcamento;
+        let fase = self.recolhe.fase;
         let lista = o.lista;
         let painel = o.direita == Direita::Ancorada;
         // Com outra composição, outro zoom ou outra largura de janela, as divisórias recomeçam
@@ -2732,7 +2893,7 @@ impl Janela {
         let maximizado = self.maximizado.filter(|_| self.paineis.len() > 1);
         // Com um arquivo aberto à direita, a largura dela é a do arquivo (guardada à parte).
         let com_arquivo = painel && matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_));
-        // As Tarefas mudam quantas peças há: a chave muda com elas, e as larguras recomeçam.
+        // As Ideias mudam quantas peças há: a chave muda com elas, e as larguras recomeçam.
         let pecas = if quadro.is_some() { usize::MAX } else { n };
         let chave = (pecas, painel, lista, (o.escala * 100.).round() as u32, o.util.round() as u32, maximizado, com_arquivo);
         if self.chave_partes != Some(chave) {
@@ -2740,6 +2901,14 @@ impl Janela {
             self.estado_partes.update(cx, |estado, _| estado.clear());
         }
         let mut larguras = self.larguras.em_px_com(&o, n, com_arquivo);
+        // A largura da lista inteira: a de agora ou, sem ela na fileira, a da última vez em que
+        // esteve (na falta, a guardada nas larguras).
+        if let Some(l) = larguras.lista {
+            self.lista_vista_px = l;
+        } else if self.lista_vista_px <= 0. {
+            self.lista_vista_px = (self.larguras.lista.max(LISTA_MINIMA) * o.escala).floor();
+        }
+        let lista_cheia = self.lista_vista_px;
         // Maximizada no jeito do VS Code: as outras estreitas, a escolhida com o resto. Isso não
         // vira arranjo guardado (o `on_resize` não grava com uma maximizada).
         let espremidas = maximizado.and_then(|m| visiveis.iter().position(|&ix| self.paineis[ix].id == m));
@@ -2761,8 +2930,9 @@ impl Janela {
             format!("partes-{n}-{painel}-{lista}-{}", espremidas.map_or(-1, |k| k as i64))
         };
         let mut grupo = h_resizable(SharedString::from(id_do_grupo)).with_state(&self.estado_partes);
-        // Com as Tarefas, as larguras das conversas não estão à vista: nada se grava.
-        if quadro.is_none() {
+        // Com as Ideias, as larguras das conversas não estão à vista: nada se grava. Com a lista
+        // andando, as larguras são as do caminho, não as suas.
+        if quadro.is_none() && fase == FaseDoRecolhe::Parado {
             grupo = grupo.on_resize(move |estado, _, cx| {
                 let tamanhos: Vec<f32> = estado.read(cx).sizes().iter().map(|t| t.as_f32()).collect();
                 let _ = janela.update(cx, |this, _| {
@@ -2774,20 +2944,59 @@ impl Janela {
         }
         if let Some(largura) = larguras.lista {
             grupo = grupo.child(
-                resizable_panel()
-                    .size(px(largura))
-                    .size_range(u(LISTA_MINIMA)..px(o.max_lista))
-                    .fixed()
-                    .child(movimento::entrada(
-                        "lista-volta",
-                        lista_voltou,
-                        movimento::De::Esquerda,
-                        div().relative().size_full().child(AnyView::from(self.vista_da_lista.clone()).cached(StyleRefinement::default().size_full())),
-                    )),
+                // Voltando, o lugar dela fica vazio: quem se vê é a lista que desliza por cima.
+                resizable_panel().size(px(largura)).size_range(u(LISTA_MINIMA)..px(o.max_lista)).fixed().child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .when(fase == FaseDoRecolhe::Parado, |d| d.child(AnyView::from(self.vista_da_lista.clone()).cached(StyleRefinement::default().size_full()))),
+                ),
             );
         }
+        // A fileira no lugar de sempre; deslizando, com o véu e a lista por cima dela, numa vista
+        // própria. O véu cobre o cartão da fileira: saindo (a fileira já sem a lista), 8 de margem
+        // em volta; voltando, da beirada da lista até a barra de baixo. A lista desliza numa
+        // chapa opaca quando sai (passa por cima do cartão) e solta quando volta (o lugar dela
+        // está vazio). Em px inteiros, para a letra não tremer.
+        let por_cima = match fase {
+            FaseDoRecolhe::Parado => None,
+            FaseDoRecolhe::Desliza { saindo, inicio } => {
+                let da_lista = self.vista_da_lista.clone();
+                Some(componentes::vista_viva::em_vista_propria(
+                    "recolhe-fileira".to_string(),
+                    StyleRefinement::default().size_full(),
+                    self.recolhe.geracao,
+                    cx,
+                    move |window, cx| {
+                        let t = Recolhe::a_vista(saindo, inicio, window, cx);
+                        let fora = px((lista_cheia * (1. - t)).round());
+                        let vista = AnyView::from(da_lista.clone()).cached(StyleRefinement::default().size_full());
+                        div()
+                            .relative()
+                            .size_full()
+                            .overflow_hidden()
+                            .child(div().absolute().top_0().bottom_0().left(-fora).w(px(lista_cheia)).when(saindo, |d| d.bg(Cores::gaveta())).child(vista))
+                            .into_any_element()
+                    },
+                ))
+            }
+        };
+        let no_lugar = move |grupo: gpui_kit::component::resizable::ResizablePanelGroup| -> AnyElement {
+            let Some(por_cima) = por_cima else {
+                return grupo.into_any_element();
+            };
+            div()
+                .relative()
+                .size_full()
+                .child(grupo)
+                .child(div().absolute().top_0().left_0().size_full().child(por_cima))
+                .into_any_element()
+        };
+        // A margem do cartão: sem a lista, 8 à esquerda e embaixo (deslizando, a fileira já é a
+        // de sem a lista).
+        let (folga_esquerda, folga_embaixo) = if lista { (0., 0.) } else { (1., 1.) };
         if let Some(quadro) = quadro {
-            // As Tarefas no lugar das conversas e da direita, num cartão só, como a fileira.
+            // As Ideias no lugar das conversas e da direita, num cartão só, como a fileira.
             let cartao = div()
                 .size_full()
                 .rounded(crate::tema::raio_da_peca())
@@ -2798,10 +3007,10 @@ impl Janela {
             grupo = grupo.child(
                 resizable_panel()
                     .size(px(larguras.conversas.iter().sum::<f32>()))
-                    .child(div().size_full().relative().map(|d| margem_do_cartao(d, true, true, lista)).child(cartao)),
+                    .child(div().size_full().relative().map(|d| margem_do_cartao(d, true, true, folga_esquerda, folga_embaixo)).child(cartao)),
             );
             self.direita_vista = None;
-            return grupo;
+            return no_lugar(grupo);
         }
         if self.paineis.is_empty() {
             // A tela de começar também aceita uma conversa arrastada da lista.
@@ -2813,7 +3022,7 @@ impl Janela {
                         div()
                             .size_full()
                             .relative()
-                            .map(|d| margem_do_cartao(d, true, !painel, lista))
+                            .map(|d| margem_do_cartao(d, true, !painel, folga_esquerda, folga_embaixo))
                             .child(self.zona_de_soltura(0, conteudo, cx)),
                     ),
             );
@@ -2832,7 +3041,7 @@ impl Janela {
                         div()
                             .size_full()
                             .relative()
-                            .map(|d| margem_do_cartao(d, k == 0, k + 1 == visiveis.len() && !painel, lista))
+                            .map(|d| margem_do_cartao(d, k == 0, k + 1 == visiveis.len() && !painel, folga_esquerda, folga_embaixo))
                             .child(movimento::entrada_em(
                                 ("coluna-volta", id as usize),
                                 voltou_do_quadro,
@@ -2867,12 +3076,12 @@ impl Janela {
                     .size(px(larguras.direita.unwrap_or(maxima)))
                     .size_range(u(minima)..px(maxima))
                     .fixed()
-                    .child(div().size_full().map(|d| margem_do_cartao(d, false, true, lista)).child(conteudo)),
+                    .child(div().size_full().map(|d| margem_do_cartao(d, false, true, folga_esquerda, folga_embaixo)).child(conteudo)),
             );
         } else {
             self.direita_vista = None;
         }
-        grupo
+        no_lugar(grupo)
     }
 }
 

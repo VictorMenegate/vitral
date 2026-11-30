@@ -496,7 +496,8 @@ fn linha_de_pedido(
     let (comando, botoes): (Option<String>, Vec<AnyElement>) = match &l.pedido {
         Pedido::Permissao { pedido, ferramenta, comando } => {
             let (m1, m2, p1, p2) = (motor.clone(), motor.clone(), pedido.clone(), pedido.clone());
-            let negar = botao_fantasma(id("caixa-negar", chave), None, tr!("Negar"), TamanhoBotao::Barra, window, cx)
+            let (rotulo_negar, rotulo_permitir) = super::componentes::rotulos_do_pedido(ferramenta);
+            let negar = botao_fantasma(id("caixa-negar", chave), None, rotulo_negar, TamanhoBotao::Barra, window, cx)
                 .on_click(move |_, _, cx| m1.update(cx, |m, cx| m.responder_permissao(&p1, false, None, cx)));
             // Comando com trecho que apaga, força ou roda algo difícil de desfazer, ou comprido
             // demais para a caixinha daqui (que corta em duas linhas): não se aprova pelo sino.
@@ -508,7 +509,7 @@ fn linha_de_pedido(
             let segundo = if perigoso || comprido {
                 ver(if perigoso { tr!("Ver o comando perigoso") } else { tr!("Ver o comando inteiro") }).into_any_element()
             } else {
-                botao_primario(id("caixa-permitir", chave), None, tr!("Permitir"), TamanhoBotao::Barra, window, cx)
+                botao_primario(id("caixa-permitir", chave), None, rotulo_permitir, TamanhoBotao::Barra, window, cx)
                     .on_click(move |_, _, cx| m2.update(cx, |m, cx| m.responder_permissao(&p2, true, None, cx)))
                     .into_any_element()
             };

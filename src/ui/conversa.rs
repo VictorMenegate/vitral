@@ -841,13 +841,18 @@ impl Janela {
                                     .child(div().absolute().top_0().left_0().size_full().opacity(luz).child(abertura_lisa(
                                         Encaixe::Cobrir,
                                         Some(Cores::destaque().opacity(0.2)),
-                                        Corners { bottom_left: raio_doca, ..Default::default() },
+                                        // Os dois cantos de baixo do cartão: o da direita só na
+                                        // última peça da fileira. Sem ele, a luz pintava um canto
+                                        // reto por cima da curva do cartão sempre que o painel da
+                                        // direita estava fechado (dono, 30/11/2026: "o canto
+                                        // inferior direito ficava reto").
+                                        Corners { bottom_left: raio_doca, bottom_right: raio_direito, ..Default::default() },
                                     )))
                                     // O escuro do cartão some devagar, da beirada de cima até o pé
                                     // (duas camadas de degradê dão a curva): o metal é uma luz que
                                     // vem de baixo, não uma faixa. Foi o desenho que o dono aprovou
                                     // (12/11/2026), depois de reprovar a faixa cheia.
-                                    .child(div().absolute().top_0().left_0().size_full().bg(crate::tema::gradiente_da_doca()))
+                                    .child(div().absolute().top_0().left_0().size_full().rounded_bl(raio_doca).rounded_br(raio_direito).bg(crate::tema::gradiente_da_doca()))
                                     .child(
                                         div()
                                             .absolute()
@@ -869,7 +874,7 @@ impl Janela {
                                                 .w(relative(largura))
                                                 .bg(crate::tema::gradiente_do_lado_da_doca(direita));
                                             if direita {
-                                                lado.right_0()
+                                                lado.right_0().rounded_br(raio_direito)
                                             } else {
                                                 lado.left_0().rounded_bl(raio_doca)
                                             }
@@ -986,6 +991,8 @@ impl Janela {
             .when(arquivos_sobre, |s| {
                 s.child(FormaSoltura::new(id_texto("soltura-arquivos"), Soltura::Arquivos).raio_esquerdo(raio))
             })
+            // A mensagem por voz: a esfera no meio da conversa enquanto o microfone ouve.
+            .children(self.orbe_do_painel(painel_id, cx).map(|orbe| div().absolute().top_0().left_0().size_full().child(orbe)))
             // O vidro da peça (fio, luz na quina de cima, sombra na base), por cima de tudo.
             .aresta_encostada(esquerda);
         // O painel ativo é marcado pela luz de baixo da doca (acima), não por borda nem cantoneira.

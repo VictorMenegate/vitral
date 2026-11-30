@@ -684,6 +684,27 @@ fn pedir_quadro(animando: Rc<Cell<bool>>, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// O progresso (0 a 1, já na curva) de algo que começou em `inicio` e dura `d`, e o pedido do
+/// próximo quadro enquanto não chega. Para quem anda numa vista própria (`vista_viva`) com o
+/// começo marcado por outra: o relógio é o do executor, e a batida avisa só a vista que desenha.
+pub fn progresso_desde(inicio: Instant, d: Duration, c: Curva, window: &mut Window, cx: &mut App) -> f32 {
+    if cx.reduce_motion() {
+        return 1.;
+    }
+    let passou = cx.background_executor().now().saturating_duration_since(inicio).as_secs_f32() / d.as_secs_f32();
+    if passou >= 1. {
+        return 1.;
+    }
+    pedir_quadro(Rc::new(Cell::new(true)), window, cx);
+    c.aplicar(passou)
+}
+
+/// Pede o quadro seguinte para a vista que está desenhando, no vsync da tela: para o que anda
+/// enquanto está à vista e lê de fora o que mostra (o círculo da voz, que segue o microfone).
+pub fn quadro_seguinte(window: &mut Window, cx: &mut App) {
+    pedir_quadro(Rc::new(Cell::new(true)), window, cx);
+}
+
 /// Quantas vezes por segundo um laço vivo pede para redesenhar a janela (um chat da tela
 /// trabalhando, o ponteiro em cima do botão do menu). No ritmo do compasso dos spinners (30), o
 /// laço bate junto com ele, numa grade só (ver `laco_a`).

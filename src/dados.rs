@@ -133,6 +133,11 @@ impl Dados {
         self.pasta.join("ideias.json")
     }
 
+    /// O time: os bots, os canais e os fluxos (`crate::bots`).
+    pub fn arquivo_time(&self) -> PathBuf {
+        self.pasta.join("time.json")
+    }
+
     /// O livro dos gastos por turno (`motor/gasto.rs`): um arquivo por mês, `gastos/AAAA-MM.jsonl`.
     pub fn pasta_gastos(&self) -> PathBuf {
         self.pasta.join("gastos")
@@ -369,6 +374,17 @@ impl Dados {
     /// O quadro guardado; sem arquivo, vazio. Ilegível, o erro (e uma cópia dele fica ao lado).
     pub fn ler_ideias(&self) -> Result<crate::ideias::Quadro> {
         Ok(ler_json_r(&self.arquivo_ideias())?.unwrap_or_default())
+    }
+
+    pub fn salvar_time(&self, time: &crate::bots::Time) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(time)?;
+        self.gravador.gravar(self.arquivo_time(), Some(bytes), true);
+        Ok(())
+    }
+
+    /// O time guardado; sem arquivo, vazio. Ilegível, o erro (e uma cópia dele fica ao lado).
+    pub fn ler_time(&self) -> Result<crate::bots::Time> {
+        Ok(ler_json_r(&self.arquivo_time())?.unwrap_or_default())
     }
 
     pub fn salvar_chat(&self, chat: &Chat) -> Result<()> {

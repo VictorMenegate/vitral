@@ -17,7 +17,9 @@ mod titulo;
 mod dados;
 mod diagnostico;
 mod git;
+mod bots;
 mod ideias;
+mod navegador;
 mod imagens_recebidas;
 mod importar;
 mod ligacoes;
@@ -39,6 +41,8 @@ mod sistema;
 mod tema;
 mod ui;
 mod versoes_agentes;
+mod transcricao;
+mod voz;
 
 use std::{
     path::{Path, PathBuf},

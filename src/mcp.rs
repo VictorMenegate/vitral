@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -216,7 +216,7 @@ pub fn cortar_resposta(texto: String) -> String {
     cortado
 }
 
-const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats.";
+const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats e com o time de bots do usuário, e o navegador embutido.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
@@ -266,6 +266,145 @@ fn definicao(nome: &str) -> Option<Value> {
             }),
             &["titulo", "pedido"],
         ),
+        "listar_bots" => ferramenta(
+            "listar_bots",
+            "Lista o time que o usuário montou no Vitral: os bots (nome, agente, se está livre e o que cada um faz), os \
+             canais (nome, quem participa e o líder) e os fluxos (nome e o bot de cada etapa).",
+            json!({}),
+            &[],
+        ),
+        "pedir_ao_bot" => ferramenta(
+            "pedir_ao_bot",
+            "Passa um pedido a um bot do time (o nome de listar_bots). Ele trabalha no chat dele, e a resposta final \
+             dele chega para você como uma mensagem nova: encerre o turno depois de pedir, e responda a quem pediu a \
+             você no turno em que ela chegar. Use quando a tarefa é do papel de outro bot. Para só avisar, sem precisar \
+             de resposta, mande com espera_resposta false: nada volta, e você segue o seu trabalho.",
+            json!({
+                "bot": { "type": "string", "description": "nome do bot" },
+                "pedido": { "type": "string", "description": "o pedido completo, com todo o contexto (o bot não vê esta conversa)" },
+                "espera_resposta": { "type": "boolean", "description": "false para um aviso: a resposta do bot não volta para você (padrão: true)" },
+            }),
+            &["bot", "pedido"],
+        ),
+        "falar_no_canal" => ferramenta(
+            "falar_no_canal",
+            "Escreve num canal do time, à vista do usuário e dos bots dele. Quem for citado com @nome recebe a fala. \
+             (Quando o pedido veio de um canal, a sua resposta final já vai para lá sozinha: não use isto para responder.)",
+            json!({
+                "canal": { "type": "string", "description": "nome do canal" },
+                "texto": texto_obrigatorio(),
+            }),
+            &["canal", "texto"],
+        ),
+        "criar_bot" => ferramenta(
+            "criar_bot",
+            "Cria um bot no time do usuário. Só quando o usuário pedir (\"cria um bot que…\", \"monta um time para…\"). \
+             O bot nasce pedindo permissão antes de agir, com o agente padrão; o usuário ajusta o resto nas Configurações.",
+            json!({
+                "nome": { "type": "string", "description": "curto, sem repetir o de outro bot (é por ele que o bot é citado: @nome)" },
+                "instrucoes": { "type": "string", "description": "o papel do bot: o que ele é, como trabalha, o que confere e o que nunca faz" },
+                "nesta_pasta": { "type": "boolean", "description": "true para o bot trabalhar na pasta deste chat; sem isso, numa pasta vazia só dele" },
+            }),
+            &["nome", "instrucoes"],
+        ),
+        "criar_fluxo" => ferramenta(
+            "criar_fluxo",
+            "Cria um fluxo: etapas em sequência, cada uma de um bot (o nome de listar_bots). Só quando o usuário pedir. \
+             Cada etapa recebe o que a anterior devolveu; o pedido pode citar o resultado de qualquer etapa de antes \
+             com {{1}}, {{2}}… (e um campo com {{2.total}}). Etapas com junto rodam ao mesmo tempo que a anterior; \
+             com se, só rodam quando a condição vale. O fluxo nasce sem hora marcada e não roda sozinho: quem roda ou \
+             marca a hora é o usuário.",
+            json!({
+                "nome": { "type": "string" },
+                "etapas": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "bot": { "type": "string", "description": "nome do bot que faz a etapa" },
+                            "pedido": { "type": "string", "description": "o que o bot faz nesta etapa, completo" },
+                            "aprovar": { "type": "boolean", "description": "true para a etapa esperar o usuário aprovar antes de começar (use antes de publicar, enviar ou apagar algo)" },
+                            "junto": { "type": "boolean", "description": "true para rodar ao mesmo tempo que a etapa anterior (a etapa depois do grupo espera todas)" },
+                            "campos": { "type": "string", "description": "os campos que a resposta desta etapa tem de trazer, além do texto: \"aprovado: sim/não, total: número, tipo: troca|defeito, obs\"" },
+                            "se": { "type": "string", "description": "condição para a etapa rodar, sobre campos de etapas de antes: \"aprovado = sim\", \"2.total > 100\", \"1 contém urgente\" (=, !=, >, <, >=, <=, contém, não contém); senão ela é pulada" },
+                        },
+                        "required": ["bot", "pedido"],
+                    },
+                },
+            }),
+            &["nome", "etapas"],
+        ),
+        "responder_etapa" => ferramenta(
+            "responder_etapa",
+            "Entrega os campos que a etapa de fluxo em que você está pede (o pedido da etapa diz quais). São conferidos na \
+             hora; se voltarem recusados, conserte e chame de novo. Depois termine o turno com o resultado em texto.",
+            json!({
+                "campos": { "type": "object", "description": "{\"nome do campo\": valor}: sim/não como true ou false, número como número" },
+            }),
+            &["campos"],
+        ),
+        "lembrar" => ferramenta(
+            "lembrar",
+            "Só para bots do time: guarda uma lembrança na sua memória de bot, que volta no seu prompt nas próximas \
+             conversas. Uma frase por lembrança: uma preferência do usuário, um fato do trabalho, um erro a não repetir.",
+            json!({ "texto": texto_obrigatorio() }),
+            &["texto"],
+        ),
+        "esquecer" => ferramenta(
+            "esquecer",
+            "Só para bots do time: tira uma lembrança da sua memória de bot, pelo número dela ou por um trecho que só ela tem.",
+            json!({ "qual": { "type": "string", "description": "o número da lembrança ou um trecho dela" } }),
+            &["qual"],
+        ),
+        "navegador_abrir" => ferramenta(
+            "navegador_abrir",
+            "Abre um endereço da web no navegador embutido do Vitral (à vista do usuário, num perfil sem os logins \
+             dele) e devolve o título, o texto da página e, numerado, o que dá para clicar ou preencher.",
+            json!({ "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" } }),
+            &["url"],
+        ),
+        "navegador_ler" => ferramenta(
+            "navegador_ler",
+            "Lê de novo a página que está aberta no navegador embutido: título, endereço, texto e os números do que dá \
+             para clicar ou preencher.",
+            json!({}),
+            &[],
+        ),
+        "navegador_clicar" => ferramenta(
+            "navegador_clicar",
+            "Clica num elemento da página aberta no navegador embutido e devolve a leitura de como ela ficou.",
+            json!({ "alvo": { "type": "string", "description": "o número da leitura (\"12\"), o texto do botão ou link, ou um seletor CSS" } }),
+            &["alvo"],
+        ),
+        "navegador_digitar" => ferramenta(
+            "navegador_digitar",
+            "Escreve num campo da página aberta no navegador embutido, no lugar do que estava nele, e devolve a leitura \
+             de como ela ficou.",
+            json!({
+                "alvo": { "type": "string", "description": "o número da leitura, o rótulo do campo ou um seletor CSS" },
+                "texto": texto_obrigatorio(),
+                "enter": { "type": "boolean", "description": "apertar Enter depois (mandar a busca ou o formulário)" },
+            }),
+            &["alvo", "texto"],
+        ),
+        "navegador_captura" => ferramenta(
+            "navegador_captura",
+            "Tira uma foto da página aberta no navegador embutido e devolve o caminho do arquivo PNG, para você ver \
+             como ela está desenhada.",
+            json!({}),
+            &[],
+        ),
+        "navegador_pedir_ajuda" => ferramenta(
+            "navegador_pedir_ajuda",
+            "Pede ao usuário para assumir a página aberta na sua aba do navegador embutido e fazer o que só ele pode: \
+             digitar uma senha ou um código, resolver um CAPTCHA, confirmar um pagamento. O navegador abre na frente \
+             dele, e o que ele digita não passa por você. A chamada só volta quando ele diz que terminou (com a página \
+             como ficou) ou que não vai fazer. Nunca peça senha ou código pela conversa: use isto.",
+            json!({
+                "motivo": { "type": "string", "description": "o que ele precisa fazer na página, numa frase curta (\"entrar com a sua conta\", \"resolver o CAPTCHA\")" },
+            }),
+            &["motivo"],
+        ),
         _ => return None,
     })
 }
@@ -284,7 +423,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

@@ -1030,7 +1030,8 @@ impl Janela {
         let busca = self.busca.read(cx).value().to_lowercase();
         // A aba Arquivos mostra a pasta do chat aberto.
         let conversas = self.aba == AbaLateral::Conversas;
-        let arquivos = (!conversas).then(|| {
+        let dos_bots = self.aba == AbaLateral::Bots;
+        let arquivos = (!conversas && !dos_bots).then(|| {
             let pasta = self.selecionado.as_ref().and_then(|id| motor_entidade.read(cx).chat(id)).map(|c| c.cwd.clone());
             self.preparar_arquivos(pasta, &busca, window, cx)
         });
@@ -1075,6 +1076,7 @@ impl Janela {
         let linha_busca = self.linha_da_busca(&montagem, &ctx, window, cx);
         let escopo = self.linha_escopo(motor, arquivos.as_ref(), &ctx, window, cx);
         let conteudo = match &arquivos {
+            _ if dos_bots => self.conteudo_dos_bots(motor, &ctx, window, cx),
             Some(a) => self.conteudo_arquivos(a, &ctx, &self.busca.clone(), None, window, cx),
             None => {
                 let navegaveis = Rc::new(montagem.navegaveis);
@@ -1145,7 +1147,7 @@ impl Janela {
                 }
             })
             // Linear (25/11/2026): a busca e o "+" no alto, na fileira de cima; logo abaixo,
-            // Conversas, Arquivos e Quadro de ideias. O logo, as Arquivadas e o sino foram para a
+            // Conversas e Ideias (os Arquivos saíram daqui em 27/11/2026 e ficam só na direita). O logo, as Arquivadas e o sino foram para a
             // barra de baixo da janela.
             .child(self.topo_da_lista(linha_busca))
             .child(abas)
@@ -1156,10 +1158,10 @@ impl Janela {
             // a lista e a borda, e os cartões por cima). Na gaveta, a superfície é a da gaveta.
     }
 
-    /// Conversas, Arquivos e Tarefas, um embaixo do outro, no jeito do Linear (25/11/2026), no lugar
-    /// do segmentado Conversas · Arquivos: o escolhido na cor cheia. Tarefas (Ctrl+I) abre o quadro
+    /// Conversas e Ideias, um embaixo do outro, no jeito do Linear (25/11/2026), no lugar
+    /// do segmentado Conversas · Arquivos: o escolhido na cor cheia. Ideias (Ctrl+I) abre o quadro
     /// no lugar das conversas, e Conversas volta a elas. O ponto âmbar na de Conversas quando algo
-    /// espera você e você está nos arquivos ou nas Tarefas.
+    /// espera você e você está nos arquivos ou nas Ideias.
     fn abas_da_lista(&self, motor: &Motor, ctx: &Contexto, conversas: bool, window: &Window, cx: &Context<Self>) -> Div {
         let pendentes = motor.precisa_de_voce().numero();
         // 32 de altura, 9 dos lados e entre o ícone e o nome, texto de 13,5 (protótipo Linear).
@@ -1193,12 +1195,16 @@ impl Janela {
             }
         };
         let no_quadro = self.quadro.is_some();
-        let ponto = ((!conversas || no_quadro) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
+        let dos_bots = self.aba == AbaLateral::Bots;
+        let no_navegador = self.navegador.is_some();
+        // O fluxo que espera a sua aprovação acende o ponto do item Bots.
+        let ponto_do_time = (motor.fluxos_esperando() > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
+        let ponto = ((!conversas || no_quadro || no_navegador) && pendentes > 0).then(|| div().flex_none().size(r(7.)).rounded_full().bg(Cores::espera()));
         let atalho = (!ctx.aperto.estreita).then(|| div().flex_none().text_size(r(11.)).text_color(Cores::tenue_da_lista()).child("Ctrl I"));
         let _ = cx;
-        // O marcador do escolhido desliza entre Conversas e Tarefas (o `.marcador` do protótipo):
+        // O marcador do escolhido desliza entre Conversas e Ideias (o `.marcador` do protótipo):
         // itens de 32 com 2 de vão.
-        let escolhido = if no_quadro { Some(2) } else if conversas { Some(0) } else { None };
+        let escolhido = if no_navegador { Some(3) } else if no_quadro { Some(1) } else if dos_bots { Some(2) } else if conversas { Some(0) } else { None };
         v_flex()
             .relative()
             .flex_none()
@@ -1206,7 +1212,7 @@ impl Janela {
             .gap(esp::E2)
             .mb(esp::E4)
             .child(super::movimento::marcador("marcador-da-lista", escolhido, 0., 34., 32., Cores::selecao_da_lista(), raio::controle()))
-            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro).children(ponto).on_click({
+            .child(linha("lista-conversas", Lucide::MessagesSquare, tr!("Conversas"), conversas && !no_quadro && !no_navegador).children(ponto).on_click({
                 let trocar = trocar(AbaLateral::Conversas);
                 let janela = ctx.janela.clone();
                 move |ev: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1214,14 +1220,171 @@ impl Janela {
                     trocar(ev, window, cx);
                 }
             }))
-            // Os arquivos moram na direita (protótipo Linear, 25/11/2026): o item abre a aba deles,
-            // com o cursor na busca; a lista continua nas conversas.
-            .child(linha("lista-arquivos", Lucide::Folder, tr!("Arquivos"), false).on_click(cx.listener(|this, _, window, cx| this.abrir_aba_arquivos(window, cx))))
+            // Sem o item "Arquivos" (dono, 27/11/2026: "tira esse Arquivos"): eles moram na direita,
+            // na aba deles do painel, que continua lá.
             .child(
-                linha("lista-quadro", Lucide::Kanban, tr!("Tarefas"), no_quadro)
+                linha("lista-quadro", Lucide::Lightbulb, tr!("Ideias"), no_quadro)
                     .children(atalho)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(super::AbrirQuadroDeIdeias), cx)),
             )
+            // O time (dono, 27/11/2026: "um tipo o OpenBot"), numa aba só dele: a lista passa a
+            // mostrar os bots, os canais e os fluxos no lugar das conversas (dono, 30/11/2026: "os
+            // bots têm que estar mais separados das conversas, por isso ter uma aba deles").
+            .child(linha("lista-time", Lucide::Bot, tr!("Bots"), dos_bots && !no_quadro && !no_navegador).children(ponto_do_time).on_click({
+                let janela = ctx.janela.clone();
+                move |_, window: &mut Window, cx: &mut App| {
+                    let _ = janela.update(cx, |this, cx| this.abrir_aba_dos_bots(window, cx));
+                }
+            }))
+            // O navegador embutido não é um lugar fixo da lista (dono, 30/11/2026: "não é pra virar
+            // aba, é pra ser usado só quando precisa"): o item só aparece enquanto um chat tem
+            // uma página aberta nele (ou com a tela dele à vista), para você ver o que o bot vê.
+            .children((no_navegador || motor.navegador_em_uso()).then(|| {
+                linha("lista-navegador", Lucide::Compass, tr!("Navegador"), no_navegador).on_click({
+                    let janela = ctx.janela.clone();
+                    move |_, window: &mut Window, cx: &mut App| {
+                        let _ = janela.update(cx, |this, cx| this.abrir_navegador(window, cx));
+                    }
+                })
+            }))
+    }
+
+    /// A aba dos bots: no lugar das conversas, os bots (cada um com o rosto dele ao lado), os
+    /// canais e os fluxos. O bot abre a conversa com ele; o canal e o fluxo, a tela deles. Os
+    /// campos de um bot moram nas Configurações (o lápis e o + levam lá).
+    fn conteudo_dos_bots(&self, motor: &Motor, ctx: &Contexto, window: &Window, cx: &Context<Self>) -> AnyElement {
+        use super::bots::Escolha;
+        use super::componentes::rosto::{Olhar, rosto_do_bot};
+        use crate::bots::EstadoDaCorrida;
+        let time = motor.time();
+        let na_tela = self.escolha_no_time(cx);
+        // Com as Ideias, o navegador ou um canal na frente, nenhum bot está "aberto".
+        let conversa_a_vista = self.time.is_none() && self.quadro.is_none() && self.navegador.is_none();
+        let secao = |titulo: SharedString, botoes: Vec<AnyElement>| {
+            h_flex()
+                .flex_none()
+                .h(r(30.))
+                .pl(esp::E8)
+                .gap(esp::E2)
+                .child(div().flex_1().min_w_0().truncate().text_size(r(12.5)).text_color(Cores::tenue_da_lista()).child(titulo))
+                .children(botoes)
+        };
+        let botao = |id: &'static str, simbolo: Lucide, dica: SharedString, acao: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let janela = ctx.janela.clone();
+            super::componentes::botao_icone(id, simbolo, dica, super::componentes::TamanhoBotao::Linha, window, cx)
+                .on_click(move |_, window, cx| {
+                    let _ = janela.update(cx, |this, cx| acao(this, window, cx));
+                })
+                .into_any_element()
+        };
+        let linha = |id: String, marca: AnyElement, nome: String, detalhe: SharedString, alerta: bool, escolhida: bool| {
+            h_flex()
+                .id(SharedString::from(id))
+                .flex_none()
+                .h(r(ALTURA_DA_LINHA_DE_CHAT))
+                .px(esp::E8)
+                .gap(esp::E8)
+                .rounded(raio::controle())
+                .cursor_pointer()
+                .when(escolhida, |s| s.bg(Cores::selecao_da_lista()))
+                .when(!escolhida, |s| s.hover(|s| s.bg(Cores::hover())))
+                .child(marca)
+                .child(div().flex_1().min_w_0().truncate().text_size(r(14.)).text_color(Cores::texto()).child(if nome.trim().is_empty() { tr!("Sem nome").to_string() } else { nome }))
+                .child(div().flex_none().max_w(r(96.)).truncate().text_size(r(12.)).text_color(if alerta { Cores::espera() } else { Cores::tenue_da_lista() }).child(detalhe))
+        };
+        let simbolo = |simbolo: Lucide| div().flex_none().w(r(22.)).flex().justify_center().text_color(Cores::tenue_da_lista()).child(super::componentes::icone(simbolo, 15., window)).into_any_element();
+        let bots: Vec<AnyElement> = time
+            .bots
+            .iter()
+            .map(|b| {
+                let (olhar, estado): (Olhar, SharedString) = match b.chat.as_deref().map(|c| motor.execucao(c)) {
+                    Some(Execucao::Rodando { .. }) => (Olhar::Trabalhando, tr!("trabalhando")),
+                    Some(Execucao::EsperandoVoce) => (Olhar::EsperandoVoce, tr!("esperando você")),
+                    Some(Execucao::Erro(_)) => (Olhar::ComErro, tr!("com erro")),
+                    // Respondeu e você ainda não leu.
+                    _ if b.chat.as_deref().and_then(|c| motor.chat_gravado(c)).is_some_and(|c| motor.nao_lido(c)) => (Olhar::Parado, tr!("respondeu")),
+                    _ => (Olhar::Parado, SharedString::default()),
+                };
+                let aberto = conversa_a_vista && b.chat.is_some() && b.chat == self.selecionado;
+                let (janela, id) = (ctx.janela.clone(), b.id.clone());
+                linha(format!("bot-da-lista-{}", b.id), rosto_do_bot(&b.id, 22., olhar).into_any_element(), b.nome.clone(), estado, matches!(olhar, Olhar::EsperandoVoce | Olhar::ComErro), aberto)
+                    .on_click(move |_, window, cx| {
+                        let _ = janela.update(cx, |this, cx| this.abrir_bot(&id, window, cx));
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let canais: Vec<AnyElement> = time
+            .canais
+            .iter()
+            .map(|c| {
+                let escolha = Escolha::Canal(c.id.clone());
+                let (janela, para_abrir) = (ctx.janela.clone(), escolha.clone());
+                linha(format!("canal-da-lista-{}", c.id), simbolo(Lucide::MessagesSquare), c.nome.clone(), SharedString::default(), false, na_tela.as_ref() == Some(&escolha))
+                    .on_click(move |_, window, cx| {
+                        let _ = janela.update(cx, |this, cx| this.abrir_no_time(Some(para_abrir.clone()), window, cx));
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let fluxos: Vec<AnyElement> = time
+            .fluxos
+            .iter()
+            .map(|f| {
+                let esperando = f.corrida.as_ref().is_some_and(|c| c.estado == EstadoDaCorrida::EsperandoVoce);
+                let detalhe: SharedString = match f.corrida.as_ref().map(|c| &c.estado) {
+                    Some(EstadoDaCorrida::Rodando) => tr!("rodando"),
+                    Some(EstadoDaCorrida::EsperandoVoce) => tr!("espera você"),
+                    Some(EstadoDaCorrida::Falhou(_)) => tr!("falhou"),
+                    _ if f.com_hora => f.horario.as_ref().map(crate::bots::Horario::escrito).unwrap_or_default().into(),
+                    _ => SharedString::default(),
+                };
+                let escolha = Escolha::Fluxo(f.id.clone());
+                let (janela, para_abrir) = (ctx.janela.clone(), escolha.clone());
+                linha(format!("fluxo-da-lista-{}", f.id), simbolo(Lucide::Workflow), f.nome.clone(), detalhe, esperando, na_tela.as_ref() == Some(&escolha))
+                    .on_click(move |_, window, cx| {
+                        let _ = janela.update(cx, |this, cx| this.abrir_no_time(Some(para_abrir.clone()), window, cx));
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let sem_bots = time.bots.is_empty().then(|| div().px(esp::E8).py(esp::E4).text_size(r(12.5)).text_color(Cores::tenue_da_lista()).child(tr!("Nenhum bot ainda.")));
+        v_flex()
+            .id("lista-dos-bots")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(esp::E2)
+            .child(secao(
+                tr!("Bots"),
+                vec![
+                    botao("navegador-dos-bots", Lucide::Compass, tr!("Abrir o navegador"), |this, window, cx| this.abrir_navegador(window, cx)),
+                    botao("configurar-bots", Lucide::Pencil, tr!("Configurar os bots"), |this, window, cx| this.configurar_bots(None, window, cx)),
+                    botao("novo-bot-na-lista", Lucide::Plus, tr!("Novo bot"), |this, window, cx| {
+                        let novo = this.motor.clone().map(|m| m.update(cx, |m, cx| m.novo_bot(cx)));
+                        this.configurar_bots(novo, window, cx);
+                    }),
+                ],
+            ))
+            .children(bots)
+            .children(sem_bots)
+            .child(secao(
+                tr!("Canais"),
+                vec![botao("novo-canal-na-lista", Lucide::Plus, tr!("Novo canal"), |this, window, cx| {
+                    let novo = this.motor.clone().map(|m| m.update(cx, |m, cx| m.novo_canal(cx)));
+                    this.abrir_no_time(novo.map(Escolha::Canal), window, cx);
+                })],
+            ))
+            .children(canais)
+            .child(secao(
+                tr!("Fluxos"),
+                vec![botao("novo-fluxo-na-lista", Lucide::Plus, tr!("Novo fluxo"), |this, window, cx| {
+                    let novo = this.motor.clone().map(|m| m.update(cx, |m, cx| m.novo_fluxo(cx)));
+                    this.abrir_no_time(novo.map(Escolha::Fluxo), window, cx);
+                })],
+            ))
+            .children(fluxos)
+            .into_any_element()
     }
 
     /// Busca (↓ entra na lista, Esc limpa e depois volta à caixa) e o + de nova conversa.
@@ -1465,6 +1628,8 @@ impl Janela {
         let mut achados: Vec<(Casou, &Chat)> = motor
             .chats_da_lista()
             .filter(|c| c.arquivado == mostrar_arquivados)
+            // O chat de um bot mora na aba dos bots, não entre as suas conversas.
+            .filter(|c| c.bot.is_none())
             .filter_map(|c| Some((combina(c)?, c)))
             .collect();
         achados.sort_by_key(|(onde, c)| (*onde, std::cmp::Reverse(c.atualizado_em)));

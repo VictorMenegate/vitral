@@ -243,7 +243,7 @@ impl Motor {
 
     /// O chat começa a rodar por pedido de outro: a Janela o põe numa aba de fundo, se a opção
     /// está ligada. A fila fica sem repetir o mesmo chat.
-    fn trazer_chat(&mut self, id: &str) {
+    pub(super) fn trazer_chat(&mut self, id: &str) {
         if self.config.chat_chamado_abre_aba && !self.chats_trazidos.iter().any(|c| c == id) {
             self.chats_trazidos.push(id.to_string());
         }

@@ -31,11 +31,25 @@ pub fn separar_prontas_para(fila: &mut Vec<Entrada>, agora: u64, agente: Agente)
     }
     let mut prontas = Vec::new();
     let mut destino = None;
+    let mut origem: Option<Option<String>> = None;
     let mut adiar = false;
     for mut entrada in std::mem::take(fila) {
         if adiar || no_futuro(&entrada, agora) {
             fila.push(entrada);
             continue;
+        }
+        // Um turno responde a UMA origem do time (um canal, um fluxo, um pedido): a resposta
+        // final dele vai para ela. Duas origens no mesmo turno recebiam o mesmo texto, e o canal
+        // ganhava o resultado da etapa (`crate::bots::chave_da_origem`). A segunda e tudo o que
+        // vem depois ficam para o turno seguinte, na ordem.
+        if !entrada.nota {
+            let chave = crate::bots::chave_da_origem(entrada.de.as_deref()).map(str::to_string);
+            if origem.as_ref().is_some_and(|anterior| *anterior != chave) {
+                adiar = true;
+                fila.push(entrada);
+                continue;
+            }
+            origem = Some(chave);
         }
         let chamado = match (entrada.do_usuario() && !entrada.registrada).then(|| alvo_da_dupla(&entrada.texto)) {
             Some(AlvoDaDupla::So(chamado)) => chamado,
@@ -219,6 +233,27 @@ mod testes {
         // Entregue, ela não vence de novo; dois minutos depois é a vez da outra.
         assert!(vencidas(&filas, abertura).is_empty());
         assert_eq!(vencidas(&filas, abertura + 120), ["b"]);
+    }
+
+    #[test]
+    fn um_turno_so_atende_uma_origem_do_time() {
+        let de = |de: &str| Entrada { de: Some(de.into()), texto: "x".into(), ..Default::default() };
+        let mut fila = vec![de("canal c1 \"Geral\""), de("canal c1 \"Geral\""), de("fluxo f1 \"Relatório\""), entrada("minha", None), de("canal c1 \"Geral\"")];
+        // As duas falas do mesmo canal vão juntas; a etapa do fluxo espera a vez dela.
+        let turno = separar_prontas_para(&mut fila, 100, crate::modelo::Agente::Claude).unwrap();
+        assert_eq!(turno.len(), 2);
+        assert_eq!(fila.len(), 3);
+        let turno = separar_prontas_para(&mut fila, 100, crate::modelo::Agente::Claude).unwrap();
+        assert_eq!(turno[0].de.as_deref(), Some("fluxo f1 \"Relatório\""));
+        assert_eq!(turno.len(), 1);
+        // A sua mensagem não entra no turno de um canal, nem o canal no seu.
+        let turno = separar_prontas_para(&mut fila, 100, crate::modelo::Agente::Claude).unwrap();
+        assert!(turno.len() == 1 && turno[0].de.is_none());
+        assert_eq!(separar_prontas_para(&mut fila, 100, crate::modelo::Agente::Claude).unwrap().len(), 1);
+        assert!(fila.is_empty());
+        // O que não é do time continua junto: a sua mensagem e a resposta de um colega.
+        let mut fila = vec![entrada("minha", None), de("resposta de \"Testador\" (chat t1)"), de("chat x \"Outro\"")];
+        assert_eq!(separar_prontas_para(&mut fila, 100, crate::modelo::Agente::Claude).unwrap().len(), 3);
     }
 
     #[test]

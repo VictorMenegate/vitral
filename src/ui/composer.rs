@@ -37,7 +37,7 @@ use crate::{
 mod seletores;
 
 use seletores::Barra;
-pub(super) use seletores::rotulo_com_gatilho;
+pub(super) use seletores::{descricao_do_codex, rotulo_com_gatilho};
 pub(super) use seletores::Abertos as AbertosDoModelo;
 
 /// (valor, nome, descrição) dos modos de permissão do Claude Code.
@@ -259,8 +259,8 @@ pub(super) struct Gatilho<'a> {
 /// O gatilho da palavra sob o cursor (dono, 24/11/2026: o menu abria só para a última palavra do
 /// texto). A palavra vai de um espaço ao outro em volta do cursor; `/`, `#` e `@` valem em qualquer
 /// palavra (o `/` só valia na primeira; dono, 27/11/2026: "faz o / funcionar em qualquer parte,
-/// não só no começo"). Fora do começo, o `/` de um caminho (`/home/x`) não é gatilho, e o menu só
-/// oferece as skills (ver `sugestoes_da_caixa`). O cursor tem que estar depois do sinal. Um
+/// não só no começo"). Fora do começo, o `/` de um caminho (`/home/x`) não é gatilho. O cursor tem
+/// que estar depois do sinal. Um
 /// caminho com espaço vai entre aspas (`@"minha pasta/a b.rs"`): com o cursor dentro das aspas, a
 /// palavra é o trecho todo.
 pub(super) fn gatilho_em(texto: &str, cursor: usize) -> Option<Gatilho<'_>> {
@@ -1031,7 +1031,7 @@ impl Janela {
             .key_context("Caixa")
             .on_action(cx.listener({
                 let chat = chat.id.clone();
-                move |this, _: &PararTurno, _, cx| this.esc_na_caixa(&chat, painel_id, cx)
+                move |this, _: &PararTurno, window, cx| this.esc_na_caixa(&chat, painel_id, window, cx)
             }))
             .on_action(cx.listener({
                 let chat = chat.id.clone();
@@ -1175,6 +1175,11 @@ impl Janela {
                     .children(self.anel_do_contexto(chat, b, cx).filter(|_| !self.lista))
                     // O clipe mora no "…" (protótipo Linear, 25/11/2026).
                     .child(em_repouso("repouso-mais", self.botao_mais(motor, chat, b, window, cx).into_any_element()))
+                    .child({
+                        // Ouvindo, o parar fica aceso; em repouso, o microfone é como os vizinhos.
+                        let voz = self.botao_da_voz(b, window, cx);
+                        if self.ouvindo_no_painel(b.painel) { voz } else { em_repouso("repouso-voz", voz) }
+                    })
                     .children(self.botoes_de_envio(b, vazio, enter_no_turno(motor, &chat.id), envios, cx)),
             )
     }
@@ -1249,6 +1254,17 @@ impl Janela {
                 enviar(dica_dirigir),
             ],
         }
+    }
+
+    /// O microfone da caixa: abre a entrada para uma mensagem por voz (a esfera aparece no meio
+    /// da conversa) e, ouvindo, vira o concluir (o mesmo do botão embaixo da esfera).
+    fn botao_da_voz(&self, b: &Barra, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let painel = b.painel;
+        let ouvindo = self.ouvindo_no_painel(painel);
+        let (icone, dica) = if ouvindo { (Lucide::Square, tr!("Parar de ouvir")) } else { (Lucide::Mic, tr!("Falar a mensagem")) };
+        let botao = super::componentes::botao_icone(("voz", painel as usize), icone, dica, TamanhoBotao::Barra, window, cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.alternar_voz(painel, window, cx)));
+        botao.into_any_element()
     }
 
     /// Anel do uso do contexto (some antes do primeiro turno). O clique abre o uso da conversa:
@@ -1637,7 +1653,9 @@ impl Janela {
                         // A aberta na ilha leva o anel do destaque.
                         .when(aberta, |s| s.border_2().border_color(Cores::destaque()))
                         .on_click(abrir_ilha)
-                        .child(img(caminho.clone()).size_full().object_fit(ObjectFit::Contain))
+                        // O raio vai também na imagem: o `overflow_hidden` corta reto, e ela saía
+                        // com os cantos retos dentro da moldura redonda (dono, 27/11/2026).
+                        .child(img(caminho.clone()).size_full().rounded(raio::de(12.)).object_fit(ObjectFit::Contain))
                         // O X num disco escuro no canto, que aparece por inteiro com o ponteiro.
                         .child(
                             div()
@@ -1706,10 +1724,9 @@ impl Janela {
             return (!lista.is_empty()).then_some((sinal, inicio, lista));
         }
         let itens: Vec<Sugestao> = match sinal {
-            // No começo, o catálogo inteiro. No meio do texto, só as skills: o Claude Code só
-            // executa comando de barra (/clear, /compact) na primeira palavra, e uma skill citada
-            // no meio da frase o agente ainda entende e aciona.
-            '/' => self.catalogo_de(chat).iter().filter(|c| inicio == 0 || c.skill).map(sugestao_do_comando).collect(),
+            // O catálogo inteiro em qualquer palavra, como na extensão do VS Code (a primeira versão
+            // disto só oferecia as skills no meio do texto; dono, 27/11/2026: "no vscode tinha sim").
+            '/' => self.catalogo_de(chat).iter().map(sugestao_do_comando).collect(),
             _ => return None,
         };
         let lista = menu_sugestoes(itens, digitado, None);
@@ -2105,7 +2122,11 @@ impl Janela {
     /// Esc na caixa: com o menu "/" aberto, fecha o menu e deixa o que foi digitado (antes apagava
     /// a caixa, embora os atalhos prometessem só fechar o menu: teste de usabilidade, 16/11/2026);
     /// com o chat trabalhando, para. Fora disso, a tecla segue adiante.
-    fn esc_na_caixa(&mut self, chat: &str, painel: u64, cx: &mut Context<Self>) {
+    fn esc_na_caixa(&mut self, chat: &str, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
+        // Com o microfone aberto, o Esc larga a fala antes de qualquer outra coisa.
+        if self.cancelar_voz(window, cx) {
+            return;
+        }
         let Some(motor) = self.motor.clone() else {
             cx.propagate();
             return;

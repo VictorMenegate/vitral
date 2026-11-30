@@ -2614,6 +2614,19 @@ fn resumo_do_vitral(nome: &str, entrada: &Value) -> Option<String> {
         _ => None,
     };
     match nome {
+        // O navegador embutido e o time: o que o pedido de permissão e a trilha mostram.
+        "navegador_abrir" => campo("url"),
+        "navegador_clicar" | "navegador_digitar" => match (campo("alvo"), campo("site")) {
+            (Some(alvo), Some(site)) => Some(format!("{alvo} em {site}")),
+            (alvo, site) => alvo.or(site),
+        },
+        "navegador_ler" | "navegador_captura" => campo("site"),
+        "navegador_pedir_ajuda" => campo("motivo"),
+        "pedir_ao_bot" => campo("bot"),
+        "falar_no_canal" => campo("canal"),
+        "criar_bot" | "criar_fluxo" => campo("nome"),
+        "lembrar" => campo("texto"),
+        "esquecer" => campo("qual"),
         "propor_divisao" => {
             let partes = entrada["partes"].as_array()?;
             let mut projetos: Vec<String> = Vec::new();

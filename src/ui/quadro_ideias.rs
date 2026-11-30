@@ -1,24 +1,20 @@
-//! As Tarefas (Ctrl+I, o item da lista, ou "Ideias deste chat" no menu de uma conversa): o quadro
-//! no lugar das conversas, no jeito do Better Paseo (o plugin do Paseo que põe todos os agentes
-//! num quadro; dono, 26/11/2026: "faz o quadro de ideias ser tipo esse better paseo, pode trocar o
-//! nome também, e faz ele abrir no lugar dos chats e ainda ter como salvar as ideias").
+//! As Ideias (Ctrl+I, o item da lista, ou "Ideias deste chat" no menu de uma conversa): o quadro
+//! das ideias que o dono anota para não esquecer, no lugar das conversas.
 //!
-//! - Cinco raias. **Ideias** é o kanban de `crate::ideias` que já havia: escreve-se a ideia no alto
-//!   (Enter anota), as Próximas vêm primeiro, o cartão se arrasta e o clique abre a edição. As
-//!   outras quatro são os chats, cada um na raia do estado dele: **Esperando você** (pedido,
-//!   erro, parada), **Trabalhando**, **Para ver** (resposta que você não viu) e **Feitas** (as
-//!   das últimas duas semanas; "Mostrar todas" traz o resto). O cartão de chat não se arrasta: a
-//!   raia sai do estado, como no Better Paseo.
-//! - No cartão do chat: parar, arquivar e responder a permissão sem abrir a conversa; o clique
-//!   abre a conversa (e o quadro fecha).
-//! - Busca (título, pasta, modelo, o primeiro pedido) e filtros por agente e pasta.
-//! - Uma ideia que virou chat (Fazendo ou Feita, com o chat vivo) aparece no cartão do chat, com o
-//!   selo "Ideia"; sem chat, ela fica na raia da coluna dela.
+//! Só ideias (dono, 27/11/2026: "faz o tarefas ser só de ideias de novo, tava meio inútil
+//! antes"). Entre 26 e 27/11 o quadro se chamou Tarefas e trazia, além das ideias, todos os chats
+//! em raias pelo estado deles, no jeito do Better Paseo; os chats saíram, e ficou do pedido de
+//! 26/11 o que não era deles: abrir no lugar das conversas, a busca e o desenho das raias.
+//!
+//! - Quatro colunas, as de `crate::ideias`: **Ideias** (escreve-se no alto, o Enter anota),
+//!   **Próximas**, **Fazendo** e **Feitas**. O cartão se arrasta entre elas e o clique abre a
+//!   edição.
+//! - Uma ideia que virou chat mostra no cartão o estado e o título dele, e o botão de mandar.
+//! - Busca (o título, o pedido e o porquê) e filtro por pasta.
 //! - Com o Linear ligado (`crate::linear`), as ideias são as issues da etiqueta "Ideia" do time; o
 //!   cabeçalho diz quando leu, com o ⟳. O quadro relê o Linear ao abrir e a cada minuto aberto.
 
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::atomic::{AtomicU8, Ordering},
     time::Duration,
@@ -36,7 +32,7 @@ use gpui_kit::*;
 use super::{
     Janela,
     componentes::{
-        AnelGirando, CabecalhoDialogo, ControleSegmentado, Etiqueta, Marca, PreviaArrasto, Segmento, Simbolo, TamanhoBotao, Tom, aviso,
+        AnelGirando, CabecalhoDialogo, ControleSegmentado, Etiqueta, PreviaArrasto, Segmento, Simbolo, TamanhoBotao, Tom, aviso,
         aviso_com_acao, botao_fantasma, botao_icone, botao_perigo, botao_primario, campo_de_busca_pequeno, icone, icone_de_estado, sinal_do_chat,
     },
     configuracoes::{Opcao, menu_escolha},
@@ -45,8 +41,8 @@ use super::{
 };
 use crate::{
     ideias::{Coluna, Ideia},
-    modelo::{Agente, Chat, Execucao, Item, agora},
-    motor::{Espera, Motor, Pendencia, SituacaoDoLinear},
+    modelo::{Chat, Execucao},
+    motor::{Motor, SituacaoDoLinear},
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
 };
 
@@ -54,15 +50,10 @@ use crate::{
 const RELER_A_CADA: Duration = Duration::from_secs(60);
 /// Quantas conversas a escolha do chat de uma ideia oferece (as mexidas por último).
 const CHATS_NA_ESCOLHA: usize = 40;
-/// A largura mínima de uma raia, a 100%: abaixo disso o quadro rola de lado (o protótipo).
-const LARGURA_DA_RAIA: f32 = 180.;
+/// A largura mínima de uma coluna, a 100%: abaixo disso o quadro rola de lado (o protótipo).
+const LARGURA_DA_RAIA: f32 = 200.;
 /// O vão entre as raias, a 100%.
 const VAO_DAS_RAIAS: f32 = 12.;
-/// As Feitas mostram as conversas mexidas nestes dias, até `FEITAS_A_VISTA`; o resto fica atrás
-/// do "Mostrar todas".
-const DIAS_DAS_FEITAS: u64 = 14;
-const FEITAS_A_VISTA: usize = 30;
-
 /// De onde vêm as ideias que o quadro mostra (dono, 18/11/2026: "selecionar as do Linear e as do
 /// Vitral como um filtro"). Com "Vitral", a ideia nova também fica só no Vitral.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,90 +83,23 @@ fn origem_lembrada() -> Origem {
     Origem::TODAS.get(usize::from(ORIGEM.load(Ordering::Relaxed))).copied().unwrap_or_default()
 }
 
-/// As raias do quadro, da esquerda para a direita.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Raia {
-    Ideias,
-    Esperando,
-    Trabalhando,
-    ParaVer,
-    Feitas,
-}
-
-impl Raia {
-    const TODAS: [Raia; 5] = [Raia::Ideias, Raia::Esperando, Raia::Trabalhando, Raia::ParaVer, Raia::Feitas];
-
-    fn titulo(self) -> SharedString {
-        match self {
-            Raia::Ideias => tr!("Ideias"),
-            Raia::Esperando => tr!("Esperando você"),
-            Raia::Trabalhando => tr!("Trabalhando"),
-            Raia::ParaVer => tr!("Para ver"),
-            Raia::Feitas => tr!("Feitas"),
-        }
-    }
-
-    fn icone(self) -> Lucide {
-        match self {
-            Raia::Ideias => Lucide::Lightbulb,
-            Raia::Esperando => Lucide::Hand,
-            Raia::Trabalhando => Lucide::CirclePlay,
-            Raia::ParaVer => Lucide::CircleDot,
-            Raia::Feitas => Lucide::CircleCheckBig,
-        }
-    }
-
-    fn cor(self) -> Hsla {
-        match self {
-            Raia::Ideias => Cores::apagado(),
-            Raia::Esperando => Cores::espera(),
-            Raia::Trabalhando => Cores::destaque_texto(),
-            Raia::ParaVer => Cores::violeta(),
-            Raia::Feitas => Cores::verde(),
-        }
-    }
-
-    fn vazia(self) -> SharedString {
-        match self {
-            Raia::Ideias => tr!("Escreva aqui em cima o que você não quer esquecer."),
-            Raia::Esperando => tr!("Nenhum chat esperando você."),
-            Raia::Trabalhando => tr!("Nenhum chat trabalhando agora."),
-            Raia::ParaVer => tr!("Nenhuma resposta nova."),
-            Raia::Feitas => tr!("Nada feito nas últimas duas semanas."),
-        }
-    }
-
-    /// A coluna em que uma ideia solta nesta raia fica (as raias só de chats não aceitam ideia).
-    fn coluna_da_ideia(self) -> Option<Coluna> {
-        match self {
-            Raia::Ideias => Some(Coluna::Ideias),
-            Raia::Trabalhando => Some(Coluna::Fazendo),
-            Raia::Feitas => Some(Coluna::Feitas),
-            Raia::Esperando | Raia::ParaVer => None,
-        }
-    }
-
-    /// A raia de uma ideia sem chat vivo, pela coluna dela.
-    fn da_coluna(coluna: Coluna) -> Raia {
-        match coluna {
-            Coluna::Ideias | Coluna::Proximas => Raia::Ideias,
-            Coluna::Fazendo => Raia::Trabalhando,
-            Coluna::Feitas => Raia::Feitas,
-        }
+/// A cor do ícone de uma coluna.
+fn cor_da_coluna(coluna: Coluna) -> Hsla {
+    match coluna {
+        Coluna::Ideias => Cores::apagado(),
+        Coluna::Proximas => Cores::espera(),
+        Coluna::Fazendo => Cores::destaque_texto(),
+        Coluna::Feitas => Cores::verde(),
     }
 }
 
-/// A raia de um chat, pelo estado dele: o pedido, o erro e a parada esperam você; a resposta que
-/// você não viu fica para ver; o turno andando, trabalhando; o resto, feito.
-pub(super) fn raia_do_chat(execucao: &Execucao, espera: Option<Espera>) -> Raia {
-    match execucao {
-        Execucao::EsperandoVoce => Raia::Esperando,
-        Execucao::Rodando { .. } => Raia::Trabalhando,
-        _ => match espera {
-            Some(Espera::Pedido | Espera::Parada | Espera::Erro) => Raia::Esperando,
-            Some(Espera::Nova) => Raia::ParaVer,
-            None => Raia::Feitas,
-        },
+/// O que uma coluna vazia diz.
+fn vazia_da_coluna(coluna: Coluna) -> SharedString {
+    match coluna {
+        Coluna::Ideias => tr!("Escreva aqui em cima o que você não quer esquecer."),
+        Coluna::Proximas => tr!("Arraste para cá o que vem a seguir."),
+        Coluna::Fazendo => tr!("Ao abrir o chat de uma ideia, ela vem para cá."),
+        Coluna::Feitas => tr!("Arraste para cá o que ficou pronto."),
     }
 }
 
@@ -196,22 +120,18 @@ struct Edicao {
 pub(super) struct QuadroDeIdeias {
     motor: Entity<Motor>,
     janela: WeakEntity<Janela>,
-    /// O campo do alto da raia Ideias.
+    /// O campo do alto da coluna Ideias.
     pub(super) nova: Entity<InputState>,
     /// A busca do quadro.
     busca: Entity<InputState>,
     /// Onde nasce o chat de uma ideia sem chat nem pasta: a pasta do chat à vista ao abrir.
     pasta_padrao: Option<PathBuf>,
-    /// Aberto pelo menu de uma conversa: só as ideias dela (e o cartão dela), e a nova nasce dela.
+    /// Aberto pelo menu de uma conversa: só as ideias dela, e a nova nasce dela.
     do_chat: Option<String>,
     /// Todas, só as do Linear ou só as do Vitral.
     origem: Origem,
-    /// Só os chats (e as ideias dos chats) de um agente.
-    agente: Option<Agente>,
-    /// Só os chats e as ideias de uma pasta.
+    /// Só as ideias de uma pasta.
     pasta: Option<PathBuf>,
-    /// As Feitas inteiras, e não só as das duas últimas semanas.
-    feitas_todas: bool,
     edicao: Option<Edicao>,
     /// A tela de ligar o Linear: o campo da chave.
     conexao: Option<Entity<InputState>>,
@@ -235,68 +155,6 @@ fn estado_do_chat(m: &Motor, c: &Chat) -> SharedString {
     }
 }
 
-/// O modelo do chat, curto, para o selo do cartão.
-fn modelo_do_chat(c: &Chat) -> String {
-    match (c.agente, c.modelo_atual.as_deref().or(c.modelo.as_deref()).filter(|m| !m.is_empty())) {
-        (Agente::Codex, _) => "Codex".to_string(),
-        (Agente::Gemini, Some(m)) => crate::agente_gemini::nome_do_modelo(m),
-        (Agente::Gemini, None) => "Gemini".to_string(),
-        (_, Some(m)) => super::composer::nome_curto_modelo(m),
-        _ => "Claude".to_string(),
-    }
-}
-
-/// A primeira linha com texto, sem as marcas do Markdown (o "##" de um título, o "-" de um item,
-/// a crase e o negrito): o cartão mostra o texto, não a marcação.
-fn primeira_linha(texto: &str) -> Option<String> {
-    texto
-        .lines()
-        .map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "").replace('`', ""))
-        .find(|l| !l.trim().is_empty())
-}
-
-/// O que o cartão do chat diz embaixo do título, pela raia: o que ele pede, o que está fazendo,
-/// ou o começo da última resposta.
-fn detalhe_do_chat(c: &Chat, raia: Raia, pendencia: Option<&Pendencia>) -> Option<String> {
-    match raia {
-        Raia::Esperando => pendencia.map(|p| match p {
-            Pendencia::Permissao { ferramenta, resumo, .. } => tr!("Permissão · {ferramenta} · {resumo}", ferramenta = ferramenta, resumo = resumo).to_string(),
-            Pendencia::Plano { .. } => tr!("Plano pronto para aprovar").to_string(),
-            Pendencia::Pergunta { pergunta, .. } => tr!("Pergunta · {pergunta}", pergunta = pergunta).to_string(),
-            Pendencia::Erro { texto, .. } => tr!("Falhou · {motivo}", motivo = primeira_linha(texto).unwrap_or_default()).to_string(),
-            Pendencia::Parada { motivo, .. } => tr!("Parou · {motivo}", motivo = motivo).to_string(),
-            Pendencia::Nova { .. } => tr!("Resposta nova").to_string(),
-        }),
-        Raia::Trabalhando => Some(
-            c.itens
-                .iter()
-                .rev()
-                .find_map(|i| match i {
-                    Item::Ferramenta { resumo, .. } => Some(super::mensagens::detalhe_do_passo(resumo)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| tr!("Pensando…").to_string()),
-        ),
-        _ => c.itens.iter().rev().find_map(|i| match i {
-            Item::Assistente { texto, .. } => primeira_linha(texto),
-            _ => None,
-        }),
-    }
-}
-
-/// O que a busca procura num chat: o título, a pasta, o modelo e o primeiro pedido.
-fn texto_do_chat(c: &Chat) -> String {
-    let pedido = c
-        .itens
-        .iter()
-        .find_map(|i| match i {
-            Item::Usuario { texto, .. } | Item::Entrega { texto, .. } => Some(texto.chars().take(400).collect::<String>()),
-            _ => None,
-        })
-        .unwrap_or_default();
-    format!("{} {} {} {pedido}", c.titulo, c.cwd.to_string_lossy(), modelo_do_chat(c))
-}
-
 /// Texto que não cabe é cortado na borda, sem reticências (o dono não as quer nos títulos).
 fn cortado() -> Div {
     div().min_w_0().overflow_hidden().whitespace_nowrap()
@@ -311,7 +169,7 @@ fn icone_da_coluna(coluna: Coluna) -> Lucide {
     }
 }
 
-/// O fundo de um cartão do quadro: o cinza da caixa sobre o preto da raia, um degrau mais claro com
+/// O fundo de um cartão do quadro: o cinza da caixa sobre o preto da coluna, um degrau mais claro com
 /// o ponteiro, sem borda (o protótipo).
 fn base_do_cartao(id: impl Into<ElementId>, grupo: SharedString) -> Stateful<Div> {
     let fundo = Cores::cartao_elevado();
@@ -377,9 +235,7 @@ impl QuadroDeIdeias {
             pasta_padrao,
             do_chat,
             origem,
-            agente: None,
             pasta: None,
-            feitas_todas: false,
             edicao: None,
             conexao: None,
             _assinaturas: vec![assinatura, ao_buscar],
@@ -497,25 +353,15 @@ impl QuadroDeIdeias {
         super::acentos::normalizar(self.busca.read(cx).value().trim())
     }
 
-    /// As ideias que o quadro mostra: as da origem escolhida, as do chat do quadro de um chat, as do
-    /// agente e da pasta dos filtros, e as que têm o termo da busca.
+    /// As ideias que o quadro mostra: as da origem escolhida, as do chat do quadro de um chat, as
+    /// da pasta do filtro, e as que têm o termo da busca.
     fn mostra_ideia(&self, ideia: &Ideia, m: &Motor, termo: &str) -> bool {
         let chat = chat_vivo(m, ideia);
         (!m.linear_ligado() || self.origem.aceita(ideia))
             && self.do_chat.as_ref().is_none_or(|c| ideia.chat.as_ref() == Some(c))
-            && self.agente.is_none_or(|a| chat.is_none_or(|c| c.agente == a))
             && self.pasta.as_ref().is_none_or(|p| ideia.pasta.as_ref() == Some(p) || chat.is_some_and(|c| c.cwd == *p))
             && (termo.is_empty()
                 || super::acentos::normalizar(&format!("{} {} {}", ideia.titulo, ideia.pedido, ideia.nota)).contains(termo))
-    }
-
-    /// Os chats que o quadro mostra, pelos mesmos filtros.
-    fn mostra_chat(&self, c: &Chat, termo: &str) -> bool {
-        !c.arquivado
-            && self.do_chat.as_ref().is_none_or(|d| *d == c.id)
-            && self.agente.is_none_or(|a| c.agente == a)
-            && self.pasta.as_ref().is_none_or(|p| c.cwd == *p)
-            && (termo.is_empty() || super::acentos::normalizar(&texto_do_chat(c)).contains(termo))
     }
 
     fn escolher_origem(&mut self, origem: Origem, window: &mut Window, cx: &mut Context<Self>) {
@@ -542,30 +388,6 @@ impl QuadroDeIdeias {
         Some(
             ControleSegmentado::new("origem-das-ideias", segmentos, atual, move |n, window, cx| {
                 let _ = vista.update(cx, |q, cx| q.escolher_origem(Origem::TODAS[n], window, cx));
-            })
-            .with_size(Size::Small)
-            .into_any_element(),
-        )
-    }
-
-    /// Todos os agentes ou só um (só os que têm chat aparecem).
-    fn filtro_de_agente(&self, m: &Motor, cx: &Context<Self>) -> Option<AnyElement> {
-        let presentes: Vec<Agente> =
-            [Agente::Claude, Agente::Codex, Agente::Gemini].into_iter().filter(|a| m.chats.iter().any(|c| !c.arquivado && c.agente == *a)).collect();
-        if presentes.len() < 2 {
-            return None;
-        }
-        let mut segmentos = vec![Segmento::new(tr!("Todos"))];
-        segmentos.extend(presentes.iter().map(|a| Segmento::new(Marca::do_agente(*a).nome())));
-        let atual = self.agente.and_then(|a| presentes.iter().position(|p| *p == a)).map_or(0, |i| i + 1);
-        let vista = cx.entity().downgrade();
-        Some(
-            ControleSegmentado::new("agente-do-quadro", segmentos, atual, move |n, _, cx| {
-                let agente = n.checked_sub(1).and_then(|i| presentes.get(i).copied());
-                let _ = vista.update(cx, |q, cx| {
-                    q.agente = agente;
-                    cx.notify();
-                });
             })
             .with_size(Size::Small)
             .into_any_element(),
@@ -634,8 +456,8 @@ impl QuadroDeIdeias {
             .flex_none()
             .h(r(32.))
             .gap(esp::E8)
-            .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::Kanban, 18., window)))
-            .child(div().flex_none().text_size(r(18.)).line_height(r(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(tr!("Tarefas")))
+            .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::Lightbulb, 18., window)))
+            .child(div().flex_none().text_size(r(18.)).line_height(r(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(tr!("Ideias")))
             // Carregando: o anel do "trabalhando" ao lado do texto, até o Linear responder.
             .children(m.lendo_o_linear().then(|| div().flex_none().child(AnelGirando::new(14.).cor(Cores::destaque()).vivo("ideias-lendo"))))
             .child(cortado().flex_1().metadado().text_color(cor).child(texto))
@@ -647,8 +469,8 @@ impl QuadroDeIdeias {
             .into_any_element()
     }
 
-    /// A fileira dos filtros: o chat do quadro de um chat (com o × que mostra todos), o agente, a
-    /// pasta, a origem das ideias e a busca.
+    /// A fileira dos filtros: o chat do quadro de um chat (com o × que mostra todas), a pasta, a
+    /// origem das ideias e a busca.
     fn filtros(&self, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
         let do_chat = self.do_chat.as_deref().and_then(|c| m.chat(c)).map(|c| {
             h_flex()
@@ -665,7 +487,7 @@ impl QuadroDeIdeias {
                 .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::MessageSquare, 12., window)))
                 .child(cortado().metadado().text_color(Cores::texto()).child(c.titulo.clone()))
                 .child(
-                    botao_icone("tirar-filtro", Lucide::X, tr!("Ver todos os chats e ideias"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|q, _, _, cx| {
+                    botao_icone("tirar-filtro", Lucide::X, tr!("Ver todas as ideias"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|q, _, _, cx| {
                         q.do_chat = None;
                         cx.notify();
                     })),
@@ -676,7 +498,6 @@ impl QuadroDeIdeias {
             .w_full()
             .gap(esp::E8)
             .children(do_chat)
-            .children(self.filtro_de_agente(m, cx))
             .child(self.filtro_de_pasta(m, window, cx))
             .children(self.filtro_de_origem(m, cx))
             .child(div().flex_1())
@@ -684,24 +505,25 @@ impl QuadroDeIdeias {
             .into_any_element()
     }
 
-    /// Uma raia: o cabeçalho (o ícone do estado, o nome e quantos há) e o corpo que rola, no preto
-    /// das peças flutuantes, com os cartões no cinza da caixa (o protótipo).
-    #[allow(clippy::too_many_arguments)]
-    fn raia(&self, raia: Raia, cartoes: Vec<(SharedString, AnyElement)>, n: usize, extra: Option<AnyElement>, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
+    /// Uma coluna: o cabeçalho (o ícone, o nome e quantas há) e o corpo que rola, no preto das
+    /// peças flutuantes, com os cartões no cinza da caixa (o protótipo).
+    fn raia(&self, coluna: Coluna, cartoes: Vec<(SharedString, AnyElement)>, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let n = cartoes.len();
+        let ordem = Coluna::TODAS.iter().position(|c| *c == coluna).unwrap_or(0);
         // Os cartões entram em cascata ao abrir o quadro (o `.card` do protótipo: subindo, 60 ms
         // por raia e 35 por cartão); um cartão que aparece depois entra sozinho, ao montar. Só os
-        // primeiros escalonam, para a raia comprida não demorar.
+        // primeiros escalonam, para a coluna comprida não demorar.
         let cartoes: Vec<AnyElement> = cartoes
             .into_iter()
             .enumerate()
             .map(|(i, (chave, cartao))| {
-                let atraso = std::time::Duration::from_millis(raia as u64 * 60 + i.min(10) as u64 * 35);
-                // A chave é a do chat ou da ideia, com a raia: o cartão que muda de lugar na raia não toca
-                // de novo, e o que muda de raia entra nela.
+                let atraso = std::time::Duration::from_millis(ordem as u64 * 60 + i.min(10) as u64 * 35);
+                // A chave é a da ideia, com a coluna: o cartão que muda de lugar na coluna não toca de
+                // novo, e o que muda de coluna entra nela.
                 super::movimento::entrar_depois_em(div().child(cartao), chave, super::movimento::De::Baixo, atraso, super::movimento::CARTAO).into_any_element()
             })
             .collect();
-        let mais = (raia == Raia::Ideias).then(|| {
+        let mais = (coluna == Coluna::Ideias).then(|| {
             let foco = self.nova.read(cx).focus_handle(cx);
             botao_icone("nova-ideia", Lucide::Plus, tr!("Nova ideia"), TamanhoBotao::Linha, window, cx).on_click(move |_, window, cx| window.focus(&foco, cx))
         });
@@ -710,13 +532,13 @@ impl QuadroDeIdeias {
             .h(r(32.))
             .px(esp::E8)
             .gap(esp::E8)
-            .child(div().flex_none().text_color(raia.cor()).child(icone(raia.icone(), 16., window)))
-            .child(div().flex_none().text_size(r(14.)).line_height(r(18.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::texto()).child(raia.titulo()))
+            .child(div().flex_none().text_color(cor_da_coluna(coluna)).child(icone(icone_da_coluna(coluna), 16., window)))
+            .child(div().flex_none().text_size(r(14.)).line_height(r(18.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::texto()).child(crate::i18n::traduzir(coluna.titulo())))
             .child(div().flex_none().metadado().text_color(Cores::tenue()).child(n.to_string()))
             .child(div().flex_1())
             .children(mais);
         // O campo de ideia nova no cinza dos cartões, sem a borda clara (o `.nova-ideia` do protótipo).
-        let entrada = (raia == Raia::Ideias).then(|| {
+        let entrada = (coluna == Coluna::Ideias).then(|| {
             div()
                 .flex_none()
                 .px(esp::E4)
@@ -724,9 +546,9 @@ impl QuadroDeIdeias {
                 .bg(Cores::cartao_elevado())
                 .child(Input::new(&self.nova).small().appearance(false))
         });
-        // Raia vazia enquanto o Linear não respondeu: o anel girando, e não o "escreva aqui".
+        // Coluna vazia enquanto o Linear não respondeu: o anel girando, e não o "escreva aqui".
         let vazia = (n == 0).then(|| {
-            if raia == Raia::Ideias && m.lendo_o_linear() {
+            if coluna == Coluna::Ideias && m.lendo_o_linear() {
                 v_flex()
                     .items_center()
                     .gap(esp::E8)
@@ -734,29 +556,26 @@ impl QuadroDeIdeias {
                     .child(AnelGirando::new(18.).cor(Cores::destaque()).vivo("ideias-lendo-raia"))
                     .child(div().metadado().text_color(Cores::apagado()).child(tr!("Lendo o Linear")))
             } else {
-                v_flex().px(esp::E8).py(esp::E12).text_center().metadado().text_color(Cores::apagado()).child(raia.vazia())
+                v_flex().px(esp::E8).py(esp::E12).text_center().metadado().text_color(Cores::apagado()).child(vazia_da_coluna(coluna))
             }
         });
         let corpo = div()
-            .id(("raia-do-quadro", raia as usize))
+            .id(("raia-do-quadro", ordem))
             .flex_1()
             .min_h_0()
             .rounded(raio::cartao())
             .bg(Cores::flutuante())
             .overflow_y_scroll()
-            .when_some(raia.coluna_da_ideia(), |d, coluna| {
-                d.drag_over::<ArrastoIdeia>(|s, _, _, _| s.bg(Cores::tinta_leve(Cores::destaque()))).on_drop(cx.listener(
-                    move |this, a: &ArrastoIdeia, _, cx| {
-                        this.motor.update(cx, |m, cx| m.mover_ideia(&a.id, coluna, None, cx));
-                    },
-                ))
-            })
-            .child(v_flex().p(esp::E8).gap(esp::E8).children(entrada).children(cartoes).children(extra).children(vazia));
+            .drag_over::<ArrastoIdeia>(|s, _, _, _| s.bg(Cores::tinta_leve(Cores::destaque())))
+            .on_drop(cx.listener(move |this, a: &ArrastoIdeia, _, cx| {
+                this.motor.update(cx, |m, cx| m.mover_ideia(&a.id, coluna, None, cx));
+            }))
+            .child(v_flex().p(esp::E8).gap(esp::E8).children(entrada).children(cartoes).children(vazia));
         v_flex().flex_1().min_w(r(LARGURA_DA_RAIA)).h_full().gap(esp::E6).child(cabeca).child(corpo).into_any_element()
     }
 
     /// O cartão de uma ideia: o título, o porquê ou o começo do pedido, e embaixo o código da
-    /// issue, quem pegou e o chat dela (ou a pasta). Arrasta entre as raias de ideia.
+    /// issue, quem pegou e o chat dela (ou a pasta). Arrasta entre as colunas.
     fn cartao(&self, ideia: &Ideia, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
         let grupo: SharedString = format!("ideia-{}", ideia.id).into();
         let titulo: SharedString = if ideia.titulo.trim().is_empty() { tr!("Sem título") } else { ideia.titulo.clone().into() };
@@ -769,9 +588,6 @@ impl QuadroDeIdeias {
         };
         let chat = chat_vivo(m, ideia);
         let mut fatos: Vec<AnyElement> = Vec::new();
-        if ideia.coluna == Coluna::Proximas {
-            fatos.push(Etiqueta::new(tr!("Próxima")).icone(Lucide::ListTodo).baixa().into_any_element());
-        }
         if let Some(no) = &ideia.linear {
             fatos.push(Etiqueta::new(no.identificador.clone()).baixa().into_any_element());
             if let Some(quem) = &no.responsavel {
@@ -847,119 +663,6 @@ impl QuadroDeIdeias {
             .into_any_element()
     }
 
-    /// O cartão de um chat: o estado, a marca do agente e a pasta em cima (com parar e arquivar
-    /// no ponteiro), o título, o que ele pede ou faz, os selos e há quanto tempo mexeu. Esperando
-    /// uma permissão, os botões de responder; o clique abre a conversa.
-    #[allow(clippy::too_many_arguments)]
-    fn cartao_do_chat(&self, c: &Chat, raia: Raia, ideias: usize, pendencia: Option<&Pendencia>, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let grupo: SharedString = format!("chat-no-quadro-{}", c.id).into();
-        let id_botao = |nome: &str| SharedString::from(format!("{nome}-{}", c.id));
-        let mut acoes: Vec<AnyElement> = Vec::new();
-        if raia == Raia::Trabalhando {
-            let (motor, chat) = (self.motor.clone(), c.id.clone());
-            acoes.push(
-                botao_icone(id_botao("parar"), Lucide::Square, tr!("Parar"), TamanhoBotao::Linha, window, cx)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        motor.update(cx, |m, cx| m.parar(&chat, cx));
-                    })
-                    .into_any_element(),
-            );
-        } else {
-            let (motor, chat) = (self.motor.clone(), c.id.clone());
-            acoes.push(
-                botao_icone(id_botao("arquivar"), Lucide::Archive, tr!("Arquivar"), TamanhoBotao::Linha, window, cx)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        motor.update(cx, |m, cx| m.arquivar_chat(&chat, cx));
-                    })
-                    .into_any_element(),
-            );
-        }
-        let topo = h_flex()
-            .h(r(20.))
-            .gap(esp::E6)
-            .child(icone_de_estado(sinal_do_chat(m, c), 14.).vivo(format!("quadro-{}", c.id)))
-            .child(Marca::do_agente(c.agente).glifo(12.))
-            .child(cortado().flex_1().metadado().text_color(Cores::tenue()).child(nome_da_pasta(&c.cwd)))
-            .child(h_flex().flex_none().gap(esp::E2).invisible().group_hover(grupo.clone(), |s| s.visible()).children(acoes));
-        let detalhe = detalhe_do_chat(c, raia, pendencia);
-        let mut selos: Vec<AnyElement> = vec![Etiqueta::new(modelo_do_chat(c)).baixa().into_any_element()];
-        if ideias > 0 {
-            let texto = if ideias == 1 { tr!("Ideia").to_string() } else { tr!("{n} ideias", n = ideias).to_string() };
-            selos.push(Etiqueta::new(texto).icone(Lucide::Lightbulb).baixa().into_any_element());
-        }
-        if raia == Raia::Trabalhando {
-            let vivos = super::mapa_agentes::agentes_do_chat(&c.itens, true, agora())
-                .iter()
-                .filter(|a| a.estado == super::mapa_agentes::Estado::Rodando)
-                .count();
-            if vivos > 0 {
-                let texto = if vivos == 1 { tr!("1 agente").to_string() } else { tr!("{n} agentes", n = vivos).to_string() };
-                selos.push(Etiqueta::new(texto).icone(Lucide::UsersRound).baixa().into_any_element());
-            }
-        }
-        if c.fixado {
-            selos.push(Etiqueta::new(tr!("Fixada")).icone(Lucide::Pin).baixa().into_any_element());
-        }
-        // A permissão se responde aqui mesmo, como no aviso: o comando perigoso ou comprido leva à
-        // conversa, onde o cartão mostra o comando inteiro.
-        let botoes = match pendencia {
-            Some(Pendencia::Permissao { pedido, ferramenta, .. }) => {
-                let comando = m.permissoes.iter().find(|x| x.id == *pedido).and_then(|x| x.entrada["command"].as_str().map(str::to_string));
-                let perigoso = ferramenta == "Bash" && comando.as_deref().is_some_and(|c| !super::mensagens::trechos_perigosos(c).is_empty());
-                let comprido = comando.as_deref().is_some_and(|c| c.lines().count() > 2 || c.chars().count() > 160);
-                let (m1, m2, p1, p2) = (self.motor.clone(), self.motor.clone(), pedido.clone(), pedido.clone());
-                let negar = botao_fantasma(id_botao("negar"), None, tr!("Negar"), TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    m1.update(cx, |m, cx| m.responder_permissao(&p1, false, None, cx));
-                });
-                let sim = if perigoso || comprido {
-                    let chat = c.id.clone();
-                    botao_fantasma(id_botao("ver-comando"), Some(Lucide::ArrowRight.into()), tr!("Ver o comando"), TamanhoBotao::Linha, window, cx)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ir_ao_chat(chat.clone(), window, cx);
-                        }))
-                        .into_any_element()
-                } else {
-                    botao_primario(id_botao("permitir"), None, tr!("Permitir"), TamanhoBotao::Linha, window, cx)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            m2.update(cx, |m, cx| m.responder_permissao(&p2, true, None, cx));
-                        })
-                        .into_any_element()
-                };
-                Some(h_flex().pt(esp::E2).gap(esp::E6).child(negar).child(sim))
-            }
-            _ => None,
-        };
-        let chat = c.id.clone();
-        let menu = DadosDoChat { chat: c.id.clone(), rodando: raia == Raia::Trabalhando, fixado: c.fixado };
-        let vista = cx.entity().downgrade();
-        base_do_cartao(grupo.clone(), grupo.clone())
-            .child(
-                v_flex()
-                    .gap(esp::E4)
-                    .child(topo)
-                    .child(div().text_size(r(14.)).line_height(r(19.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).line_clamp(2).child(c.titulo.clone()))
-                    .children(detalhe.map(|d| div().metadado().text_color(Cores::tenue()).line_clamp(2).child(d)))
-                    .children(botoes)
-                    .child(
-                        h_flex()
-                            .pt(esp::E2)
-                            .gap(esp::E4)
-                            .child(h_flex().flex_1().min_w_0().overflow_hidden().gap(esp::E4).children(selos))
-                            .child(div().flex_none().metadado().text_color(Cores::apagado()).child(match tempo_relativo(c.atualizado_em) {
-                                agora if agora == "agora" => tr!("agora").to_string(),
-                                ha => tr!("há {ha}", ha = ha).to_string(),
-                            })),
-                    ),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.ir_ao_chat(chat.clone(), window, cx)))
-            .context_menu(move |menu_vazio, _, _| menu_do_chat(menu_vazio, vista.clone(), &menu))
-            .into_any_element()
-    }
 
     fn tela_da_conexao(&self, campo: &Entity<InputState>, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
         let (ligando, erro, recusas) = match m.situacao_do_linear() {
@@ -1214,39 +917,6 @@ fn dica_da_nova(origem: Origem, do_chat: bool) -> SharedString {
     }
 }
 
-/// O que o botão direito no cartão de um chat precisa saber.
-struct DadosDoChat {
-    chat: String,
-    rodando: bool,
-    fixado: bool,
-}
-
-/// O botão direito no cartão de um chat: abrir, parar, fixar e arquivar.
-fn menu_do_chat(menu: PopupMenu, vista: WeakEntity<QuadroDeIdeias>, d: &DadosDoChat) -> PopupMenu {
-    let item = |rotulo: &str, icone: Lucide, f: Box<dyn Fn(&mut QuadroDeIdeias, &mut Window, &mut Context<QuadroDeIdeias>)>| {
-        let vista = vista.clone();
-        PopupMenuItem::new(rotulo.to_string()).icon(icone).on_click(move |_, window, cx| {
-            let _ = vista.update(cx, |q, cx| f(q, window, cx));
-        })
-    };
-    let (a, b, c, e) = (d.chat.clone(), d.chat.clone(), d.chat.clone(), d.chat.clone());
-    let mut menu = menu.item(item(&tr!("Abrir a conversa"), Lucide::MessageSquare, Box::new(move |q, w, cx| q.ir_ao_chat(a.clone(), w, cx))));
-    if d.rodando {
-        menu = menu.item(item(&tr!("Parar"), Lucide::Square, Box::new(move |q, _, cx| q.motor.update(cx, |m, cx| m.parar(&b, cx)))));
-    }
-    menu.item(item(
-        &if d.fixado { tr!("Desafixar") } else { tr!("Fixar") },
-        if d.fixado { Lucide::PinOff } else { Lucide::Pin },
-        Box::new(move |q, _, cx| q.motor.update(cx, |m, cx| m.alternar_fixado(&c, cx))),
-    ))
-    .separator()
-    .item(item(&tr!("Arquivar"), Lucide::Archive, Box::new(move |q, _, cx| {
-        q.motor.update(cx, |m, cx| {
-            m.arquivar_chat(&e, cx);
-        })
-    })))
-}
-
 impl Render for QuadroDeIdeias {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let motor = self.motor.clone();
@@ -1265,77 +935,23 @@ impl Render for QuadroDeIdeias {
             return self.com_esc(tela(self.tela_da_edicao(edicao, m, window, cx)), cx);
         }
         let termo = self.termo(cx);
-        let mut por_raia: HashMap<usize, Vec<(SharedString, AnyElement)>> = HashMap::new();
-        let mut contagem: HashMap<usize, usize> = HashMap::new();
-        let mut por = |raia: Raia, chave: String, cartao: AnyElement| {
-            *contagem.entry(raia as usize).or_default() += 1;
-            por_raia.entry(raia as usize).or_default().push((format!("entra-{chave}-{}", raia as usize).into(), cartao));
-        };
-
-        // As ideias: as próximas primeiro, depois as outras, na ordem do quadro. A que virou chat
-        // (Fazendo ou Feita, com o chat vivo) vai no cartão do chat.
-        let mut ideias_do_chat: HashMap<String, usize> = HashMap::new();
-        let ideias: Vec<&Ideia> = [Coluna::Proximas, Coluna::Ideias, Coluna::Fazendo, Coluna::Feitas]
+        let raias: Vec<AnyElement> = Coluna::TODAS
             .into_iter()
-            .flat_map(|c| m.quadro().da_coluna(c))
-            .filter(|i| self.mostra_ideia(i, m, &termo))
-            .collect();
-        for ideia in ideias {
-            let viva = chat_vivo(m, ideia);
-            if let Some(c) = viva.filter(|_| matches!(ideia.coluna, Coluna::Fazendo | Coluna::Feitas)) {
-                *ideias_do_chat.entry(c.id.clone()).or_default() += 1;
-                continue;
-            }
-            por(Raia::da_coluna(ideia.coluna), format!("ideia-{}", ideia.id), self.cartao(ideia, m, window, cx));
-        }
-
-        // Os chats, cada um na raia do estado dele, o mexido por último primeiro.
-        let pendencias = m.pendencias();
-        let pendencia_de = |chat: &str| pendencias.iter().find(|p| p.chat() == chat);
-        let mut chats: Vec<(&Chat, Raia)> = m
-            .chats
-            .iter()
-            .filter(|c| self.mostra_chat(c, &termo))
-            .map(|c| (c, raia_do_chat(&m.execucao(&c.id), m.espera_do_chat(c))))
-            .collect();
-        chats.sort_by_key(|(c, _)| std::cmp::Reverse(c.atualizado_em));
-        let recente = agora().saturating_sub(DIAS_DAS_FEITAS * 24 * 3600);
-        let feitas_total = chats.iter().filter(|(_, raia)| *raia == Raia::Feitas).count();
-        let mut feitas_a_vista = 0;
-        for (c, raia) in &chats {
-            if *raia == Raia::Feitas {
-                // Com busca ou filtro de pasta, todas; sem, as das duas últimas semanas, até 30.
-                let todas = self.feitas_todas || !termo.is_empty() || self.pasta.is_some() || self.do_chat.is_some();
-                if !todas && (c.atualizado_em < recente || feitas_a_vista >= FEITAS_A_VISTA) {
-                    continue;
-                }
-                feitas_a_vista += 1;
-            }
-            let ideias = ideias_do_chat.get(&c.id).copied().unwrap_or(0);
-            por(*raia, format!("chat-{}", c.id), self.cartao_do_chat(c, *raia, ideias, pendencia_de(&c.id), m, window, cx));
-        }
-        let escondidas = feitas_total.saturating_sub(feitas_a_vista);
-        let mostrar_todas = (escondidas > 0 && !self.feitas_todas).then(|| {
-            botao_fantasma("feitas-todas", None, tr!("Mostrar mais {n}", n = escondidas), TamanhoBotao::Linha, window, cx)
-                .on_click(cx.listener(|q, _, _, cx| {
-                    q.feitas_todas = true;
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        let mut mostrar_todas = mostrar_todas;
-        let raias: Vec<AnyElement> = Raia::TODAS
-            .into_iter()
-            .map(|raia| {
-                let cartoes = por_raia.remove(&(raia as usize)).unwrap_or_default();
-                let n = contagem.get(&(raia as usize)).copied().unwrap_or(0) + if raia == Raia::Feitas { escondidas } else { 0 };
-                let extra = if raia == Raia::Feitas { mostrar_todas.take() } else { None };
-                self.raia(raia, cartoes, n, extra, m, window, cx)
+            .enumerate()
+            .map(|(ordem, coluna)| {
+                let cartoes: Vec<(SharedString, AnyElement)> = m
+                    .quadro()
+                    .da_coluna(coluna)
+                    .into_iter()
+                    .filter(|i| self.mostra_ideia(i, m, &termo))
+                    .map(|i| (format!("entra-ideia-{}-{ordem}", i.id).into(), self.cartao(i, m, window, cx)))
+                    .collect();
+                self.raia(coluna, cartoes, m, window, cx)
             })
             .collect();
-        let minimo = LARGURA_DA_RAIA * Raia::TODAS.len() as f32 + VAO_DAS_RAIAS * (Raia::TODAS.len() - 1) as f32;
+        let minimo = LARGURA_DA_RAIA * Coluna::TODAS.len() as f32 + VAO_DAS_RAIAS * (Coluna::TODAS.len() - 1) as f32;
         let quadro = v_flex()
-            .id("quadro-de-tarefas")
+            .id("quadro-de-ideias")
             .size_full()
             .child(v_flex().flex_none().px(esp::E16).pt(esp::E12).pb(esp::E12).gap(esp::E8).child(self.cabecalho_do_quadro(m, window, cx)).child(self.filtros(m, window, cx)))
             .child(
@@ -1379,18 +995,20 @@ impl QuadroDeIdeias {
 }
 
 impl Janela {
-    /// Ctrl+I, o item da lista e o menu do logo: abre as Tarefas no lugar das conversas, ou volta
+    /// Ctrl+I, o item da lista e o menu do logo: abre as Ideias no lugar das conversas, ou volta
     /// a elas se já estão abertas.
     pub(super) fn abrir_quadro_de_ideias(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.quadro.is_some() {
             self.fechar_quadro(window, cx);
         } else {
+            (self.time, self.navegador) = (None, None);
             self.abrir_quadro(None, window, cx);
         }
     }
 
     /// "Ideias deste chat", no menu de uma conversa: só as dela, e a nova já nasce dela.
     pub(super) fn abrir_quadro_de_ideias_do_chat(&mut self, chat: String, window: &mut Window, cx: &mut Context<Self>) {
+        (self.time, self.navegador) = (None, None);
         self.abrir_quadro(Some(chat), window, cx);
     }
 
@@ -1418,31 +1036,12 @@ impl Janela {
 
     /// Volta às conversas (o ×, o Esc, Ctrl+I de novo, o item Conversas, ou um chat aberto).
     pub(super) fn fechar_quadro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quadro.take().is_none() {
+        if !(self.quadro.take().is_some() | self.time.take().is_some() | self.navegador.take().is_some()) {
             return;
         }
         self.voltou_do_quadro_em = Some(std::time::Instant::now());
         self.vista_da_lista.update(cx, |_, cx| cx.notify());
         self.focar_composer(window, cx);
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod testes {
-    use super::{Raia, raia_do_chat};
-    use crate::modelo::Execucao;
-    use crate::motor::Espera;
-
-    /// A raia sai do estado do chat, como no Better Paseo: o pedido, o erro e a parada esperam
-    /// você; o turno andando trabalha; a resposta não vista fica para ver; o resto está feito.
-    #[test]
-    fn a_raia_do_chat_sai_do_estado() {
-        assert_eq!(raia_do_chat(&Execucao::EsperandoVoce, Some(Espera::Pedido)), Raia::Esperando);
-        assert_eq!(raia_do_chat(&Execucao::Rodando { desde: 0 }, None), Raia::Trabalhando);
-        assert_eq!(raia_do_chat(&Execucao::Erro("x".into()), Some(Espera::Erro)), Raia::Esperando);
-        assert_eq!(raia_do_chat(&Execucao::Parado, Some(Espera::Parada)), Raia::Esperando);
-        assert_eq!(raia_do_chat(&Execucao::Parado, Some(Espera::Nova)), Raia::ParaVer);
-        assert_eq!(raia_do_chat(&Execucao::Parado, None), Raia::Feitas);
     }
 }

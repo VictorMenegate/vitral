@@ -6325,6 +6325,7 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
         .or(entrada["notebook_path"].as_str())
         .is_some_and(|c| caminho_no_chat(c, &p.pasta).1);
     let regra = regra_do_cartao(&p.ferramenta, entrada, &p.pasta, p.manual, p.motivo_do_hook.is_some());
+    let (rotulo_negar, rotulo_permitir) = super::componentes::rotulos_do_pedido(&p.ferramenta);
     let minima = minima(p.nivel);
     let cabecalho = h_flex()
         .id(id_texto("cab"))
@@ -6363,12 +6364,12 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
         // Recolhido (há outro pedido aberto): o cabeçalho numa linha, com Negar e Permitir (só
         // esta vez; no perigoso, segurando). O clique no resto abre o corpo.
         let negar = r_.negar.clone();
-        let negar = botao_fantasma(id_texto("negar"), None, crate::tr!("Negar"), TamanhoBotao::Barra, window, cx)
+        let negar = botao_fantasma(id_texto("negar"), None, rotulo_negar.clone(), TamanhoBotao::Barra, window, cx)
             .on_click(move |e, window, cx| negar(e, window, cx));
         let permitir = if perigoso {
             segurar(id_texto("segurar"), TamanhoBotao::Barra).into_any_element()
         } else {
-            botao_claro(id_texto("permitir"), None, crate::tr!("Permitir"), TamanhoBotao::Barra, window, cx)
+            botao_claro(id_texto("permitir"), None, rotulo_permitir.clone(), TamanhoBotao::Barra, window, cx)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     uma_vez(cx)
@@ -6415,7 +6416,7 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
             )
             .on_click(botao(&r_.explicar));
             let negar =
-                botao_fantasma(id_texto("negar"), None, crate::tr!("Negar"), TamanhoBotao::Controle, window, cx).on_click(botao(&r_.negar));
+                botao_fantasma(id_texto("negar"), None, rotulo_negar.clone(), TamanhoBotao::Controle, window, cx).on_click(botao(&r_.negar));
             // O "Sempre" no lugar da caixa "Não perguntar de novo": um clique só, com o que passa a
             // valer escrito no botão (dono, 27/11/2026: "melhora o design e usabilidade ... o de
             // permitir também").
@@ -6427,7 +6428,7 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
             let principal = if perigoso {
                 segurar(id_texto("segurar"), TamanhoBotao::Controle).map(|b| if minima { b.largo() } else { b }).into_any_element()
             } else {
-                botao_claro(id_texto("permitir"), None, crate::tr!("Permitir"), TamanhoBotao::Controle, window, cx)
+                botao_claro(id_texto("permitir"), None, rotulo_permitir.clone(), TamanhoBotao::Controle, window, cx)
                     .when(minima, |b| b.w_full())
                     .on_click(botao(&r_.permitir))
                     .into_any_element()

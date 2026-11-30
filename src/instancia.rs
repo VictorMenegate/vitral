@@ -31,6 +31,9 @@ use smol::channel::{Receiver, Sender, unbounded};
 pub struct Abertura {
     pub pasta: Option<PathBuf>,
     pub nova: Option<(String, Option<String>)>,
+    /// `--fluxo <nome> [entrada]`: roda um fluxo do time (o gatilho de fora, para script e cron).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fluxo: Option<(String, Option<String>)>,
 }
 
 impl Abertura {
@@ -38,6 +41,12 @@ impl Abertura {
     /// `atual`; inválida, só avisa e fica de fora) e `--nova` leva a pasta do chat novo (também
     /// relativa a `atual`; a que não existe vai como veio, e a janela avisa) e, se vier, a mensagem.
     pub fn de_args(args: &[String], atual: &Path) -> Abertura {
+        // `--fluxo <nome> [entrada]` vai sozinho: não abre pasta nem chat.
+        if let Some(i) = args.iter().position(|a| a == "--fluxo") {
+            let nome = args.get(i + 1).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+            let entrada = args.get(i + 2).cloned().filter(|e| !e.trim().is_empty());
+            return Abertura { fluxo: nome.map(|nome| (nome, entrada)), ..Abertura::default() };
+        }
         let nova_em = args.iter().position(|a| a == "--nova");
         let antes = &args[..nova_em.unwrap_or(args.len())];
         let pasta = antes.iter().find(|a| !a.starts_with("--")).and_then(|a| {
@@ -58,11 +67,11 @@ impl Abertura {
             };
             (!destino.is_empty()).then(|| (destino, args.get(i + 2).cloned().filter(|m| !m.trim().is_empty())))
         });
-        Abertura { pasta, nova }
+        Abertura { pasta, nova, fluxo: None }
     }
 
     pub fn vazia(&self) -> bool {
-        self.pasta.is_none() && self.nova.is_none()
+        self.pasta.is_none() && self.nova.is_none() && self.fluxo.is_none()
     }
 }
 
@@ -268,7 +277,7 @@ mod testes {
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
         fs::write(&socket, "").unwrap();
         let pedidos = ouvir(&socket).unwrap();
-        let abertura = Abertura { pasta: Some(pasta.clone()), nova: Some(("loja".into(), Some("oi".into()))) };
+        let abertura = Abertura { pasta: Some(pasta.clone()), nova: Some(("loja".into(), Some("oi".into()))), fluxo: None };
         entregar(&socket, &abertura, Duration::from_secs(5)).unwrap();
         assert_eq!(pedidos.recv_blocking().unwrap(), abertura);
         #[cfg(unix)]
@@ -286,7 +295,7 @@ mod testes {
     #[test]
     fn sem_a_senha_o_pedido_nao_entra() {
         let (envia, recebe) = unbounded();
-        let json = serde_json::to_string(&Abertura { pasta: None, nova: Some(("loja".into(), None)) }).unwrap();
+        let json = serde_json::to_string(&Abertura { pasta: None, nova: Some(("loja".into(), None)), fluxo: None }).unwrap();
         assert_eq!(responder(&format!("abc {json}\n"), "abc", &envia), Some("ok\n"));
         assert_eq!(recebe.try_recv().unwrap().nova, Some(("loja".into(), None)));
         assert_eq!(responder(&format!("xyz {json}\n"), "abc", &envia), Some("?\n"));
@@ -312,18 +321,23 @@ mod testes {
         assert_eq!(Abertura::de_args(&args(&["nao-existe"]), &pasta), Abertura::default());
         assert_eq!(
             Abertura::de_args(&args(&["--nova", "site", "faça o rodapé"]), &pasta),
-            Abertura { pasta: None, nova: Some(("site".into(), Some("faça o rodapé".into()))) }
+            Abertura { pasta: None, nova: Some(("site".into(), Some("faça o rodapé".into()))), fluxo: None }
         );
         // A pasta do `--nova` vale como a do argumento: relativa a `atual` e canônica.
         let loja = Abertura::de_args(&args(&["--nova", "loja"]), &pasta).nova;
         assert_eq!(loja, Some((caminho.clone(), None)));
         assert_eq!(Abertura::de_args(&args(&["--nova"]), &pasta).nova, None);
+        // O gatilho de fora: o fluxo e, se vier, a entrada dele; nada de pasta nem de chat.
+        let gatilho = Abertura::de_args(&args(&["--fluxo", "Relatório", "pedido 42"]), &pasta);
+        assert_eq!(gatilho, Abertura { fluxo: Some(("Relatório".into(), Some("pedido 42".into()))), ..Abertura::default() });
+        assert!(!gatilho.vazia() && Abertura::de_args(&args(&["--fluxo"]), &pasta).vazia());
+        assert_eq!(Abertura::de_args(&args(&["--fluxo", "Relatório"]), &pasta).fluxo, Some(("Relatório".into(), None)));
         let os_dois = Abertura::de_args(&args(&["loja", "--nova", "loja", "oi"]), &pasta);
-        assert_eq!(os_dois, Abertura { pasta: Some(canonica), nova: Some((caminho.clone(), Some("oi".into()))) });
+        assert_eq!(os_dois, Abertura { pasta: Some(canonica), nova: Some((caminho.clone(), Some("oi".into()))), fluxo: None });
         // A linha que vai pelo canal.
         let linha = serde_json::to_value(&os_dois).unwrap();
         assert_eq!(linha["nova"], serde_json::json!([caminho, "oi"]));
-        let so_destino = serde_json::to_value(Abertura { pasta: None, nova: Some(("x".into(), None)) }).unwrap();
+        let so_destino = serde_json::to_value(Abertura { pasta: None, nova: Some(("x".into(), None)), fluxo: None }).unwrap();
         assert_eq!(so_destino, serde_json::json!({"pasta": null, "nova": ["x", null]}));
         let _ = fs::remove_dir_all(&pasta);
     }

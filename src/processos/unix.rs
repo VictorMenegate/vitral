@@ -129,6 +129,26 @@ fn montar(programa: impl AsRef<OsStr>, tipo: &str, systemd: Option<&Vec<String>>
     Comando { comando, unidade: unidade.map(|(_, nome)| nome) }
 }
 
+/// Passa ao processo dois canos nos descritores 3 (o que ele lê) e 4 (o que ele escreve): é como
+/// o navegador embutido fala com o Vitral (`--remote-debugging-pipe`), sem porta nenhuma aberta.
+/// As pontas ficam no `Comando` até ele abrir o processo e fecham com ele, do lado de cá.
+pub fn passar_canos(comando: &mut Comando, leitura: std::os::fd::OwnedFd, escrita: std::os::fd::OwnedFd) {
+    use std::os::fd::AsRawFd as _;
+    unsafe {
+        comando.comando.pre_exec(move || {
+            // Primeiro uma cópia acima de 10 de cada ponta: assim pôr uma no 3 não fecha a outra,
+            // se ela estava no 3 ou no 4. O `dup2` deixa a cópia aberta no programa novo.
+            let (a, b) = (libc::fcntl(leitura.as_raw_fd(), libc::F_DUPFD, 10), libc::fcntl(escrita.as_raw_fd(), libc::F_DUPFD, 10));
+            if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            libc::close(a);
+            libc::close(b);
+            Ok(())
+        });
+    }
+}
+
 /// Abre o processo de `comando` e o escopo dele. O `Command` sai daqui junto: as pontas de pipe que
 /// ele guardava (a saída da verificação) fecham.
 pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {

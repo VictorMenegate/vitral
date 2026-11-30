@@ -18,6 +18,9 @@ use smol::channel::{Sender, unbounded};
 mod importacao;
 mod conversas;
 mod ideias;
+mod bots;
+pub use bots::VOLTA_DA_RESERVA;
+pub mod licenca;
 mod agendadas;
 pub mod gasto;
 mod memoria;
@@ -286,6 +289,17 @@ pub struct Motor {
     quadro_sujo: bool,
     /// O Linear do quadro (a chave, o time e o que está a caminho).
     linear: ideias::EstadoDoLinear,
+    /// O time: os bots, os canais e os fluxos (`time.json`; ver `motor/bots.rs`).
+    time: crate::bots::Time,
+    /// O time mudou: vai para o disco na próxima passada de `gravar_sujos`.
+    time_sujo: bool,
+    /// O que cada chat deve a quem lhe pediu, guardado enquanto ele espera um colega responder
+    /// (`motor/bots.rs`). Só na memória: ao abrir, as passadas que ficaram no meio viram paradas.
+    esperas_do_time: HashMap<String, bots::EsperaDoColega>,
+    /// Quantos turnos o chat de cada bot fez desde a última revisão da memória dele.
+    turnos_do_bot: HashMap<String, u32>,
+    /// O navegador embutido (`crate::navegador`): nasce na primeira vez que alguém o pede.
+    navegador: Option<std::sync::Arc<crate::navegador::Navegador>>,
     /// Pedidos de abertura (`vitral <pasta>`, `--nova`, os de outra abertura pelo socket) que a
     /// janela ainda não atendeu.
     pub aberturas: Vec<crate::instancia::Abertura>,
@@ -471,6 +485,9 @@ pub struct Motor {
     pub janela_ativa: bool,
     /// A conversa que o clique numa notificação pediu para abrir; a Janela consome.
     pub pedido_de_abrir: Option<String>,
+    /// O chat que acabou de pedir para você assumir a página dele no navegador
+    /// (`navegador_pedir_ajuda`): a janela abre o navegador na aba dele.
+    pub ajuda_a_mostrar: Option<String>,
     /// Chats que começaram a rodar por pedido de OUTRO chat (`mensagem_para_chat`, `abrir_chat`):
     /// a Janela os põe numa aba de fundo (`Config.chat_chamado_abre_aba`).
     pub chats_trazidos: Vec<String>,
@@ -625,6 +642,7 @@ impl Motor {
                 let volta = motor.update(cx, |m, cx| {
                     m.rotina_uso(cx);
                     m.entregar_agendadas(cx);
+                    m.fluxos_da_hora(cx);
                 });
                 if volta.is_err() {
                     break;
@@ -697,6 +715,16 @@ impl Motor {
             }
         };
         quadro.acertar_ordens();
+        // O time. Ilegível, o arquivo fica copiado ao lado e o time começa vazio.
+        let mut time = match dados.ler_time() {
+            Ok(time) => time,
+            Err(erro) => {
+                avisos_ao_abrir.push(format!("Não deu para ler os bots ({erro:#})."));
+                Default::default()
+            }
+        };
+        // A passada que ficou "rodando" quando o app fechou não tem mais turno por trás.
+        let time_sujo = Self::acertar_time_ao_abrir(&mut time);
         let linear = ideias::EstadoDoLinear::da_config(&dados.config);
         let gastos = gasto::Livro::ler(&dados.pasta_gastos(), agora());
         let mut motor = Self {
@@ -706,6 +734,11 @@ impl Motor {
             quadro,
             quadro_sujo: false,
             linear,
+            time,
+            time_sujo,
+            esperas_do_time: HashMap::new(),
+            turnos_do_bot: HashMap::new(),
+            navegador: None,
             dados,
             config,
             chats,
@@ -787,6 +820,7 @@ impl Motor {
             marcas_do_codex: HashMap::new(),
             janela_ativa: true,
             pedido_de_abrir: None,
+            ajuda_a_mostrar: None,
             chats_trazidos: Vec::new(),
             subconversa_do_mapa: None,
             avisos: Arc::default(),
@@ -829,7 +863,11 @@ impl Motor {
     }
 
     /// Um pedido de abertura para a janela atender (ela observa o motor).
-    pub fn pedir_abertura(&mut self, abertura: crate::instancia::Abertura, cx: &mut Context<Self>) {
+    pub fn pedir_abertura(&mut self, mut abertura: crate::instancia::Abertura, cx: &mut Context<Self>) {
+        // `vitral --fluxo <nome>`: o motor roda o fluxo; a janela não tem o que abrir.
+        if let Some((nome, entrada)) = abertura.fluxo.take() {
+            self.rodar_fluxo_pelo_nome(&nome, entrada, cx);
+        }
         if !abertura.vazia() {
             self.aberturas.push(abertura);
             cx.notify();
@@ -2428,6 +2466,8 @@ impl Motor {
         registrar: bool,
         cx: &mut Context<Self>,
     ) {
+        // O chat de um bot começa o turno com o agente e o modelo que o bot tem agora.
+        self.acertar_bot_antes_do_turno(chat_id, cx);
         let Some(mut chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return;
         };
@@ -2716,6 +2756,7 @@ impl Motor {
                 self.avisar(chat_id, &mensagem, true);
                 self.execucao.insert(chat_id.to_string(), Execucao::Erro(mensagem));
                 self.desistir(chat_id);
+                self.turno_do_time_morreu(chat_id, cx);
             }
         }
         if let Some(c) = self.chat_gravado(chat_id) {
@@ -2772,6 +2813,11 @@ impl Motor {
         let mcp_da_equipe = crate::memoria_equipe::arquivo_do_mcp(&self.dados.cache, &self.dados.config, &self.config.memoria_da_equipe);
         // As instruções de quem usa (Configurações > Agentes) somam ao que o Vitral manda.
         let mut prompt_sistema = prompts::com_instrucoes(prompts::do_chat(&chat.cwd, onde, mcp_da_equipe.is_some()), &self.config.instrucoes);
+        // O time: quem o chat é (se for o de um bot) e os bots que existem.
+        if let Some(do_time) = self.prompt_do_time(chat) {
+            prompt_sistema.push_str("\n\n");
+            prompt_sistema.push_str(&do_time);
+        }
         // Com a interface em outra língua, o agente responde nela (os pedidos do Vitral seguem em
         // português).
         let pedido_da_lingua = crate::i18n::lingua().pedido_ao_agente();
@@ -3118,9 +3164,23 @@ impl Motor {
         cx.notify();
     }
 
+    /// O navegador embutido, um só para a janela e para todos os chats. O Chromium só abre quando
+    /// o primeiro pedido chega.
+    pub fn navegador(&mut self) -> std::sync::Arc<crate::navegador::Navegador> {
+        let pasta = self.dados.cache.join("navegador");
+        self.navegador.get_or_insert_with(|| std::sync::Arc::new(crate::navegador::Navegador::novo(pasta.join("perfil"), pasta.join("capturas")))).clone()
+    }
+
+    /// Algum chat tem uma página aberta no navegador embutido (a lista mostra o item dele).
+    pub fn navegador_em_uso(&self) -> bool {
+        self.navegador.as_ref().is_some_and(|n| n.donos().iter().any(|dono| !dono.is_empty()))
+    }
+
     pub fn permissao_de(&self, chat: &Chat) -> String {
+        // O modo escolhido no chat vale; sem ele, o bot solto roda sem perguntar.
         chat.permissao
             .clone()
+            .or_else(|| self.permissao_do_bot(chat))
             .unwrap_or_else(|| self.config.permissao.clone())
     }
 
@@ -4486,6 +4546,8 @@ impl Motor {
                 // usuário pode continuar a conversa).
                 if self.interrompidos.iter().any(|c| c == chat_id) {
                     self.interrompidos.retain(|c| c != chat_id);
+                    // O canal, a etapa ou o chat que esperava este turno fica sabendo que ele parou.
+                    self.turno_do_time_morreu(chat_id, cx);
                     self.parcial.remove(chat_id);
                     let revisao = self.revisando.remove(chat_id);
                     self.execucao.insert(chat_id.to_string(), Execucao::Parado);
@@ -4538,6 +4600,10 @@ impl Motor {
                 }
                 // O mesmo no Codex, entre as contas dele (`motor/contas_do_codex.rs`).
                 if erro && self.trocar_conta_codex_no_limite(chat_id, &texto, cx) {
+                    return;
+                }
+                // Sem outra conta: o bot com modelo reserva passa para ele e repete o turno.
+                if erro && self.passar_para_a_reserva(chat_id, &texto, cx) {
                     return;
                 }
                 // O turno deu certo nesta conta: o login dela está valendo.
@@ -4666,6 +4732,7 @@ impl Motor {
                         self.avisar(chat_id, &format!("Falhou: {detalhe}"), true);
                         self.execucao.insert(chat_id.to_string(), Execucao::Erro(detalhe));
                         self.desistir(chat_id);
+                self.turno_do_time_morreu(chat_id, cx);
                     }
                     if let Some(c) = self.chat_gravado(chat_id) {
                         let _ = self.dados.salvar_chat(c);
@@ -4831,18 +4898,22 @@ impl Motor {
         // O registro de ocorrências.
         let tipo = if erro { "falhou" } else { "terminou" };
         self.registrar(tipo, &chat.id, &chat.id, &linha_do_fim(&chat.titulo, &texto, erro));
+        // O time: a resposta vai para o canal, o fluxo ou o chat que a pediu. O turno do time não
+        // ganha a revisão do outro agente nem a da memória por cima (elas rodariam antes da etapa
+        // seguinte do mesmo bot, e a etapa nunca fecharia).
+        let do_time = self.fim_de_turno_do_time(chat_id, erro, &texto, cx);
         // Mensagens que chegaram durante o turno viram o próximo (as notas esperam uma de verdade).
         if self.na_fila(chat_id) > 0
             && let Some(fila) = self.tirar_prontas(chat_id)
         {
             self.comecar_turno(chat_id, fila, cx);
-        } else if !erro && self.pedir_revisao_do_par(chat_id, cx) {
+        } else if !erro && !do_time && self.pedir_revisao_do_par(chat_id, cx) {
             // O outro agente revê o turno por baixo, só lendo; o "Terminou" do turno de trabalho
             // sai agora, e a revisão da memória fica para depois dele.
             if !self.janela_ativa {
                 self.notificar(&chat, &texto_do_fim(&texto), false);
             }
-        } else if !erro && self.pedir_revisao_da_memoria(chat_id, cx) {
+        } else if !erro && !do_time && self.pedir_revisao_da_memoria(chat_id, cx) {
             // O turno da memória abriu por baixo; o "Terminou" do turno de trabalho sai agora, sem
             // esperar a revisão (item 6.1).
             if !self.janela_ativa {
@@ -4914,6 +4985,19 @@ impl Motor {
             }
             Err(chamada) => chamada,
         };
+        let chamada = match self.ferramenta_do_time(&chat, chamada, cx) {
+            Ok(()) => {
+                self.salvar();
+                cx.notify();
+                return;
+            }
+            Err(chamada) => chamada,
+        };
+        // O navegador embutido: por site, com a sua licença (`motor/licenca.rs`).
+        if chamada.ferramenta.starts_with("navegador_") {
+            self.ferramenta_do_navegador(&chat, chamada, cx);
+            return;
+        }
         let a = &chamada.argumentos;
         let _texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
 
@@ -5043,6 +5127,9 @@ impl Motor {
         self.estado_sujo = false;
         if std::mem::take(&mut self.quadro_sujo) {
             self.salvar_quadro();
+        }
+        if std::mem::take(&mut self.time_sujo) {
+            self.salvar_time();
         }
         // A hora da saída (grava o estado).
         self.visto_em = agora();
@@ -5179,6 +5266,9 @@ impl Motor {
         }
         if std::mem::take(&mut self.quadro_sujo) {
             self.salvar_quadro();
+        }
+        if std::mem::take(&mut self.time_sujo) {
+            self.salvar_time();
         }
         match (self.dados.falha_de_gravacao(), self.falha_gravacao.is_some()) {
             (Some(erro), false) => {
@@ -6727,6 +6817,7 @@ fn texto_do_pedido(ferramenta: &str, entrada: &Value) -> String {
             let linha = comando.lines().next().unwrap_or_default().trim();
             format!("Precisa da sua permissão: Bash, $ {linha}")
         }
+        licenca::PEDIR_AJUDA => format!("Precisa de você no navegador: {}", entrada["motivo"].as_str().unwrap_or_default()),
         _ => {
             let resumo = claude::resumo_ferramenta(ferramenta, entrada);
             let detalhe = resumo.split_once(" · ").map(|(_, d)| d).unwrap_or_default();

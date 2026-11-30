@@ -276,7 +276,7 @@ pub fn malha_viva(fase: f64, raio: Pixels, luz: bool) -> impl IntoElement {
 
 /// A malha em BGRA, `colunas` por `linhas`, com a cobertura do canto arredondado no alfa.
 #[allow(clippy::too_many_arguments)]
-fn pintar_malha(fase: f64, colunas: f32, linhas: f32, largura: f32, altura: f32, raio: f32, ponteiro: Option<(f32, f32)>, tom: TomDoDestaque) -> Vec<u8> {
+pub(super) fn pintar_malha(fase: f64, colunas: f32, linhas: f32, largura: f32, altura: f32, raio: f32, ponteiro: Option<(f32, f32)>, tom: TomDoDestaque) -> Vec<u8> {
     let quadro = Quadro::em(fase);
     // As cores da receita no tom do destaque do tema (o logo segue as cores, como o metal).
     let cores = CORES.map(|c| tingir(c, tom));
