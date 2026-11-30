@@ -1,15 +1,19 @@
-//! A tela do time (o item **Bots** da lista), no lugar das conversas como as Ideias: à esquerda
-//! os bots, os canais e os fluxos; à direita, o escolhido. O que ela mostra e grava é o
-//! `crate::bots`, pelo motor (`motor/bots.rs`).
+//! As telas do time (`crate::bots`, pelo motor em `motor/bots.rs`). Os bots ficam separados das
+//! conversas (dono, 30/11/2026: "os bots têm que estar mais separados das conversas, por isso ter
+//! uma aba deles; as configurações têm que ficar na parte de configurações, e tem que ter o
+//! rostinho deles do lado"):
 //!
-//! - **Bot:** o nome, as instruções, o agente e o modelo, a pasta, o modelo reserva e se pede
-//!   permissão. **Conversar** abre o chat dele.
-//! - **Canal:** o nome, quem participa, o campo de escrever (o Enter manda; `@nome` fala com um
-//!   bot só) e as falas, a mais nova em cima.
-//! - **Fluxo:** o nome, a hora marcada, as etapas (o bot, o pedido e se espera a sua aprovação) e
-//!   a passada em curso, com **Rodar agora**, **Aprovar** e **Parar**.
+//! - **A aba Bots da lista** (`lateral.rs`) mostra os bots, cada um com o rosto dele ao lado, os
+//!   canais e os fluxos, no lugar das conversas; o chat de um bot não aparece mais entre elas.
+//!   Clicar num bot abre a conversa com ele; num canal ou num fluxo, a tela dele aqui
+//!   (`Modo::Usar`), no lugar das conversas.
+//! - **As Configurações** ganharam a parte Bots (`Modo::Configurar`): a lista dos bots e, do
+//!   escolhido, o nome, as instruções, o agente e o modelo, a pasta, a reserva e a permissão.
 //!
-//! Os campos de texto gravam a cada tecla, como na edição de uma ideia.
+//! O canal tem o nome, quem participa, o campo de escrever (o Enter manda; `@nome` fala com um bot
+//! só) e as falas, a mais nova em cima. O fluxo tem o nome, a hora marcada, as etapas (o bot, o
+//! pedido e se espera a sua aprovação) e a passada em curso, com **Rodar agora**, **Aprovar** e
+//! **Parar**. Os campos de texto gravam a cada tecla, como na edição de uma ideia.
 
 use std::path::PathBuf;
 
@@ -24,7 +28,7 @@ use gpui_kit::*;
 use super::{
     Janela,
     componentes::{
-        ControleSegmentado, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario, icone,
+        ControleSegmentado, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario,
         rosto::{Olhar, rosto_do_bot},
     },
     configuracoes::{Opcao, menu_escolha},
@@ -37,16 +41,22 @@ use crate::{
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
 };
 
-/// A largura da coluna da esquerda, a 100%.
-const LARGURA_DA_LISTA: f32 = 240.;
 /// Quantas falas de um canal a tela desenha (as mais novas).
 const FALAS_A_VISTA: usize = 120;
 
 #[derive(Clone, Debug, PartialEq)]
-enum Escolha {
+pub(super) enum Escolha {
     Bot(String),
     Canal(String),
     Fluxo(String),
+}
+
+/// Onde a tela está: nas Configurações (a lista dos bots e os campos do escolhido) ou no lugar das
+/// conversas (um canal ou um fluxo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Modo {
+    Configurar,
+    Usar,
 }
 
 /// Os campos de texto do escolhido: nascem ao escolher e escrevem no motor a cada tecla.
@@ -60,6 +70,7 @@ enum Campos {
 pub(super) struct TelaDoTime {
     motor: Entity<Motor>,
     janela: WeakEntity<Janela>,
+    modo: Modo,
     escolha: Option<Escolha>,
     campos: Campos,
     /// O foco da tela em si (fora de qualquer campo): com ele o Esc volta às conversas; com o foco
@@ -101,28 +112,32 @@ fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
     }
 }
 
-/// Como está um bot, numa palavra.
-fn estado_do_bot(bot: &Bot, m: &Motor) -> SharedString {
-    match bot.chat.as_deref().map(|c| m.execucao(c)) {
-        Some(Execucao::Rodando { .. }) => tr!("trabalhando"),
-        Some(Execucao::EsperandoVoce) => tr!("esperando você"),
-        Some(Execucao::Erro(_)) => tr!("com erro"),
-        _ => bot.agente.nome().into(),
-    }
-}
-
 impl TelaDoTime {
-    fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, modo: Modo, escolha: Option<Escolha>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // O motor mudou (um bot respondeu, uma etapa andou): a tela redesenha.
         let ao_mudar = cx.observe(&motor, |_, _, cx| cx.notify());
-        let primeiro = {
-            let time = motor.read(cx).time();
-            time.bots.first().map(|b| Escolha::Bot(b.id.clone()))
-        };
-        let mut tela = TelaDoTime { motor, janela, escolha: None, campos: Campos::Nada, foco: cx.focus_handle(), _assinaturas: vec![ao_mudar] };
-        tela.escolher(primeiro, window, cx);
-        window.focus(&tela.foco, cx);
+        // Nas Configurações, sem bot pedido, o primeiro já vem escolhido.
+        let escolha = escolha.or_else(|| (modo == Modo::Configurar).then(|| motor.read(cx).time().bots.first().map(|b| Escolha::Bot(b.id.clone()))).flatten());
+        let mut tela = TelaDoTime { motor, janela, modo, escolha: None, campos: Campos::Nada, foco: cx.focus_handle(), _assinaturas: vec![ao_mudar] };
+        let no_canal = matches!(escolha, Some(Escolha::Canal(_)));
+        tela.escolher(escolha, window, cx);
+        // No canal o foco já foi para o campo de escrever; no resto, fica na tela (o Esc volta).
+        if modo == Modo::Usar && !no_canal {
+            window.focus(&tela.foco, cx);
+        }
         tela
+    }
+
+    /// O que a tela mostra (a lista marca a linha dele).
+    pub(super) fn escolha(&self) -> Option<&Escolha> {
+        self.escolha.as_ref()
+    }
+
+    /// Fecha o diálogo das Configurações, se a tela mora nele.
+    fn sair_das_configuracoes(&self, window: &mut Window, cx: &mut App) {
+        if self.modo == Modo::Configurar {
+            window.close_dialog(cx);
+        }
     }
 
     /// Liga um campo de uma linha ao motor: o que muda nele é gravado.
@@ -246,136 +261,60 @@ impl TelaDoTime {
         cx.notify();
     }
 
-    /// Escolhe o primeiro canal ("canal") ou o primeiro fluxo ("fluxo"): o `VITRAL_TELA` da
-    /// bancada.
-    pub(super) fn mostrar_o_primeiro(&mut self, qual: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let escolha = {
-            let time = self.motor.read(cx).time();
-            match qual {
-                "canal" => time.canais.first().map(|c| Escolha::Canal(c.id.clone())),
-                "fluxo" => time.fluxos.first().map(|f| Escolha::Fluxo(f.id.clone())),
-                _ => None,
-            }
-        };
-        if escolha.is_some() {
-            self.escolher(escolha, window, cx);
-        }
-    }
-
     fn fechar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.janela.update(cx, |j, cx| j.fechar_quadro(window, cx));
     }
 
-    /// Abre o chat do bot no lugar da tela.
+    /// Abre a conversa com o bot (e sai das Configurações).
     fn conversar(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match self.motor.update(cx, |m, cx| m.chat_do_bot(bot, cx)) {
-            Ok(chat) => {
-                let _ = self.janela.update(cx, |j, cx| {
-                    j.fechar_quadro(window, cx);
-                    j.selecionar(Some(chat), window, cx);
-                });
-            }
-            Err(erro) => window.push_notification(aviso(Tom::Erro, tr!("Não abriu o chat do bot: {erro}", erro = erro)), cx),
-        }
+        self.sair_das_configuracoes(window, cx);
+        let bot = bot.to_string();
+        let _ = self.janela.update(cx, |j, cx| j.abrir_bot(&bot, window, cx));
     }
 
-    // ---------- a coluna da esquerda ----------
+    // ---------- a lista dos bots (nas Configurações) ----------
 
-    fn lista(&self, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let time = m.time();
-        let secao = |titulo: SharedString, id: &'static str, dica: SharedString, criar: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            h_flex()
-                .flex_none()
-                .h(r(28.))
-                .pl(esp::E8)
-                .gap(esp::E4)
-                .child(div().flex_1().metadado().text_color(Cores::tenue()).child(titulo))
-                .child(botao_icone(id, Lucide::Plus, dica, TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| criar(this, window, cx))))
-        };
-        let simbolo = |simbolo: Lucide| div().flex_none().text_color(Cores::tenue()).child(icone(simbolo, 14., window)).into_any_element();
-        let linha = |escolha: Escolha, marca: AnyElement, nome: String, detalhe: SharedString, alerta: bool| {
-            let escolhido = self.escolha.as_ref() == Some(&escolha);
-            let id: SharedString = format!("linha-do-time-{escolha:?}").into();
-            h_flex()
-                .id(id)
-                .flex_none()
-                .h(r(32.))
-                .px(esp::E8)
-                .gap(esp::E8)
-                .rounded(raio::controle())
-                .cursor_pointer()
-                .when(escolhido, |s| s.bg(Cores::selecao()))
-                .when(!escolhido, |s| s.hover(|s| s.bg(Cores::hover())))
-                .child(marca)
-                .child(div().flex_1().min_w_0().truncate().text_size(r(13.)).text_color(Cores::texto()).child(if nome.trim().is_empty() { tr!("Sem nome").to_string() } else { nome }))
-                .child(div().flex_none().max_w(r(96.)).truncate().metadado().text_color(if alerta { Cores::espera() } else { Cores::apagado() }).child(detalhe))
-                .on_click(cx.listener(move |this, _, window, cx| this.escolher(Some(escolha.clone()), window, cx)))
-        };
-        // Cada bot com o rosto dele (a malha do logo na cor dele, com os olhos).
-        let bots: Vec<AnyElement> = time
+    fn lista_de_bots(&self, m: &Motor, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let linhas: Vec<AnyElement> = m
+            .time()
             .bots
             .iter()
-            .map(|b| linha(Escolha::Bot(b.id.clone()), rosto_do_bot(&b.id, 18., olhar_do_bot(b, m)).into_any_element(), b.nome.clone(), estado_do_bot(b, m), false).into_any_element())
-            .collect();
-        let canais: Vec<AnyElement> = time
-            .canais
-            .iter()
-            .map(|c| linha(Escolha::Canal(c.id.clone()), simbolo(Lucide::MessagesSquare), c.nome.clone(), c.falas.len().to_string().into(), false).into_any_element())
-            .collect();
-        let fluxos: Vec<AnyElement> = time
-            .fluxos
-            .iter()
-            .map(|f| {
-                let esperando = f.corrida.as_ref().is_some_and(|c| c.estado == EstadoDaCorrida::EsperandoVoce);
-                let detalhe: SharedString = match f.corrida.as_ref().map(|c| &c.estado) {
-                    Some(EstadoDaCorrida::Rodando) => tr!("rodando"),
-                    Some(EstadoDaCorrida::EsperandoVoce) => tr!("espera você"),
-                    Some(EstadoDaCorrida::Falhou(_)) => tr!("falhou"),
-                    _ if f.com_hora => f.horario.as_ref().map(Horario::escrito).unwrap_or_default().into(),
-                    _ => SharedString::default(),
-                };
-                linha(Escolha::Fluxo(f.id.clone()), simbolo(Lucide::Workflow), f.nome.clone(), detalhe, esperando).into_any_element()
+            .map(|b| {
+                let escolha = Escolha::Bot(b.id.clone());
+                let escolhido = self.escolha.as_ref() == Some(&escolha);
+                let id: SharedString = format!("bot-nas-configuracoes-{}", b.id).into();
+                h_flex()
+                    .id(id)
+                    .flex_none()
+                    .h(r(34.))
+                    .px(esp::E8)
+                    .gap(esp::E8)
+                    .rounded(raio::controle())
+                    .cursor_pointer()
+                    .when(escolhido, |s| s.bg(Cores::selecao()))
+                    .when(!escolhido, |s| s.hover(|s| s.bg(Cores::hover())))
+                    .child(rosto_do_bot(&b.id, 20., olhar_do_bot(b, m)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(r(13.)).text_color(Cores::texto()).child(if b.nome.trim().is_empty() { tr!("Sem nome").to_string() } else { b.nome.clone() }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.escolher(Some(escolha.clone()), window, cx)))
+                    .into_any_element()
             })
             .collect();
         v_flex()
-            .id("lista-do-time")
+            .id("lista-de-bots")
             .flex_none()
-            .w(r(LARGURA_DA_LISTA))
+            // Estreita: nas Configurações os campos do bot é que precisam da largura.
+            .w(r(176.))
             .h_full()
             .overflow_y_scroll()
-            .p(esp::E12)
+            .pr(esp::E12)
             .gap(esp::E2)
+            .children(linhas)
             .child(
-                h_flex()
-                    .flex_none()
-                    .h(r(32.))
-                    .pl(esp::E8)
-                    .gap(esp::E8)
-                    .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::Bot, 18., window)))
-                    .child(div().flex_1().text_size(r(18.)).line_height(r(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(tr!("Bots")))
-                    // O navegador embutido não tem item na lista (dono, 30/11/2026: "não é pra
-                    // virar aba, é pra ser usado só quando precisa"): abre daqui, ou pelo item que
-                    // aparece enquanto um chat o usa.
-                    .child(botao_icone("abrir-navegador", Lucide::Compass, tr!("Abrir o navegador"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| {
-                        let _ = this.janela.update(cx, |j, cx| j.abrir_navegador(window, cx));
-                    })))
-                    .child(botao_icone("fechar-time", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.fechar(window, cx)))),
+                h_flex().pt(esp::E8).child(botao_fantasma("novo-bot", Some(Lucide::Plus.into()), tr!("Novo bot"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| {
+                    let id = this.motor.update(cx, |m, cx| m.novo_bot(cx));
+                    this.escolher(Some(Escolha::Bot(id)), window, cx);
+                }))),
             )
-            .child(secao(tr!("Bots"), "novo-bot", tr!("Novo bot"), |this, window, cx| {
-                let id = this.motor.update(cx, |m, cx| m.novo_bot(cx));
-                this.escolher(Some(Escolha::Bot(id)), window, cx);
-            }))
-            .children(bots)
-            .child(secao(tr!("Canais"), "novo-canal", tr!("Novo canal"), |this, window, cx| {
-                let id = this.motor.update(cx, |m, cx| m.novo_canal(cx));
-                this.escolher(Some(Escolha::Canal(id)), window, cx);
-            }))
-            .children(canais)
-            .child(secao(tr!("Fluxos"), "novo-fluxo", tr!("Novo fluxo"), |this, window, cx| {
-                let id = this.motor.update(cx, |m, cx| m.novo_fluxo(cx));
-                this.escolher(Some(Escolha::Fluxo(id)), window, cx);
-            }))
-            .children(fluxos)
             .into_any_element()
     }
 
@@ -485,9 +424,10 @@ impl TelaDoTime {
             .gap(esp::E16)
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap(esp::E8)
                     .child(rosto_do_bot(&bot.id, 40., olhar_do_bot(bot, m)))
-                    .child(div().flex_1().min_w_0().child(Input::new(nome)))
+                    .child(div().flex_1().min_w(r(180.)).child(Input::new(nome)))
                     .child(
                         botao_primario("conversar-com-o-bot", Some(Lucide::MessageSquare.into()), tr!("Conversar"), TamanhoBotao::Controle, window, cx)
                             .on_click(cx.listener(move |this, _, window, cx| this.conversar(&id_c, window, cx))),
@@ -533,7 +473,7 @@ impl TelaDoTime {
             .child(
                 v_flex()
                     .gap(esp::E4)
-                    .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Permissão"))).child(permissao))
+                    .child(h_flex().flex_wrap().gap(esp::E8).child(Self::rotulo(tr!("Permissão"))).child(permissao))
                     .child(Self::dica(if bot.solto { tr!("Este bot age sem pedir a você: comandos e edições saem direto.") } else { tr!("Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.") })),
             )
             .into_any_element()
@@ -853,9 +793,15 @@ impl TelaDoTime {
                 "Um bot é um agente com nome, instruções e pasta próprios. Eles passam pedidos entre si, respondem num canal e fazem as etapas de um fluxo, com a sua aprovação e na hora que você marcar."
             )))
             .children(sem_bots.then(|| {
-                h_flex().child(botao_primario("primeiro-bot", Some(Lucide::Plus.into()), tr!("Criar o primeiro bot"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(|this, _, window, cx| {
+                let configurando = self.modo == Modo::Configurar;
+                h_flex().child(botao_primario("primeiro-bot", Some(Lucide::Plus.into()), tr!("Criar o primeiro bot"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(move |this, _, window, cx| {
                     let id = this.motor.update(cx, |m, cx| m.novo_bot(cx));
-                    this.escolher(Some(Escolha::Bot(id)), window, cx);
+                    if configurando {
+                        this.escolher(Some(Escolha::Bot(id)), window, cx);
+                    } else {
+                        // Os campos do bot moram nas Configurações.
+                        let _ = this.janela.update(cx, |j, cx| j.configurar_bots(Some(id), window, cx));
+                    }
                 })))
             }))
             .into_any_element()
@@ -874,14 +820,24 @@ impl Render for TelaDoTime {
             None => None,
         }
         .unwrap_or_else(|| self.tela_vazia(m, window, cx));
-        let tela = h_flex()
+        if self.modo == Modo::Configurar {
+            // Nas Configurações: a lista dos bots e, ao lado, os campos do escolhido. A altura é
+            // a do conteúdo (o diálogo rola).
+            return h_flex().w_full().items_start().child(self.lista_de_bots(m, window, cx)).child(div().flex_1().min_w_0().child(detalhe)).into_any_element();
+        }
+        // No lugar das conversas: o canal ou o fluxo, com o × de voltar. O Esc volta também, mas
+        // só com o foco na tela: com o foco num campo (uma fala pela metade no canal), o primeiro
+        // Esc só sai do campo. Trocar de vista sobe de leve, como as Ideias.
+        let tela = div()
+            .id("detalhe-do-time")
+            .relative()
             .size_full()
-            .items_start()
-            .child(self.lista(m, window, cx))
-            .child(div().id("detalhe-do-time").flex_1().min_w_0().h_full().overflow_y_scroll().p(esp::E24).child(detalhe));
-        // O Esc volta às conversas, mas só com o foco na tela: com o foco num campo (uma fala pela
-        // metade no canal, as instruções de um bot), o primeiro Esc só sai do campo. Trocar de
-        // vista sobe de leve, como as Ideias.
+            .overflow_y_scroll()
+            .p(esp::E24)
+            .child(detalhe)
+            .child(div().absolute().top(esp::E12).right(esp::E12).child(
+                botao_icone("fechar-time", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.fechar(window, cx))),
+            ));
         div()
             .size_full()
             .track_focus(&self.foco)
@@ -896,25 +852,83 @@ impl Render for TelaDoTime {
                 }
             }))
             .child(super::movimento::subir(div().size_full().child(tela), "time-entra", super::movimento::De::Baixo))
+            .into_any_element()
     }
 }
 
 impl Janela {
-    /// O item Bots da lista: abre o time no lugar das conversas, ou volta a elas se já está aberto.
-    pub(super) fn abrir_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.time.is_some() {
-            self.fechar_quadro(window, cx);
-            return;
+    /// O item Bots da lista: a lista passa a mostrar os bots, os canais e os fluxos. Sem bot
+    /// nenhum ainda, o lugar das conversas explica o que são e leva a criar o primeiro.
+    pub(super) fn abrir_aba_dos_bots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.quadro, self.time, self.navegador) = (None, None, None);
+        if self.aba != super::AbaLateral::Bots {
+            self.trocar_aba(super::AbaLateral::Bots, window, cx);
         }
+        if self.motor.as_ref().is_some_and(|m| m.read(cx).time().bots.is_empty()) {
+            self.abrir_no_time(None, window, cx);
+        }
+        self.vista_da_lista.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// A conversa com um bot, no lugar das conversas (a lista fica na aba dos bots).
+    pub(super) fn abrir_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(motor) = self.motor.clone() else {
+            return;
+        };
+        match motor.update(cx, |m, cx| m.chat_do_bot(bot, cx)) {
+            Ok(chat) => {
+                (self.quadro, self.time, self.navegador) = (None, None, None);
+                if self.aba != super::AbaLateral::Bots {
+                    self.trocar_aba(super::AbaLateral::Bots, window, cx);
+                }
+                self.selecionar(Some(chat), window, cx);
+                self.vista_da_lista.update(cx, |_, cx| cx.notify());
+            }
+            Err(erro) => window.push_notification(aviso(Tom::Erro, tr!("Não abriu o chat do bot: {erro}", erro = erro)), cx),
+        }
+    }
+
+    /// Um canal ou um fluxo (ou a explicação, sem nada escolhido) no lugar das conversas.
+    pub(super) fn abrir_no_time(&mut self, escolha: Option<Escolha>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
             return;
         };
         (self.quadro, self.navegador) = (None, None);
         let janela = cx.entity().downgrade();
-        self.time = Some(cx.new(|cx| TelaDoTime::new(motor, janela, window, cx)));
-        // O item da lista acende (a lista é uma vista em cache).
+        self.time = Some(cx.new(|cx| TelaDoTime::new(motor, janela, Modo::Usar, escolha, window, cx)));
         self.vista_da_lista.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// O que a tela do time mostra agora (a lista marca a linha).
+    pub(super) fn escolha_no_time(&self, cx: &App) -> Option<Escolha> {
+        self.time.as_ref().and_then(|t| t.read(cx).escolha().cloned())
+    }
+
+    /// `VITRAL_TELA=bots` (ou `bots:canal`, `bots:fluxo`, `bots:config`): a bancada abre a aba dos
+    /// bots já numa tela, para as capturas sem clicar.
+    pub(super) fn tela_da_bancada(&mut self, qual: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_aba_dos_bots(window, cx);
+        let Some(motor) = self.motor.clone() else {
+            return;
+        };
+        let (canal, fluxo, bot) = {
+            let time = motor.read(cx).time();
+            (time.canais.first().map(|c| c.id.clone()), time.fluxos.first().map(|f| f.id.clone()), time.bots.first().map(|b| b.id.clone()))
+        };
+        match qual {
+            "canal" => self.abrir_no_time(canal.map(Escolha::Canal), window, cx),
+            "fluxo" => self.abrir_no_time(fluxo.map(Escolha::Fluxo), window, cx),
+            // O diálogo só abre depois de a janela montar a raiz dela: no quadro seguinte.
+            "config" => cx.on_next_frame(window, |this, window, cx| this.configurar_bots(None, window, cx)),
+            "bot" => {
+                if let Some(bot) = bot {
+                    self.abrir_bot(&bot, window, cx);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

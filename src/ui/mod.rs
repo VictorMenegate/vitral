@@ -532,6 +532,9 @@ struct ArquivosLidos {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AbaLateral {
     Conversas,
+    /// Os bots, os canais e os fluxos no lugar das conversas (dono, 30/11/2026: "os bots têm
+    /// que estar mais separados das conversas, por isso ter uma aba deles").
+    Bots,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1843,10 +1846,7 @@ impl Janela {
         if let Ok(tela) = std::env::var("VITRAL_TELA")
             && tela.starts_with("bots")
         {
-            self.abrir_time(window, cx);
-            if let Some(time) = self.time.clone() {
-                time.update(cx, |t, cx| t.mostrar_o_primeiro(tela.split(':').nth(1).unwrap_or_default(), window, cx));
-            }
+            self.tela_da_bancada(tela.split(':').nth(1).unwrap_or_default(), window, cx);
         }
         // `VITRAL_TELA=navegador:<endereço>` abre o navegador embutido já numa página.
         if let Ok(tela) = std::env::var("VITRAL_TELA")

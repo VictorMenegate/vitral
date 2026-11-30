@@ -107,6 +107,8 @@ pub(super) fn linha_do_claude(
 enum Parte {
     Chats,
     Agentes,
+    /// Os bots do time: a lista e os campos de cada um (`super::bots`, no modo de configurar).
+    Bots,
     Revisao,
     Notificacoes,
     Memoria,
@@ -125,9 +127,10 @@ impl Parte {
     /// e o Gemini saíram da coluna para dentro de Agentes, que junta todas as IAs, com a versão, o
     /// Instalar e o Atualizar de cada uma (dono, 26/11/2026: "melhora nas configurações pra ter uma
     /// aba que junte todas"); a parte de cada uma abre por lá.
-    const TODAS: [Parte; 8] = [
+    const TODAS: [Parte; 9] = [
         Parte::Chats,
         Parte::Agentes,
+        Parte::Bots,
         Parte::Revisao,
         Parte::Notificacoes,
         Parte::Memoria,
@@ -158,6 +161,7 @@ impl Parte {
         match self {
             Parte::Chats => "Chats",
             Parte::Agentes => "Agentes",
+            Parte::Bots => "Bots",
             Parte::Revisao => "Revisão",
             Parte::Notificacoes => "Notificações",
             Parte::Memoria => "Memória",
@@ -175,6 +179,7 @@ impl Parte {
         match self {
             Parte::Chats => Lucide::MessagesSquare,
             Parte::Agentes => Lucide::UsersRound,
+            Parte::Bots => Lucide::Bot,
             Parte::Revisao => Lucide::Eye,
             Parte::Notificacoes => Lucide::Bell,
             Parte::Memoria => Lucide::Brain,
@@ -223,6 +228,10 @@ pub struct Configuracoes {
     /// servidores MCP (os dois saíram do menu do logo em 24/11/2026 e moram aqui).
     janela: WeakEntity<super::Janela>,
     parte: Parte,
+    /// A parte dos Bots (a lista e os campos), feita quando ela abre a primeira vez, e o bot que
+    /// vem escolhido (quem abriu as Configurações por um bot).
+    bots: Option<Entity<super::bots::TelaDoTime>>,
+    bot_pedido: Option<String>,
     /// As versões mais novas publicadas, quando a consulta responde.
     publicadas: Publicadas,
     /// O que o Testar da notificação deu, depois do clique.
@@ -300,6 +309,8 @@ impl Configuracoes {
             motor,
             janela,
             parte: Parte::Chats,
+            bots: None,
+            bot_pedido: None,
             publicadas: versoes_agentes::guardadas().unwrap_or_default(),
             teste_da_notificacao: None,
             diagnostico_copiado: false,
@@ -311,6 +322,12 @@ impl Configuracoes {
             aviso_do_tema: None,
             geracao_do_aviso: 0,
         }
+    }
+
+    /// As Configurações abertas na parte dos Bots, com `bot` escolhido (ou o primeiro).
+    pub(super) fn nos_bots(mut self, bot: Option<String>) -> Self {
+        (self.parte, self.bot_pedido) = (Parte::Bots, bot);
+        self
     }
 
     /// Os seletores e as faixas das Cores, com a paleta de agora.
@@ -1424,6 +1441,10 @@ fn opcoes_de_modelo(padrao: SharedString) -> Vec<Opcao> {
 
 impl Render for Configuracoes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.parte == Parte::Bots && self.bots.is_none() {
+            let (motor, janela, bot) = (self.motor.clone(), self.janela.clone(), self.bot_pedido.take().map(super::bots::Escolha::Bot));
+            self.bots = Some(cx.new(|cx| super::bots::TelaDoTime::new(motor, janela, super::bots::Modo::Configurar, bot, window, cx)));
+        }
         if self.parte == Parte::Aparencia {
             self.preparar_cores(window, cx);
         }
@@ -1964,6 +1985,9 @@ impl Render for Configuracoes {
                 instrucoes_grupo.into_any_element(),
                 versoes_grupo.into_any_element(),
             ],
+            // Os bots: a lista e os campos do escolhido (dono, 30/11/2026: "as configurações têm
+            // que ficar na parte de configurações").
+            Parte::Bots => self.bots.clone().map(IntoElement::into_any_element).into_iter().collect(),
             Parte::Revisao => revisao_grupos,
             Parte::Notificacoes => vec![notificacoes_grupo.into_any_element()],
             Parte::Memoria => vec![memoria_grupo.into_any_element()],
@@ -2125,7 +2149,8 @@ mod testes {
         // Contas ficam dentro do Claude Code (são só do Claude).
         let nomes: Vec<&str> = Parte::TODAS.into_iter().map(Parte::nome).collect();
         // As IAs (Claude Code, Codex, Gemini) moram dentro de Agentes desde 26/11/2026.
-        assert_eq!(nomes, ["Chats", "Agentes", "Revisão", "Notificações", "Memória", "Aparência", "Atalhos", "Atualizações"]);
+        // Os Bots entraram em 30/11/2026, depois dos Agentes.
+        assert_eq!(nomes, ["Chats", "Agentes", "Bots", "Revisão", "Notificações", "Memória", "Aparência", "Atalhos", "Atualizações"]);
     }
 
     #[test]

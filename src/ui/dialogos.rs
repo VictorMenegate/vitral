@@ -364,13 +364,28 @@ impl Janela {
     }
 
     pub(super) fn abrir_configuracoes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_configuracoes_em(None, window, cx);
+    }
+
+    /// As Configurações já na parte dos Bots, com `bot` escolhido (ou o primeiro).
+    pub(super) fn configurar_bots(&mut self, bot: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_configuracoes_em(Some(bot), window, cx);
+    }
+
+    fn abrir_configuracoes_em(&mut self, bots: Option<Option<String>>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
             return;
         };
         // O caminho só na dica: no cabeçalho, ele não diz nada a quem usa.
         let dica: SharedString = tr!("Gravadas em {caminho}", caminho = com_til(&motor.read(cx).dados.arquivo_config()));
         let janela = cx.entity().downgrade();
-        let vista = cx.new(|cx| Configuracoes::new(motor, janela, cx));
+        let vista = cx.new(|cx| {
+            let configuracoes = Configuracoes::new(motor, janela, cx);
+            match bots {
+                Some(bot) => configuracoes.nos_bots(bot),
+                None => configuracoes,
+            }
+        });
         self.foco_antes_do_dialogo(window, cx);
         // Protótipo Linear (25/11/2026): o diálogo é a própria peça, no preto, sem o cabeçalho de
         // cima (o título fica na coluna das partes e o da parte, ao lado do ×). Gravam na hora; o

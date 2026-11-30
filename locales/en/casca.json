@@ -492,5 +492,7 @@
  "Abrindo…": "Opening…",
  "Abrindo a página…": "Opening the page…",
  "Abrir o navegador": "Open the browser",
- "Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.": "This bot asks you before running commands, using the browser or waking a bot that runs without asking."
+ "Este bot pede a você antes de rodar comandos, usar o navegador ou acordar um bot solto.": "This bot asks you before running commands, using the browser or waking a bot that runs without asking.",
+ "Nenhum bot ainda.": "No bots yet.",
+ "Configurar os bots": "Set up the bots"
 }

@@ -309,7 +309,7 @@ impl Render for TelaDoNavegador {
                         }
                     }),
                 )
-                .on_scroll_wheel(cx.listener(|this, evento: &ScrollEvent, window, _| {
+                .on_scroll(cx.listener(|this, evento: &ScrollEvent, window, _| {
                     let dy = -evento.delta.pixel_delta(window.line_height()).y.as_f32();
                     if let Some((x, y)) = ponto_da_pagina(this.area.get(), evento.position) {
                         this.navegador.pedir(&this.dono, Pedido::Rolar { x, y, dy });
