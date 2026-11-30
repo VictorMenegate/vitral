@@ -53,6 +53,10 @@ pub struct Bot {
     /// O chat dele (criado na primeira conversa).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// Desde quando ele está na reserva (o plano do agente dele bateu o limite). `None`: no
+    /// agente dele.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub na_reserva_desde: Option<u64>,
     /// Campos de uma versão mais nova: voltam para o arquivo como vieram.
     #[serde(flatten)]
     pub resto: Map<String, Value>,
@@ -295,12 +299,37 @@ pub fn pedido_da_etapa(fluxo: &Fluxo, etapa: usize, saida_anterior: Option<&str>
     texto
 }
 
+/// A origem do time de uma entrada da fila, pelo `de` dela: o canal, o fluxo ou o pedido que ela
+/// atende. `None` para o que não espera resposta em outro lugar (você, outro chat, o Vitral, a
+/// resposta de um colega). Um turno só junta entradas da mesma origem.
+pub fn chave_da_origem(de: Option<&str>) -> Option<&str> {
+    de.filter(|de| de.starts_with("canal ") || de.starts_with("fluxo ") || de.starts_with("pedido "))
+}
+
 impl Horario {
+    /// Os minutos do dia da hora marcada.
+    pub fn minutos(&self) -> u32 {
+        u32::from(self.hora) * 60 + u32::from(self.minuto)
+    }
+
+    /// Daqui a quantos dias o fluxo roda pela hora: 0 é hoje (ainda não rodou hoje e hoje é dia
+    /// dele), 1 é amanhã.
+    pub fn dias_ate_rodar(&self, dia_da_semana: u8, rodou_hoje: bool) -> u32 {
+        (0..8u32).find(|d| (*d > 0 || !rodou_hoje) && (self.dias.is_empty() || self.dias.contains(&((u32::from(dia_da_semana) + d) % 7).try_into().unwrap_or(0)))).unwrap_or(0)
+    }
+
+    /// A hora escrita por inteiro, "8:30" ou "08:30" (ou "17h00"): o campo da tela grava a cada
+    /// tecla, e "1" a caminho de "14:30" não é 01:00.
+    pub fn ler_inteira(texto: &str) -> Option<(u8, u8)> {
+        let (_, minuto) = texto.trim().split_once([':', 'h', 'H'])?;
+        (minuto.trim().len() == 2).then(|| Self::ler(texto)).flatten()
+    }
+
     /// A hora chegou: hoje é um dia do horário, já passou da hora marcada, e o fluxo ainda não
     /// rodou hoje por ela. `dia_da_semana` é 0 na segunda; `minutos` são os do dia (hora × 60 +
     /// minuto), no fuso local.
     pub fn chegou(&self, dia_da_semana: u8, minutos: u32, rodou_hoje: bool) -> bool {
-        !rodou_hoje && (self.dias.is_empty() || self.dias.contains(&dia_da_semana)) && minutos >= u32::from(self.hora) * 60 + u32::from(self.minuto)
+        !rodou_hoje && (self.dias.is_empty() || self.dias.contains(&dia_da_semana)) && minutos >= self.minutos()
     }
 
     /// "08:30" (ou `None` se o texto não é uma hora).
@@ -388,6 +417,23 @@ mod testes {
         assert_eq!(Horario::ler("24:00"), None);
         assert_eq!(Horario::ler("oito"), None);
         assert_eq!(diario.escrito(), "08:30");
+        // O campo da tela só vale com a hora inteira.
+        assert_eq!(Horario::ler_inteira("14:30"), Some((14, 30)));
+        assert_eq!(Horario::ler_inteira("8h05"), Some((8, 5)));
+        for incompleta in ["1", "14", "14:", "14:3", "oito"] {
+            assert_eq!(Horario::ler_inteira(incompleta), None, "{incompleta}");
+        }
+        // Quando roda: hoje se ainda não rodou; amanhã se já; nos dias úteis, pulando o fim de semana.
+        assert_eq!(diario.dias_ate_rodar(2, false), 0);
+        assert_eq!(diario.dias_ate_rodar(2, true), 1);
+        assert_eq!(uteis.dias_ate_rodar(4, true), 3);
+        assert_eq!(uteis.dias_ate_rodar(5, false), 2);
+        assert_eq!(uteis.dias_ate_rodar(6, false), 1);
+        // A origem do time de uma entrada.
+        assert_eq!(chave_da_origem(Some("canal c1 \"Geral\"")), Some("canal c1 \"Geral\""));
+        assert_eq!(chave_da_origem(Some("resposta de \"X\" (chat y)")), None);
+        assert_eq!(chave_da_origem(Some("Vitral")), None);
+        assert_eq!(chave_da_origem(None), None);
     }
 
     #[test]

@@ -481,5 +481,11 @@
  "Endereço ou busca (Enter abre)": "Address or search (Enter opens)",
  "Avançar": "Forward",
  "Recarregar": "Reload",
- "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Type an address above. Chats and bots open pages here too."
+ "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Type an address above. Chats and bots open pages here too.",
+ "Na reserva desde {hora}. Volta sozinho em 5 h.": "On the fallback since {hora}. Goes back by itself in 5 h.",
+ "Voltar agora": "Go back now",
+ "O agente e o modelo novos valem no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "The new agent and model apply on the bot's next turn. Changing the folder opens a new chat for it.",
+ "Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.": "Runs today at {hora}. If Vitral is closed then, it runs when opened.",
+ "Roda amanhã às {hora}.": "Runs tomorrow at {hora}.",
+ "Roda em {dias} dias, às {hora}.": "Runs in {dias} days, at {hora}."
 }

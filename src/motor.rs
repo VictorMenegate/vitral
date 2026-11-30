@@ -292,6 +292,9 @@ pub struct Motor {
     time: crate::bots::Time,
     /// O time mudou: vai para o disco na próxima passada de `gravar_sujos`.
     time_sujo: bool,
+    /// O que cada chat deve a quem lhe pediu, guardado enquanto ele espera um colega responder
+    /// (`motor/bots.rs`). Só na memória: ao abrir, as passadas que ficaram no meio viram paradas.
+    esperas_do_time: HashMap<String, bots::EsperaDoColega>,
     /// O navegador embutido (`crate::navegador`): nasce na primeira vez que alguém o pede.
     navegador: Option<std::sync::Arc<crate::navegador::Navegador>>,
     /// Pedidos de abertura (`vitral <pasta>`, `--nova`, os de outra abertura pelo socket) que a
@@ -707,13 +710,15 @@ impl Motor {
         };
         quadro.acertar_ordens();
         // O time. Ilegível, o arquivo fica copiado ao lado e o time começa vazio.
-        let time = match dados.ler_time() {
+        let mut time = match dados.ler_time() {
             Ok(time) => time,
             Err(erro) => {
                 avisos_ao_abrir.push(format!("Não deu para ler os bots ({erro:#})."));
                 Default::default()
             }
         };
+        // A passada que ficou "rodando" quando o app fechou não tem mais turno por trás.
+        let time_sujo = Self::acertar_time_ao_abrir(&mut time);
         let linear = ideias::EstadoDoLinear::da_config(&dados.config);
         let gastos = gasto::Livro::ler(&dados.pasta_gastos(), agora());
         let mut motor = Self {
@@ -724,7 +729,8 @@ impl Motor {
             quadro_sujo: false,
             linear,
             time,
-            time_sujo: false,
+            time_sujo,
+            esperas_do_time: HashMap::new(),
             navegador: None,
             dados,
             config,
@@ -2448,6 +2454,8 @@ impl Motor {
         registrar: bool,
         cx: &mut Context<Self>,
     ) {
+        // O chat de um bot começa o turno com o agente e o modelo que o bot tem agora.
+        self.acertar_bot_antes_do_turno(chat_id, cx);
         let Some(mut chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return;
         };
@@ -2736,6 +2744,7 @@ impl Motor {
                 self.avisar(chat_id, &mensagem, true);
                 self.execucao.insert(chat_id.to_string(), Execucao::Erro(mensagem));
                 self.desistir(chat_id);
+                self.turno_do_time_morreu(chat_id, cx);
             }
         }
         if let Some(c) = self.chat_gravado(chat_id) {
@@ -4520,6 +4529,8 @@ impl Motor {
                 // usuário pode continuar a conversa).
                 if self.interrompidos.iter().any(|c| c == chat_id) {
                     self.interrompidos.retain(|c| c != chat_id);
+                    // O canal, a etapa ou o chat que esperava este turno fica sabendo que ele parou.
+                    self.turno_do_time_morreu(chat_id, cx);
                     self.parcial.remove(chat_id);
                     let revisao = self.revisando.remove(chat_id);
                     self.execucao.insert(chat_id.to_string(), Execucao::Parado);
@@ -4704,6 +4715,7 @@ impl Motor {
                         self.avisar(chat_id, &format!("Falhou: {detalhe}"), true);
                         self.execucao.insert(chat_id.to_string(), Execucao::Erro(detalhe));
                         self.desistir(chat_id);
+                self.turno_do_time_morreu(chat_id, cx);
                     }
                     if let Some(c) = self.chat_gravado(chat_id) {
                         let _ = self.dados.salvar_chat(c);
@@ -4869,20 +4881,22 @@ impl Motor {
         // O registro de ocorrências.
         let tipo = if erro { "falhou" } else { "terminou" };
         self.registrar(tipo, &chat.id, &chat.id, &linha_do_fim(&chat.titulo, &texto, erro));
-        // O time: a resposta vai para o canal, o fluxo ou o chat que a pediu.
-        self.fim_de_turno_do_time(chat_id, erro, &texto, cx);
+        // O time: a resposta vai para o canal, o fluxo ou o chat que a pediu. O turno do time não
+        // ganha a revisão do outro agente nem a da memória por cima (elas rodariam antes da etapa
+        // seguinte do mesmo bot, e a etapa nunca fecharia).
+        let do_time = self.fim_de_turno_do_time(chat_id, erro, &texto, cx);
         // Mensagens que chegaram durante o turno viram o próximo (as notas esperam uma de verdade).
         if self.na_fila(chat_id) > 0
             && let Some(fila) = self.tirar_prontas(chat_id)
         {
             self.comecar_turno(chat_id, fila, cx);
-        } else if !erro && self.pedir_revisao_do_par(chat_id, cx) {
+        } else if !erro && !do_time && self.pedir_revisao_do_par(chat_id, cx) {
             // O outro agente revê o turno por baixo, só lendo; o "Terminou" do turno de trabalho
             // sai agora, e a revisão da memória fica para depois dele.
             if !self.janela_ativa {
                 self.notificar(&chat, &texto_do_fim(&texto), false);
             }
-        } else if !erro && self.pedir_revisao_da_memoria(chat_id, cx) {
+        } else if !erro && !do_time && self.pedir_revisao_da_memoria(chat_id, cx) {
             // O turno da memória abriu por baixo; o "Terminou" do turno de trabalho sai agora, sem
             // esperar a revisão (item 6.1).
             if !self.janela_ativa {

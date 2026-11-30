@@ -3,16 +3,32 @@
 //!
 //! Tudo anda pelas peças que os chats já tinham: o bot conversa num chat comum (com as instruções
 //! dele no prompt de sistema), o pedido vai pela fila do chat (`entregar_entrada`), com o freio de
-//! ciclo entre dois chats, e a resposta é o texto final do turno. O que liga um turno ao canal ou
-//! ao fluxo que o pediu é o `de` da entrada ("canal <id> …", "fluxo <id> …", "pedido …"): no fim
-//! do turno, `fim_de_turno_do_time` lê as entradas dele e leva a resposta para onde ela é
-//! esperada.
+//! ciclo entre dois chats, e a resposta é o texto final do turno. O que liga um turno ao canal, ao
+//! fluxo ou ao chat que o pediu é o `de` da entrada ("canal <id> …", "fluxo <id> …", "pedido …"):
+//! no fim do turno, `fim_de_turno_do_time` lê as entradas dele e leva a resposta para onde ela é
+//! esperada. Um turno só tem pedidos de UMA origem (`crate::bots::chave_da_origem`, usada ao
+//! separar a fila em `agendadas.rs`): senão o canal recebia o resultado da etapa e a etapa, a
+//! fala do canal.
+//!
+//! Três coisas que a primeira versão errava (revisão de 30/11/2026):
+//! - **Pedir a um colega.** O bot que chama `pedir_ao_bot` encerra o turno com um "pedi ao
+//!   fulano", e era isso que seguia para quem pediu a ele. Agora o que ele deve fica guardado
+//!   (`EsperaDoColega`) até a resposta do colega voltar, e o que segue é o texto do turno em que
+//!   ela chega.
+//! - **O turno que não termina.** O Parar, o processo que cai e o Vitral fechado no meio não passam
+//!   pelo fim do turno: o fluxo ficava "rodando" para sempre. Agora `turno_do_time_morreu` avisa o
+//!   canal, o fluxo e quem pediu, e ao abrir o app a passada que ficou no meio vira parada.
+//! - **A reserva.** Disparava com qualquer erro com "limit" no texto (até o limite passageiro de
+//!   requisições) e nunca voltava. Agora só o limite do plano conta, o bot guarda desde quando
+//!   está na reserva, e volta ao agente dele depois de `VOLTA_DA_RESERVA`.
 
 use super::*;
-use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Time, citados, pedido_da_etapa, pedido_do_canal, uma_linha};
+use crate::bots::{Bot, Canal, Corrida, EstadoDaCorrida, Etapa, Fala, Fluxo, Horario, Time, citados, pedido_da_etapa, pedido_do_canal, uma_linha};
 
 /// O modo de permissão de um bot solto.
 const SEM_PERGUNTAR: &str = "bypassPermissions";
+/// Quanto um bot fica na reserva antes de tentar o agente dele de novo: a janela do plano.
+const VOLTA_DA_RESERVA: u64 = 5 * 3600;
 
 /// De quem é a entrada, pelo `de` dela.
 #[derive(Debug, PartialEq)]
@@ -33,10 +49,58 @@ fn origem_da_entrada(de: &str) -> Option<Origem<'_>> {
     de.starts_with("pedido ").then_some(Origem::Pedido)
 }
 
-/// O erro é o plano no limite (e não um erro qualquer do turno).
+/// O erro é o plano no limite, e não um erro qualquer do turno: as mesmas frases de
+/// `ui::mensagens::erros::tipo_do_cru`. O limite de requisições ("rate limit") é sobrecarga
+/// passageira e não conta.
 fn erro_de_limite(erro: &str) -> bool {
     let baixo = erro.to_lowercase();
-    baixo.contains("limit") || baixo.contains("quota") || baixo.contains("limite")
+    let tem = |trechos: &[&str]| trechos.iter().any(|t| baixo.contains(t));
+    !tem(&["rate limit", "rate_limit"]) && tem(&["usage limit", "hit your limit", "limit reached", "out of extra usage", "weekly limit", "quota"])
+}
+
+/// O que um chat deve a quem lhe pediu: de onde veio o pedido e, no pedido de outro chat, para
+/// quem a resposta volta.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Devida {
+    de: String,
+    remetente: Option<String>,
+}
+
+/// As respostas que um chat deve e que estão guardadas enquanto ele espera um colega responder.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct EsperaDoColega {
+    devidas: Vec<Devida>,
+    /// Quantos pedidos a colegas ainda não voltaram.
+    faltam: usize,
+}
+
+/// O que as entradas de um turno pedem: as respostas devidas (uma por origem) e quantas
+/// respostas de colegas chegaram nele.
+fn devidas_das_entradas(entradas: &[Entrada]) -> (Vec<Devida>, usize) {
+    let mut devidas: Vec<Devida> = Vec::new();
+    let mut respostas = 0;
+    for entrada in entradas {
+        let Some(de) = entrada.de.as_deref() else { continue };
+        if de.starts_with("resposta de ") {
+            respostas += 1;
+        } else if origem_da_entrada(de).is_some() && !devidas.iter().any(|d| d.de == de) {
+            devidas.push(Devida { de: de.to_string(), remetente: entrada.remetente.clone() });
+        }
+    }
+    (devidas, respostas)
+}
+
+/// O turno acabou: o que entregar agora. Com um pedido a um colega ainda sem resposta, nada: o
+/// que o turno devia fica guardado. Sem nenhum faltando (ou com o turno falho), sai tudo, o
+/// guardado e o deste turno.
+fn fechar_turno(espera: &mut EsperaDoColega, do_turno: Vec<Devida>, respostas: usize, erro: bool) -> Vec<Devida> {
+    espera.faltam = if erro { 0 } else { espera.faltam.saturating_sub(respostas) };
+    for devida in do_turno {
+        if !espera.devidas.contains(&devida) {
+            espera.devidas.push(devida);
+        }
+    }
+    if espera.faltam > 0 { Vec::new() } else { std::mem::take(&mut espera.devidas) }
 }
 
 impl Motor {
@@ -71,28 +135,31 @@ impl Motor {
         id
     }
 
-    /// Muda um bot. O que mudou e vale no chat dele (o nome, o agente e o modelo) passa para lá.
+    /// Muda um bot. Os campos da tela chamam isto a cada tecla, então aqui só o próprio bot muda
+    /// (e o título do chat dele, que é barato): o agente, o modelo e a pasta passam para o chat
+    /// quando o próximo turno dele começa (`acertar_bot_antes_do_turno`), e não com o modelo
+    /// escrito pela metade. Mexer no agente ou no modelo à mão tira o bot da reserva.
     pub fn mudar_bot(&mut self, id: &str, f: impl FnOnce(&mut Bot), cx: &mut Context<Self>) {
         let Some(bot) = self.time.bots.iter_mut().find(|b| b.id == id) else {
             return;
         };
         let antes = (bot.nome.clone(), bot.agente, bot.modelo.clone());
         f(bot);
-        let depois = (bot.nome.clone(), bot.agente, bot.modelo.clone());
-        let chat = bot.chat.clone();
-        if let Some(chat) = chat.filter(|_| antes != depois) {
-            if antes.0 != depois.0 {
-                self.mudar_chat(&chat, |c| c.titulo = depois.0.clone(), cx);
-            }
-            if (antes.1, &antes.2) != (depois.1, &depois.2) {
-                self.definir_agente(&chat, depois.1, depois.2, cx);
-            }
+        if (antes.1, &antes.2) != (bot.agente, &bot.modelo) {
+            bot.na_reserva_desde = None;
+        }
+        let (nome, chat) = (bot.nome.clone(), bot.chat.clone());
+        if antes.0 != nome
+            && let Some(c) = chat.and_then(|c| self.chat_mut(&c))
+        {
+            c.titulo = nome;
+            self.estado_sujo = true;
         }
         self.time_mudou(cx);
     }
 
-    /// Apaga o bot. O chat dele fica na lista, como um chat comum; os canais e as etapas que o
-    /// citavam ficam sem ele.
+    /// Apaga o bot. O chat dele fica na lista, como um chat comum; os canais ficam sem ele, e o
+    /// fluxo que estava numa etapa dele para.
     pub fn apagar_bot(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(posicao) = self.time.bots.iter().position(|b| b.id == id) else {
             return;
@@ -104,16 +171,27 @@ impl Motor {
         for canal in &mut self.time.canais {
             canal.bots.retain(|b| b != id);
         }
+        for fluxo in &mut self.time.fluxos {
+            let na_etapa = fluxo.corrida.as_ref().filter(|c| c.viva()).and_then(|c| fluxo.etapas.get(c.etapa)).is_some_and(|e| e.bot == id);
+            if na_etapa && let Some(c) = fluxo.corrida.as_mut() {
+                c.estado = EstadoDaCorrida::Falhou("o bot da etapa foi apagado".into());
+            }
+        }
         self.time_mudou(cx);
         self.salvar_time();
     }
 
-    /// O chat do bot: o que ele já tem (se ainda existe e não foi arquivado) ou um novo, na pasta,
-    /// com o agente e o modelo dele.
+    /// O chat do bot: o que ele já tem (se ainda existe, não foi arquivado e está na pasta do
+    /// bot) ou um novo, na pasta, com o agente e o modelo dele.
     pub fn chat_do_bot(&mut self, id: &str, cx: &mut Context<Self>) -> Result<String, String> {
         let bot = self.time.bot(id).cloned().ok_or("Esse bot não existe mais.")?;
-        if let Some(chat) = bot.chat.as_deref().filter(|c| self.chat_gravado(c).is_some_and(|c| !c.arquivado && c.bot.as_deref() == Some(id))) {
+        // A pasta do bot mudou: o chat antigo fica como um chat comum e ele ganha um na nova.
+        let na_pasta = |c: &Chat| bot.pasta.as_ref().is_none_or(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()) == c.cwd);
+        if let Some(chat) = bot.chat.as_deref().filter(|c| self.chat_gravado(c).is_some_and(|c| !c.arquivado && c.bot.as_deref() == Some(id) && na_pasta(c))) {
             return Ok(chat.to_string());
+        }
+        if let Some(antigo) = bot.chat.as_deref().and_then(|c| self.chat_mut(c)) {
+            antigo.bot = None;
         }
         let chat = self.novo_chat(bot.pasta.as_deref(), &format!("bot:{id}"), cx)?;
         if let Some(c) = self.chat_mut(&chat) {
@@ -124,6 +202,7 @@ impl Motor {
         }
         if let Some(b) = self.time.bots.iter_mut().find(|b| b.id == id) {
             b.chat = Some(chat.clone());
+            b.na_reserva_desde = None;
         }
         self.salvar();
         self.salvar_time();
@@ -141,40 +220,107 @@ impl Motor {
         self.bot_do_chat(chat).filter(|b| b.solto).map(|_| SEM_PERGUNTAR.to_string())
     }
 
+    /// Antes de um turno do chat de um bot: o agente e o modelo do chat passam a ser os do bot
+    /// (o que a tela mudou desde o último turno), e o bot que está na reserva há mais que a
+    /// janela do plano volta ao agente dele. Na reserva, o chat fica como está.
+    pub(super) fn acertar_bot_antes_do_turno(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let Some((bot, agente, modelo)) = self.chat_gravado(chat_id).and_then(|c| self.bot_do_chat(c).map(|b| (b.clone(), c.agente, c.modelo.clone()))) else {
+            return;
+        };
+        if let Some(desde) = bot.na_reserva_desde {
+            if agora().saturating_sub(desde) < VOLTA_DA_RESERVA {
+                return;
+            }
+            if let Some(b) = self.time.bots.iter_mut().find(|b| b.id == bot.id) {
+                b.na_reserva_desde = None;
+            }
+            self.time_sujo = true;
+            self.avisar(chat_id, &format!("O bot {} voltou da reserva para {}.", bot.nome, bot.agente.nome()), false);
+        }
+        if agente == bot.agente {
+            if modelo != bot.modelo
+                && let Some(c) = self.chat_mut(chat_id)
+            {
+                (c.modelo, c.modelo_atual) = (bot.modelo.clone(), None);
+                self.estado_sujo = true;
+            }
+        } else if !self.processos.contains_key(chat_id) {
+            // Com o processo do agente de antes ainda vivo, a troca fica para o turno seguinte.
+            self.definir_agente(chat_id, bot.agente, bot.modelo.clone(), cx);
+        }
+    }
+
+    /// O botão "Voltar ao principal" da tela: o bot sai da reserva já no próximo turno.
+    pub fn voltar_da_reserva(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(bot) = self.time.bots.iter_mut().find(|b| b.id == id) {
+            bot.na_reserva_desde = None;
+            self.time_mudou(cx);
+        }
+    }
+
     /// O que o time acrescenta ao prompt de sistema do chat: para o chat de um bot, quem ele é,
-    /// as instruções dele e os colegas; para os outros, só que o time existe.
+    /// as instruções dele e os colegas; para os outros, só os nomes (as instruções dos bots mudam
+    /// a cada tecla na tela, e levá-las a todo chat trocaria o prompt de todos eles).
     pub(super) fn prompt_do_time(&self, chat: &Chat) -> Option<String> {
         if self.time.bots.is_empty() {
             return None;
         }
-        let colegas = |menos: Option<&str>| -> String {
-            self.time
-                .bots
-                .iter()
-                .filter(|b| Some(b.id.as_str()) != menos)
-                .map(|b| match uma_linha(&b.instrucoes, 140) {
-                    resumo if resumo.is_empty() => format!("- {}", b.nome),
-                    resumo => format!("- {}: {resumo}", b.nome),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
         Some(match self.bot_do_chat(chat) {
-            Some(bot) => crate::prompts::do_bot(&bot.nome, &bot.instrucoes, &colegas(Some(&bot.id))),
-            None => crate::prompts::do_time(&colegas(None)),
+            Some(bot) => {
+                let colegas: Vec<String> = self
+                    .time
+                    .bots
+                    .iter()
+                    .filter(|b| b.id != bot.id)
+                    .map(|b| match uma_linha(&b.instrucoes, 140) {
+                        resumo if resumo.is_empty() => format!("- {}", b.nome),
+                        resumo => format!("- {}: {resumo}", b.nome),
+                    })
+                    .collect();
+                crate::prompts::do_bot(&bot.nome, &bot.instrucoes, &colegas.join("\n"))
+            }
+            None => crate::prompts::do_time(&self.time.bots.iter().map(|b| b.nome.as_str()).collect::<Vec<_>>().join(", ")),
         })
     }
 
     // ---------- as ferramentas do time ----------
 
-    /// `listar_bots`, `pedir_ao_bot` e `falar_no_canal`. Devolve a chamada que não é daqui.
+    /// `listar_bots`, `pedir_ao_bot` e `falar_no_canal`. Devolve a chamada que não é daqui. O
+    /// pedido que acordaria um bot solto (que roda sem perguntar) a mando de um chat que
+    /// pergunta passa antes pela sua licença (`motor/licenca.rs`): senão qualquer chat fazia um
+    /// bot solto agir por ele.
     pub(super) fn ferramenta_do_time(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) -> Result<(), Chamada> {
         let a = chamada.argumentos.clone();
         let texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
+        let pergunta = self.permissao_de(chat) != SEM_PERGUNTAR;
         let resposta = match chamada.ferramenta.as_str() {
             "listar_bots" => Resposta::ok(self.texto_listar_bots()),
-            "pedir_ao_bot" => self.pedir_ao_bot(chat, &texto("bot"), texto("pedido"), cx),
-            "falar_no_canal" => self.falar_no_canal_de_um_chat(chat, &texto("canal"), texto("texto"), cx),
+            "pedir_ao_bot" => {
+                let solto = self.time.achar_bot(&texto("bot")).filter(|b| b.solto && chat.bot.as_deref() != Some(b.id.as_str())).map(|b| b.nome.clone());
+                let regra = chat.permite("mcp__vitral__pedir_ao_bot", &a);
+                if let (true, false, Some(nome)) = (pergunta, regra, solto) {
+                    let entrada = json!({ "bot": nome, "pedido": texto("pedido") });
+                    let acao = licenca::AcaoGuardada::PedirAoBot { chat: chat.id.clone(), bot: texto("bot"), pedido: texto("pedido"), resposta: chamada.resposta };
+                    self.pedir_licenca(chat, "mcp__vitral__pedir_ao_bot", entrada, acao, cx);
+                    return Ok(());
+                }
+                self.pedir_ao_bot(chat, &texto("bot"), texto("pedido"), cx)
+            }
+            "falar_no_canal" => {
+                // Só os citados recebem a fala de um chat: é entre eles que pode haver um solto.
+                let solto = self.time.achar_canal(&texto("canal")).is_some_and(|canal| {
+                    let do_canal: Vec<&Bot> = canal.bots.iter().filter_map(|b| self.time.bot(b)).collect();
+                    citados(&texto("texto"), &do_canal).iter().any(|b| b.solto && chat.bot.as_deref() != Some(b.id.as_str()))
+                });
+                let regra = chat.permite("mcp__vitral__falar_no_canal", &a);
+                if pergunta && !regra && solto {
+                    let entrada = json!({ "canal": texto("canal"), "texto": texto("texto") });
+                    let acao = licenca::AcaoGuardada::FalarNoCanal { chat: chat.id.clone(), canal: texto("canal"), texto: texto("texto"), resposta: chamada.resposta };
+                    self.pedir_licenca(chat, "mcp__vitral__falar_no_canal", entrada, acao, cx);
+                    return Ok(());
+                }
+                self.falar_no_canal_de_um_chat(chat, &texto("canal"), texto("texto"), cx)
+            }
             _ => return Err(chamada),
         };
         let _ = chamada.resposta.try_send(resposta);
@@ -214,8 +360,8 @@ impl Motor {
     }
 
     /// `pedir_ao_bot`: o pedido entra na fila do chat do bot, e a resposta final dele volta para
-    /// quem pediu (`fim_de_turno_do_time`).
-    fn pedir_ao_bot(&mut self, chat: &Chat, bot: &str, pedido: String, cx: &mut Context<Self>) -> Resposta {
+    /// quem pediu (`fim_de_turno_do_time`). Quem pediu fica devendo a resposta dele até lá.
+    pub(super) fn pedir_ao_bot(&mut self, chat: &Chat, bot: &str, pedido: String, cx: &mut Context<Self>) -> Resposta {
         let Some(alvo) = self.time.achar_bot(bot).cloned() else {
             return Resposta::erro(format!("Não existe o bot \"{bot}\". Use listar_bots."));
         };
@@ -233,16 +379,19 @@ impl Motor {
         let nota = self.contar_ciclo(&chat.id, &destino);
         self.entregar_entrada(&destino, Entrada { de: Some(de), texto: pedido, remetente: Some(chat.id.clone()), nota, ..Default::default() }, cx);
         if nota {
-            return Resposta::ok("Muitas mensagens seguidas entre vocês dois: esta ficou guardada e entra quando o usuário falar com um dos dois. Encerre sua vez.");
+            return Resposta::ok("Muitas mensagens seguidas entre vocês dois: esta NÃO foi entregue agora (entra quando o usuário falar com um dos dois). Não espere a resposta: termine o turno com o que você tem.");
         }
+        // O que este chat deve a quem pediu a ele espera a resposta do colega.
+        self.esperas_do_time.entry(chat.id.clone()).or_default().faltam += 1;
         self.trazer_chat(&destino);
         Resposta::ok(format!(
-            "Pedido entregue ao bot \"{}\" (ou na fila dele, se estiver ocupado). A resposta dele chega para você como uma mensagem nova: se depende dela, encerre sua vez.",
+            "Pedido entregue ao bot \"{}\" (ou na fila dele, se estiver ocupado). A resposta dele chega para você como uma mensagem nova, [de: resposta de …]. \
+             Se depende dela, encerre este turno agora com uma linha: a sua resposta a quem pediu a você só segue depois, no turno em que a do colega chegar.",
             alvo.nome
         ))
     }
 
-    fn falar_no_canal_de_um_chat(&mut self, chat: &Chat, canal: &str, texto: String, cx: &mut Context<Self>) -> Resposta {
+    pub(super) fn falar_no_canal_de_um_chat(&mut self, chat: &Chat, canal: &str, texto: String, cx: &mut Context<Self>) -> Resposta {
         let Some(canal) = self.time.achar_canal(canal).map(|c| c.id.clone()) else {
             return Resposta::erro(format!("Não existe o canal \"{canal}\". Use listar_bots."));
         };
@@ -279,11 +428,16 @@ impl Motor {
     }
 
     /// Você fala no canal: a fala entra, e vai para os bots citados com @nome, ou para todos os
-    /// do canal.
+    /// do canal. Como quando você escreve num chat, o freio de ciclo entre os bots dele recomeça.
     pub fn falar_no_canal(&mut self, canal: &str, texto: &str, cx: &mut Context<Self>) {
-        if !texto.trim().is_empty() {
-            self.por_no_canal(canal, "", texto.trim(), None, cx);
+        if texto.trim().is_empty() {
+            return;
         }
+        let chats: Vec<String> = self.time.canal(canal).map(|c| c.bots.iter().filter_map(|b| self.time.bot(b)).filter_map(|b| b.chat.clone()).collect()).unwrap_or_default();
+        for chat in chats {
+            self.ciclos.zerar(&chat);
+        }
+        self.por_no_canal(canal, "", texto.trim(), None, cx);
     }
 
     /// Põe uma fala no canal e a leva a quem deve responder. De você (`autor` vazio), aos citados
@@ -340,6 +494,25 @@ impl Motor {
         }
     }
 
+    /// Marca (ou tira) a hora do fluxo. Marcada para um momento que hoje já passou, a primeira
+    /// passada fica para o próximo dia: senão ligar "Todo dia" às 14h com 08:00 no campo rodava o
+    /// fluxo em 15 s, com você ainda montando.
+    pub fn marcar_hora_do_fluxo(&mut self, id: &str, com_hora: bool, horario: Horario, cx: &mut Context<Self>) {
+        use chrono::{Datelike as _, Timelike as _};
+        let local = crate::modelo::no_fuso_local(agora() as i64);
+        let (minutos, hoje) = (local.hour() * 60 + local.minute(), (local.year(), local.ordinal()));
+        self.mudar_fluxo(
+            id,
+            |f| {
+                if com_hora && horario.minutos() <= minutos {
+                    f.dia_da_ultima = Some(hoje);
+                }
+                (f.com_hora, f.horario) = (com_hora, Some(horario));
+            },
+            cx,
+        );
+    }
+
     pub fn apagar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) {
         self.time.fluxos.retain(|f| f.id != id);
         self.time_mudou(cx);
@@ -365,6 +538,11 @@ impl Motor {
         }
         if let Some(n) = fluxo.etapas.iter().position(|e| e.pedido.trim().is_empty()) {
             return Err(format!("A etapa {} está sem pedido.", n + 1));
+        }
+        // Uma passada nova é coisa sua: o freio de ciclo entre os bots dela recomeça.
+        let chats: Vec<String> = fluxo.etapas.iter().filter_map(|e| self.time.bot(&e.bot)).filter_map(|b| b.chat.clone()).collect();
+        for chat in chats {
+            self.ciclos.zerar(&chat);
         }
         self.mudar_corrida(id, |f| f.corrida = Some(Corrida { etapa: 0, estado: EstadoDaCorrida::Rodando, saidas: Vec::new(), comecou_em: agora() }));
         self.mandar_etapa(id, false, cx);
@@ -430,7 +608,9 @@ impl Motor {
         }
     }
 
-    /// Para a passada: a etapa que está com um bot é interrompida, e o fluxo não segue.
+    /// Para a passada, e o fluxo não segue. Se o bot está no turno DA ETAPA, ele é interrompido;
+    /// se a etapa ainda esperava na fila dele (atrás de outro trabalho), ela só sai da fila: o que
+    /// o bot está fazendo para outro não é cortado.
     pub fn parar_fluxo(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(fluxo) = self.time.fluxo(id).cloned() else {
             return;
@@ -446,7 +626,18 @@ impl Motor {
             }
         });
         if let Some(chat) = chat.filter(|_| rodando) {
-            self.parar(&chat, cx);
+            let prefixo = format!("fluxo {id} ");
+            let da_etapa = |e: &Entrada| e.de.as_deref().is_some_and(|de| de.starts_with(&prefixo));
+            let no_turno = matches!(self.execucao(&chat), Execucao::Rodando { .. } | Execucao::EsperandoVoce) && self.ultima_entrada.get(&chat).is_some_and(|(_, m)| m.iter().any(da_etapa));
+            if no_turno {
+                self.parar(&chat, cx);
+            } else if let Some(fila) = self.filas.get_mut(&chat) {
+                fila.retain(|e| !da_etapa(e));
+                if fila.is_empty() {
+                    self.filas.remove(&chat);
+                }
+                self.salvar();
+            }
         }
         self.time_mudou(cx);
         self.salvar_time();
@@ -522,25 +713,49 @@ impl Motor {
     // ---------- o fim do turno ----------
 
     /// O turno de um chat acabou: a resposta dele vai para o canal, para o fluxo ou para o chat
-    /// que pediu, conforme as entradas que abriram o turno.
-    pub(super) fn fim_de_turno_do_time(&mut self, chat_id: &str, erro: bool, texto: &str, cx: &mut Context<Self>) {
+    /// que pediu, conforme as entradas que abriram o turno. Com um pedido a um colega ainda sem
+    /// resposta, ela fica guardada. Diz se o turno era do time (aí ele não ganha a revisão do
+    /// outro agente nem a da memória por cima, que rodariam antes da etapa seguinte do mesmo bot).
+    pub(super) fn fim_de_turno_do_time(&mut self, chat_id: &str, erro: bool, texto: &str, cx: &mut Context<Self>) -> bool {
         let Some((_, entradas)) = self.ultima_entrada.get(chat_id).cloned() else {
-            return;
+            return false;
         };
+        let (do_turno, respostas) = devidas_das_entradas(&entradas);
+        let esperava = self.esperas_do_time.contains_key(chat_id);
+        if do_turno.is_empty() && respostas == 0 && !esperava {
+            return false;
+        }
+        let mut espera = self.esperas_do_time.remove(chat_id).unwrap_or_default();
+        let agora_saem = fechar_turno(&mut espera, do_turno, respostas, erro);
+        if espera != EsperaDoColega::default() {
+            self.esperas_do_time.insert(chat_id.to_string(), espera);
+        }
+        self.entregar_devidas(chat_id, agora_saem, erro, texto, cx);
+        true
+    }
+
+    /// O turno de um chat acabou sem passar pelo fim: você o parou, o processo caiu. Quem esperava
+    /// a resposta dele (o canal, a etapa, o chat que pediu) fica sabendo, em vez de esperar para
+    /// sempre.
+    pub(super) fn turno_do_time_morreu(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let entradas = self.ultima_entrada.get(chat_id).map(|(_, m)| m.clone()).unwrap_or_default();
+        let (do_turno, _) = devidas_das_entradas(&entradas);
+        let mut espera = self.esperas_do_time.remove(chat_id).unwrap_or_default();
+        let devidas = fechar_turno(&mut espera, do_turno, 0, true);
+        self.entregar_devidas(chat_id, devidas, true, "o turno foi interrompido antes de terminar", cx);
+    }
+
+    /// Leva o texto final (ou a falha) a cada origem que o esperava.
+    fn entregar_devidas(&mut self, chat_id: &str, devidas: Vec<Devida>, erro: bool, texto: &str, cx: &mut Context<Self>) {
+        if devidas.is_empty() {
+            return;
+        }
         let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return;
         };
         let quem = self.nome_de_quem_fala(&chat);
-        let mut feitos: Vec<String> = Vec::new();
-        for entrada in entradas {
-            let Some(de) = entrada.de.clone() else {
-                continue;
-            };
-            // Duas entradas do mesmo canal no mesmo turno são uma resposta só.
-            if feitos.contains(&de) {
-                continue;
-            }
-            match origem_da_entrada(&de) {
+        for devida in devidas {
+            match origem_da_entrada(&devida.de) {
                 Some(Origem::Canal(canal)) => {
                     let fala = if erro { format!("Não consegui responder: {}", uma_linha(texto, 200)) } else { texto.trim().to_string() };
                     if !fala.is_empty() {
@@ -549,17 +764,31 @@ impl Motor {
                 }
                 Some(Origem::Fluxo(fluxo)) => self.etapa_terminou(&fluxo.to_string(), chat_id, erro, texto, cx),
                 Some(Origem::Pedido) => {
-                    if let Some(volta) = entrada.remetente.as_deref().filter(|r| self.chat_gravado(r).is_some_and(|c| !c.arquivado)) {
+                    if let Some(volta) = devida.remetente.as_deref().filter(|r| self.chat_gravado(r).is_some_and(|c| !c.arquivado)) {
                         let corpo = if erro { format!("Não consegui fazer o que você pediu: {}", uma_linha(texto, 300)) } else { texto.trim().to_string() };
-                        let nota = self.contar_ciclo(chat_id, volta);
-                        let resposta = Entrada { de: Some(format!("resposta de \"{quem}\" (chat {chat_id})")), texto: corpo, remetente: Some(chat_id.to_string()), nota, ..Default::default() };
+                        // A resposta a um pedido sempre chega (não vira nota): quem pediu a espera.
+                        let _ = self.contar_ciclo(chat_id, volta);
+                        let resposta = Entrada { de: Some(format!("resposta de \"{quem}\" (chat {chat_id})")), texto: corpo, remetente: Some(chat_id.to_string()), ..Default::default() };
                         self.entregar_entrada(volta, resposta, cx);
                     }
                 }
-                None => continue,
+                None => {}
             }
-            feitos.push(de);
         }
+    }
+
+    /// Ao abrir o app: a passada que ficou "rodando" quando ele fechou não tem mais turno nenhum
+    /// por trás (nem as respostas guardadas, que só existem na memória). Vira parada, para o
+    /// "Rodar agora" e a hora marcada voltarem a valer.
+    pub(super) fn acertar_time_ao_abrir(time: &mut Time) -> bool {
+        let mut mudou = false;
+        for fluxo in &mut time.fluxos {
+            if let Some(corrida) = fluxo.corrida.as_mut().filter(|c| c.estado == EstadoDaCorrida::Rodando) {
+                corrida.estado = EstadoDaCorrida::Falhou("o Vitral fechou com a etapa no meio".into());
+                mudou = true;
+            }
+        }
+        mudou
     }
 
     // ---------- o modelo reserva ----------
@@ -570,7 +799,7 @@ impl Motor {
         let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return false;
         };
-        let Some((nome, reserva)) = self.bot_do_chat(&chat).and_then(|b| b.reserva.clone().map(|r| (b.nome.clone(), r))) else {
+        let Some((id, nome, reserva)) = self.bot_do_chat(&chat).and_then(|b| b.reserva.clone().map(|r| (b.id.clone(), b.nome.clone(), r))) else {
             return false;
         };
         if !erro_de_limite(erro) || (chat.agente == reserva.agente && chat.modelo == reserva.modelo) {
@@ -580,6 +809,10 @@ impl Motor {
         if !self.definir_agente(chat_id, reserva.agente, reserva.modelo.clone(), cx) {
             return false;
         }
+        if let Some(bot) = self.time.bots.iter_mut().find(|b| b.id == id) {
+            bot.na_reserva_desde = Some(agora());
+        }
+        self.time_sujo = true;
         let para = match &reserva.modelo {
             Some(modelo) => format!("{} ({modelo})", reserva.agente.nome()),
             None => reserva.agente.nome().to_string(),
@@ -595,7 +828,13 @@ impl Motor {
 
 #[cfg(test)]
 mod testes {
-    use super::{Origem, erro_de_limite, origem_da_entrada};
+    use super::{Devida, EsperaDoColega, Origem, devidas_das_entradas, erro_de_limite, fechar_turno, origem_da_entrada};
+    use crate::bots::{Corrida, EstadoDaCorrida, Fluxo, Time};
+    use crate::modelo::Entrada;
+
+    fn entrada(de: &str, remetente: Option<&str>) -> Entrada {
+        Entrada { de: Some(de.into()), texto: "x".into(), remetente: remetente.map(str::to_string), ..Default::default() }
+    }
 
     #[test]
     fn a_origem_sai_do_de_da_entrada() {
@@ -610,10 +849,63 @@ mod testes {
     }
 
     #[test]
-    fn o_limite_do_plano_se_reconhece_pelo_erro() {
+    fn so_o_limite_do_plano_leva_a_reserva() {
         assert!(erro_de_limite("Claude AI usage limit reached|1732730400"));
-        assert!(erro_de_limite("You've hit your usage limit."));
+        assert!(erro_de_limite("You've hit your limit · resets 3pm"));
         assert!(erro_de_limite("Quota exceeded for this model"));
+        // O limite de requisições por minuto passa sozinho, e o de contexto não é do plano.
+        assert!(!erro_de_limite("429 rate_limit_error: This request would exceed your rate limit"));
+        assert!(!erro_de_limite("prompt is too long: maximum context length limit"));
         assert!(!erro_de_limite("No conversation found with session ID"));
+    }
+
+    #[test]
+    fn quem_pede_a_um_colega_so_responde_quando_a_resposta_dele_chega() {
+        let canal = Devida { de: "canal c1 \"Geral\"".into(), remetente: None };
+        // Turno 1: a fala do canal chegou, e o bot pediu ao colega (falta 1). Nada sai.
+        let mut espera = EsperaDoColega { faltam: 1, ..Default::default() };
+        let (do_turno, respostas) = devidas_das_entradas(&[entrada("canal c1 \"Geral\"", None), entrada("canal c1 \"Geral\"", None)]);
+        assert_eq!((do_turno.clone(), respostas), (vec![canal.clone()], 0));
+        assert!(fechar_turno(&mut espera, do_turno, respostas, false).is_empty());
+        assert_eq!(espera, EsperaDoColega { devidas: vec![canal.clone()], faltam: 1 });
+        // Turno 2: a resposta do colega chegou. Agora a resposta ao canal sai.
+        let (do_turno, respostas) = devidas_das_entradas(&[entrada("resposta de \"Testador\" (chat t1)", Some("t1"))]);
+        assert_eq!((do_turno.len(), respostas), (0, 1));
+        assert_eq!(fechar_turno(&mut espera, do_turno, respostas, false), vec![canal.clone()]);
+        assert_eq!(espera, EsperaDoColega::default());
+        // Sem pedir a ninguém, o turno responde na hora.
+        let pedido = Devida { de: "pedido de \"Revisor\" (chat r1)".into(), remetente: Some("r1".into()) };
+        let (do_turno, respostas) = devidas_das_entradas(&[entrada("pedido de \"Revisor\" (chat r1)", Some("r1"))]);
+        assert_eq!(fechar_turno(&mut EsperaDoColega::default(), do_turno, respostas, false), vec![pedido.clone()]);
+        // O turno que falha (ou é parado) solta tudo o que devia, mesmo esperando um colega.
+        let mut presa = EsperaDoColega { devidas: vec![canal.clone()], faltam: 2 };
+        assert_eq!(fechar_turno(&mut presa, vec![pedido.clone()], 0, true), vec![canal, pedido]);
+        assert_eq!(presa, EsperaDoColega::default());
+        // A mensagem comum (sua, de outro chat, do Vitral) não deve nada a ninguém.
+        let (do_turno, respostas) = devidas_das_entradas(&[entrada("chat x \"T\"", Some("x")), entrada("Vitral", None), Entrada::default()]);
+        assert_eq!((do_turno.len(), respostas), (0, 0));
+    }
+
+    #[test]
+    fn a_passada_que_ficou_no_meio_nao_continua_rodando_ao_abrir() {
+        let corrida = |estado| Some(Corrida { etapa: 1, estado, ..Default::default() });
+        let mut time = Time {
+            fluxos: vec![
+                Fluxo { id: "a".into(), corrida: corrida(EstadoDaCorrida::Rodando), ..Default::default() },
+                Fluxo { id: "b".into(), corrida: corrida(EstadoDaCorrida::EsperandoVoce), ..Default::default() },
+                Fluxo { id: "c".into(), corrida: corrida(EstadoDaCorrida::Feita), ..Default::default() },
+                Fluxo { id: "d".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert!(crate::motor::Motor::acertar_time_ao_abrir(&mut time));
+        let estados: Vec<Option<EstadoDaCorrida>> = time.fluxos.iter().map(|f| f.corrida.as_ref().map(|c| c.estado.clone())).collect();
+        assert!(matches!(estados[0], Some(EstadoDaCorrida::Falhou(_))));
+        // A que esperava a sua aprovação continua esperando: não dependia de turno nenhum.
+        assert_eq!(estados[1], Some(EstadoDaCorrida::EsperandoVoce));
+        assert_eq!(estados[2], Some(EstadoDaCorrida::Feita));
+        assert_eq!(estados[3], None);
+        assert!(!time.fluxos[0].corrida.as_ref().unwrap().viva());
+        assert!(!crate::motor::Motor::acertar_time_ao_abrir(&mut time));
     }
 }

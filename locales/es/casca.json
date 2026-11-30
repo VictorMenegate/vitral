@@ -481,5 +481,11 @@
  "Endereço ou busca (Enter abre)": "Dirección o búsqueda (Enter abre)",
  "Avançar": "Adelante",
  "Recarregar": "Recargar",
- "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Escribe una dirección arriba. Los chats y los bots también abren páginas aquí."
+ "Escreva um endereço acima. Os chats e os bots também abrem páginas aqui.": "Escribe una dirección arriba. Los chats y los bots también abren páginas aquí.",
+ "Na reserva desde {hora}. Volta sozinho em 5 h.": "En la reserva desde las {hora}. Vuelve solo en 5 h.",
+ "Voltar agora": "Volver ahora",
+ "O agente e o modelo novos valem no próximo turno do bot. Mudar a pasta abre um chat novo para ele.": "El agente y el modelo nuevos valen en el próximo turno del bot. Cambiar la carpeta le abre un chat nuevo.",
+ "Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.": "Corre hoy a las {hora}. Con Vitral cerrado a esa hora, corre al abrirlo.",
+ "Roda amanhã às {hora}.": "Corre mañana a las {hora}.",
+ "Roda em {dias} dias, às {hora}.": "Corre en {dias} días, a las {hora}."
 }

@@ -21,15 +21,16 @@ pub(super) enum AcaoGuardada {
     /// Uma ferramenta `navegador_*`: o site de que ela trata e os que o chat já tem liberados
     /// (`None`: o chat roda sem perguntar).
     Navegador { ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
+    /// `pedir_ao_bot` de um chat que pergunta para um bot que roda sem perguntar.
+    PedirAoBot { chat: String, bot: String, pedido: String, resposta: Sender<Resposta> },
+    /// `falar_no_canal` de um chat que pergunta, citando um bot que roda sem perguntar.
+    FalarNoCanal { chat: String, canal: String, texto: String, resposta: Sender<Resposta> },
 }
 
 impl AcaoGuardada {
     fn recusar(self, motivo: &str) {
-        match self {
-            AcaoGuardada::Navegador { resposta, .. } => {
-                let _ = resposta.try_send(Resposta::erro(format!("O usuário não permitiu: {motivo}")));
-            }
-        }
+        let (AcaoGuardada::Navegador { resposta, .. } | AcaoGuardada::PedirAoBot { resposta, .. } | AcaoGuardada::FalarNoCanal { resposta, .. }) = self;
+        let _ = resposta.try_send(Resposta::erro(format!("O usuário não permitiu: {motivo}")));
     }
 }
 
@@ -78,7 +79,7 @@ impl Motor {
         if precisa {
             self.pedir_licenca(chat, &nome, entrada, acao, cx);
         } else {
-            self.fazer(acao);
+            self.fazer(acao, cx);
         }
     }
 
@@ -98,7 +99,7 @@ impl Motor {
             let decisao = respondido.recv().await.ok().and_then(|r| serde_json::from_str::<Value>(&r.texto).ok());
             let _ = motor.update(cx, |m, cx| {
                 match decisao {
-                    Some(d) if d["behavior"] == "allow" => m.fazer(acao.permitida()),
+                    Some(d) if d["behavior"] == "allow" => m.fazer(acao.permitida(), cx),
                     Some(d) => acao.recusar(d["message"].as_str().unwrap_or("sem explicação")),
                     None => acao.recusar("o pedido foi cancelado"),
                 }
@@ -110,8 +111,22 @@ impl Motor {
     }
 
     /// Roda a ação (já permitida, ou que não precisava perguntar).
-    fn fazer(&mut self, acao: AcaoGuardada) {
+    fn fazer(&mut self, acao: AcaoGuardada, cx: &mut Context<Self>) {
         match acao {
+            AcaoGuardada::PedirAoBot { chat, bot, pedido, resposta } => {
+                let feito = match self.chat_mut(&chat).map(Chat::copia_sem_itens) {
+                    Some(chat) => self.pedir_ao_bot(&chat, &bot, pedido, cx),
+                    None => Resposta::erro("O chat que pediu não existe mais."),
+                };
+                let _ = resposta.try_send(feito);
+            }
+            AcaoGuardada::FalarNoCanal { chat, canal, texto, resposta } => {
+                let feito = match self.chat_mut(&chat).map(Chat::copia_sem_itens) {
+                    Some(chat) => self.falar_no_canal_de_um_chat(&chat, &canal, texto, cx),
+                    None => Resposta::erro("O chat que pediu não existe mais."),
+                };
+                let _ = resposta.try_send(feito);
+            }
             AcaoGuardada::Navegador { ferramenta, argumentos, liberados, resposta, .. } => {
                 let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
                     let _ = resposta.try_send(match resultado {
@@ -136,6 +151,7 @@ impl AcaoGuardada {
                 });
                 AcaoGuardada::Navegador { ferramenta, argumentos, site, liberados, resposta }
             }
+            outra => outra,
         }
     }
 }

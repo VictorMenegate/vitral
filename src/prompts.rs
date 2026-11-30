@@ -79,7 +79,10 @@ pub fn do_bot(nome: &str, instrucoes: &str, colegas: &str) -> String {
     if !colegas.is_empty() {
         texto.push_str("\n\nOs outros bots do time:\n");
         texto.push_str(colegas);
-        texto.push_str("\nPara passar a um deles o que é do papel dele, use pedir_ao_bot: a resposta volta como uma mensagem [de: resposta de …].");
+        texto.push_str(
+            "\nPara passar a um deles o que é do papel dele, use pedir_ao_bot e encerre o turno com uma linha: a resposta dele volta \
+como uma mensagem [de: resposta de …], e é a sua resposta DESSE turno que segue para quem pediu a você.",
+        );
     }
     texto.push_str(
         "\n\nComo o trabalho chega: [de: pedido de …] é um pedido de outro chat, e a sua resposta final volta sozinha para \
@@ -91,8 +94,8 @@ ferramenta: termine o turno com ela.",
 }
 
 /// O que os outros chats recebem quando há um time: que ele existe e como pedir a um bot.
-pub fn do_time(bots: &str) -> String {
-    format!("O usuário montou um time de bots no Vitral:\n{bots}\nSe ele pedir, pedir_ao_bot passa um pedido a um deles (a resposta volta como uma mensagem [de: resposta de …]).")
+pub fn do_time(nomes: &str) -> String {
+    format!("O usuário montou um time de bots no Vitral: {nomes}. Se ele pedir, pedir_ao_bot passa um pedido a um deles (listar_bots diz o que cada um faz; a resposta volta como uma mensagem [de: resposta de …]).")
 }
 
 /// "Nenhuma", ou o começo do texto entre aspas e o tamanho: o que a linha das Configurações diz.

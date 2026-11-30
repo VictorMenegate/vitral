@@ -59,6 +59,9 @@ pub(super) struct TelaDoTime {
     janela: WeakEntity<Janela>,
     escolha: Option<Escolha>,
     campos: Campos,
+    /// O foco da tela em si (fora de qualquer campo): com ele o Esc volta às conversas; com o foco
+    /// num campo, o Esc só sai do campo.
+    foco: FocusHandle,
     _assinaturas: Vec<Subscription>,
 }
 
@@ -104,8 +107,9 @@ impl TelaDoTime {
             let time = motor.read(cx).time();
             time.bots.first().map(|b| Escolha::Bot(b.id.clone()))
         };
-        let mut tela = TelaDoTime { motor, janela, escolha: None, campos: Campos::Nada, _assinaturas: vec![ao_mudar] };
+        let mut tela = TelaDoTime { motor, janela, escolha: None, campos: Campos::Nada, foco: cx.focus_handle(), _assinaturas: vec![ao_mudar] };
         tela.escolher(primeiro, window, cx);
+        window.focus(&tela.foco, cx);
         tela
     }
 
@@ -197,15 +201,10 @@ impl TelaDoTime {
                     self.ligar(&nome, window, cx, move |m, t, cx| m.mudar_fluxo(&a, |x| x.nome = t, cx));
                     let b = id.clone();
                     self.ligar(&hora, window, cx, move |m, t, cx| {
-                        if let Some((hora, minuto)) = Horario::ler(&t) {
-                            m.mudar_fluxo(
-                                &b,
-                                |x| {
-                                    let dias = x.horario.as_ref().map(|h| h.dias.clone()).unwrap_or_default();
-                                    x.horario = Some(Horario { hora, minuto, dias });
-                                },
-                                cx,
-                            );
+                        // Só a hora escrita por inteiro vale: "1" a caminho de "14:30" não é 01:00.
+                        if let Some((hora, minuto)) = Horario::ler_inteira(&t) {
+                            let (com_hora, dias) = m.time().fluxo(&b).map(|f| (f.com_hora, f.horario.as_ref().map(|h| h.dias.clone()).unwrap_or_default())).unwrap_or_default();
+                            m.marcar_hora_do_fluxo(&b, com_hora, Horario { hora, minuto, dias }, cx);
                         }
                     });
                     let mut pedidos = Vec::new();
@@ -367,7 +366,7 @@ impl TelaDoTime {
     }
 
     /// A escolha do agente: os que o Vitral conhece (e, na reserva, "Sem reserva").
-    fn escolha_de_agente(&self, id: &'static str, atual: Option<Agente>, sem: Option<SharedString>, escolher: impl Fn(Option<Agente>, &mut App) + 'static, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn escolha_de_agente(&self, id: &'static str, atual: Option<Agente>, sem: Option<SharedString>, escolher: impl Fn(Option<Agente>, &mut Window, &mut App) + 'static, window: &Window, cx: &Context<Self>) -> AnyElement {
         let mut opcoes: Vec<Opcao> = sem.into_iter().map(|nome| Opcao::new("", nome)).collect();
         opcoes.extend(Agente::TODOS.iter().enumerate().map(|(n, a)| Opcao::new((n + 1).to_string(), a.nome())));
         let valor = atual.and_then(|a| Agente::TODOS.iter().position(|x| *x == a)).map(|n| (n + 1).to_string()).unwrap_or_default();
@@ -377,9 +376,9 @@ impl TelaDoTime {
             opcoes,
             &valor,
             &valor,
-            move |valor, _, cx| {
+            move |valor, window, cx| {
                 let agente = valor.parse::<usize>().ok().and_then(|n| Agente::TODOS.get(n.wrapping_sub(1)).copied());
-                escolher(agente, cx);
+                escolher(agente, window, cx);
             },
             window,
             cx,
@@ -396,7 +395,7 @@ impl TelaDoTime {
             "agente-do-bot",
             Some(bot.agente),
             None,
-            move |agente, cx| {
+            move |agente, _, cx| {
                 if let Some(agente) = agente {
                     motor_a.update(cx, |m, cx| m.mudar_bot(&id_a, |b| b.agente = agente, cx));
                 }
@@ -404,12 +403,12 @@ impl TelaDoTime {
             window,
             cx,
         );
-        let (motor_r, id_r) = (self.motor.clone(), id.clone());
+        let (motor_r, id_r, vista) = (self.motor.clone(), id.clone(), cx.entity().downgrade());
         let agente_reserva = self.escolha_de_agente(
             "reserva-do-bot",
             bot.reserva.as_ref().map(|r| r.agente),
             Some(tr!("Sem reserva")),
-            move |agente, cx| {
+            move |agente, window, cx| {
                 motor_r.update(cx, |m, cx| {
                     m.mudar_bot(
                         &id_r,
@@ -419,6 +418,9 @@ impl TelaDoTime {
                         cx,
                     )
                 });
+                // O campo do modelo da reserva nasce (ou some) com ela: os campos são refeitos, para
+                // ele não mostrar o texto de uma reserva de antes.
+                let _ = vista.update(cx, |tela, cx| tela.escolher(tela.escolha.clone(), window, cx));
             },
             window,
             cx,
@@ -479,6 +481,7 @@ impl TelaDoTime {
                     .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Modelo"))).child(div().w(r(200.)).child(Input::new(modelo).small())))
                     .child(h_flex().gap(esp::E8).child(Self::rotulo(tr!("Pasta"))).child(pasta)),
             )
+            .children(bot.chat.is_some().then(|| Self::dica(tr!("O agente e o modelo novos valem no próximo turno do bot. Mudar a pasta abre um chat novo para ele."))))
             .child(
                 v_flex()
                     .gap(esp::E4)
@@ -490,7 +493,17 @@ impl TelaDoTime {
                             .child(agente_reserva)
                             .children(bot.reserva.is_some().then(|| div().w(r(200.)).child(Input::new(reserva).small()))),
                     )
-                    .child(Self::dica(tr!("Quando o plano do agente bate o limite, o bot passa para a reserva e repete o turno."))),
+                    .child(Self::dica(tr!("Quando o plano do agente bate o limite, o bot passa para a reserva e repete o turno.")))
+                    .children(bot.na_reserva_desde.map(|desde| {
+                        let (motor, alvo) = (self.motor.clone(), bot.id.clone());
+                        h_flex()
+                            .gap(esp::E8)
+                            .child(div().metadado().text_color(Cores::espera()).child(tr!("Na reserva desde {hora}. Volta sozinho em 5 h.", hora = hora_local(desde))))
+                            .child(
+                                botao_fantasma("voltar-da-reserva", None, tr!("Voltar agora"), TamanhoBotao::Linha, window, cx)
+                                    .on_click(move |_, _, cx| motor.update(cx, |m, cx| m.voltar_da_reserva(&alvo, cx))),
+                            )
+                    })),
             )
             .child(
                 v_flex()
@@ -631,16 +644,9 @@ impl TelaDoTime {
         let (motor_h, id_h) = (self.motor.clone(), id.clone());
         let escolha_da_hora = ControleSegmentado::new("hora-do-fluxo", [Segmento::new(tr!("Sem hora")), Segmento::new(tr!("Todo dia")), Segmento::new(tr!("Dias úteis"))], quando, move |n, _, cx| {
             motor_h.update(cx, |m, cx| {
-                m.mudar_fluxo(
-                    &id_h,
-                    |f| {
-                        f.com_hora = n > 0;
-                        let mut horario = f.horario.clone().unwrap_or(Horario { hora: 8, minuto: 0, dias: Vec::new() });
-                        horario.dias = if n == 2 { vec![0, 1, 2, 3, 4] } else { Vec::new() };
-                        f.horario = Some(horario);
-                    },
-                    cx,
-                )
+                let mut horario = m.time().fluxo(&id_h).and_then(|f| f.horario.clone()).unwrap_or(Horario { hora: 8, minuto: 0, dias: Vec::new() });
+                horario.dias = if n == 2 { vec![0, 1, 2, 3, 4] } else { Vec::new() };
+                m.marcar_hora_do_fluxo(&id_h, n > 0, horario, cx);
             });
         })
         .with_size(Size::Small);
@@ -657,7 +663,12 @@ impl TelaDoTime {
                 let atual = if m.time().bot(&etapa.bot).is_some() { etapa.bot.clone() } else { String::new() };
                 let (motor_b, id_b) = (self.motor.clone(), id.clone());
                 let chave: SharedString = format!("bot-da-etapa-{n}").into();
-                let bot = menu_escolha(
+                // Com a passada andando, o bot de cada etapa não troca: a etapa em curso é fechada
+                // pelo chat do bot dela, e trocá-lo no meio deixava o fluxo preso.
+                let bot = if viva {
+                    div().flex_none().rotulo().text_color(Cores::tenue()).child(m.time().bot(&etapa.bot).map(|b| b.nome.clone()).unwrap_or_default()).into_any_element()
+                } else {
+                    menu_escolha(
                     chave,
                     Anchor::TopLeft,
                     opcoes,
@@ -678,7 +689,8 @@ impl TelaDoTime {
                     },
                     window,
                     cx,
-                );
+                )
+                };
                 let (motor_a, id_a) = (self.motor.clone(), id.clone());
                 let chave_a: SharedString = format!("aprovar-da-etapa-{n}").into();
                 let aprovar = ControleSegmentado::new(chave_a, [Segmento::new(tr!("Segue direto")), Segmento::new(tr!("Espera você"))], usize::from(etapa.aprovar), move |qual, _, cx| {
@@ -775,7 +787,19 @@ impl TelaDoTime {
                             .child(escolha_da_hora)
                             .children(fluxo.com_hora.then(|| div().w(r(88.)).child(Input::new(hora).small()))),
                     )
-                    .child(Self::dica(tr!("Uma vez por dia, na hora do computador. Com o Vitral fechado na hora, roda ao abrir no mesmo dia."))),
+                    .child(Self::dica(match fluxo.horario.as_ref().filter(|_| fluxo.com_hora) {
+                        Some(horario) => {
+                            use chrono::{Datelike as _};
+                            let local = crate::modelo::no_fuso_local(crate::modelo::agora() as i64);
+                            let hoje = (local.year(), local.ordinal());
+                            match horario.dias_ate_rodar(local.weekday().num_days_from_monday() as u8, fluxo.dia_da_ultima == Some(hoje)) {
+                                0 => tr!("Roda hoje às {hora}. Com o Vitral fechado na hora, roda ao abrir.", hora = horario.escrito()),
+                                1 => tr!("Roda amanhã às {hora}.", hora = horario.escrito()),
+                                dias => tr!("Roda em {dias} dias, às {hora}.", dias = dias, hora = horario.escrito()),
+                            }
+                        }
+                        None => tr!("Uma vez por dia, na hora do computador. Com o Vitral fechado na hora, roda ao abrir no mesmo dia."),
+                    })),
             )
             .children(etapas)
             .children((!viva).then(|| {
@@ -828,13 +852,20 @@ impl Render for TelaDoTime {
             .items_start()
             .child(self.lista(m, window, cx))
             .child(div().id("detalhe-do-time").flex_1().min_w_0().h_full().overflow_y_scroll().p(esp::E24).child(detalhe));
-        // O Esc volta às conversas; trocar de vista sobe de leve, como as Ideias.
+        // O Esc volta às conversas, mas só com o foco na tela: com o foco num campo (uma fala pela
+        // metade no canal, as instruções de um bot), o primeiro Esc só sai do campo. Trocar de
+        // vista sobe de leve, como as Ideias.
         div()
             .size_full()
+            .track_focus(&self.foco)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.fechar(window, cx);
+                    if this.foco.is_focused(window) {
+                        this.fechar(window, cx);
+                    } else {
+                        window.focus(&this.foco, cx);
+                    }
                 }
             }))
             .child(super::movimento::subir(div().size_full().child(tela), "time-entra", super::movimento::De::Baixo))

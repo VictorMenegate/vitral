@@ -276,7 +276,8 @@ fn definicao(nome: &str) -> Option<Value> {
         "pedir_ao_bot" => ferramenta(
             "pedir_ao_bot",
             "Passa um pedido a um bot do time (o nome de listar_bots). Ele trabalha no chat dele, e a resposta final \
-             dele chega para você como uma mensagem nova. Use quando a tarefa é do papel de outro bot.",
+             dele chega para você como uma mensagem nova: encerre o turno depois de pedir, e responda a quem pediu a \
+             você no turno em que ela chegar. Use quando a tarefa é do papel de outro bot.",
             json!({
                 "bot": { "type": "string", "description": "nome do bot" },
                 "pedido": { "type": "string", "description": "o pedido completo, com todo o contexto (o bot não vê esta conversa)" },
