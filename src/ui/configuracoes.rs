@@ -773,6 +773,14 @@ impl Configuracoes {
                     .when(falhou, |d| d.text_color(Cores::ambar()))
                     .child(t.clone())
             }));
+        // Sem o Claude Code, a linha diz isso e o botão instala (como nas páginas do Codex e do
+        // Gemini); o Atualizar respondia "não deu para abrir o claude" (dono, 01/12/2026).
+        if motor.versao_claude.is_none() && !crate::modelo::Agente::Claude.instalado() {
+            let instalar = botao_cfg("cfg-claude-instalar", tr!("Instalar"), window, cx).on_click(|_, _, _| super::uso_plano::instalar(crate::modelo::Agente::Claude));
+            let opcao = LinhaDeOpcao::new("cfg-claude", tr!("Versão")).descricao(div().child(tr!("Não está instalado")));
+            let opcao = if estreito { opcao.campo(instalar) } else { opcao.controle(instalar) };
+            return GrupoDeOpcoes::new(Some(tr!("Claude Code").into())).linha(opcao);
+        }
         let motor_e = self.motor.clone();
         let botao = botao_cfg("cfg-claude-atualizar", tr!("Atualizar"), window, cx)
         // Na caixa escura dos outros controles: solto, parecia texto (revisão de design, 23/11/2026).

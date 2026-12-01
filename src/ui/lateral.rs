@@ -1866,7 +1866,7 @@ impl Janela {
             )
         } else {
             EstadoVazio::new(Lucide::MessagesSquare, tr!("Nenhum chat ainda"))
-                .texto(tr!("Cada chat trabalha direto numa pasta, como o Claude Code."))
+                .texto(tr!("Cada chat trabalha direto numa pasta, como num terminal."))
                 .acao(
                     botao_primario("vazio-nova", None, tr!("Novo chat"), TamanhoBotao::Controle, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| this.novo_chat_direto(window, cx))),

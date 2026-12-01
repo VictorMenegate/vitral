@@ -357,20 +357,52 @@ impl Agente {
         !matches!(self, Agente::Claude | Agente::Codex)
     }
 
-    /// Os agentes que dá para escolher neste computador: o Claude sempre, e os outros instalados.
+    /// Os agentes que dá para escolher neste computador: os instalados. Sem nenhum, o Claude (o
+    /// chat dele avisa que falta e deixa a mensagem na fila).
     pub fn instalados() -> Vec<Agente> {
-        Agente::TODOS.into_iter().filter(|a| a.instalado()).collect()
+        let instalados: Vec<Agente> = Agente::TODOS.into_iter().filter(|a| a.instalado()).collect();
+        if instalados.is_empty() { vec![Agente::Claude] } else { instalados }
     }
 
-    /// O programa deste agente está instalado (o Claude Code o Vitral não confere aqui).
+    /// O agente para um chat ou bot novo: o `preferido`, se está instalado; senão o primeiro
+    /// instalado (quem só tem o Codex não cai no Claude, dono, 01/12/2026: "um amigo testou e deu
+    /// erro de Claude Code bem no começo").
+    pub fn para_novo(preferido: Agente) -> Agente {
+        if preferido.instalado() {
+            return preferido;
+        }
+        Agente::TODOS.into_iter().find(|a| a.instalado()).unwrap_or(preferido)
+    }
+
+    /// O programa deste agente está instalado. O Claude Code era dado como sempre instalado, e
+    /// quem não o tinha recebia o erro dele no primeiro chat; agora conta como os outros.
     pub fn instalado(self) -> bool {
         match self {
-            Agente::Claude => true,
+            Agente::Claude => claude_instalado(),
             Agente::Codex => crate::agente_codex::instalado(),
             Agente::Gemini => crate::agente_gemini::instalado(),
             outro => crate::agente_acp::perfil(outro).is_some_and(crate::agente_acp::PerfilAcp::instalado),
         }
     }
+}
+
+/// O Claude Code está no PATH ou num dos lugares do instalador oficial. A resposta vale 3 s: a
+/// conta corre o PATH, e as telas perguntam a cada desenho (o Instalar das boas-vindas a vê mudar
+/// logo depois). Nos testes, o Claude conta como instalado, como antes.
+fn claude_instalado() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    static GUARDADA: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut guardada = GUARDADA.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((quando, sim)) = *guardada
+        && quando.elapsed() < std::time::Duration::from_secs(3)
+    {
+        return sim;
+    }
+    let sim = crate::claude::binario_claude().is_absolute();
+    *guardada = Some((std::time::Instant::now(), sim));
+    sim
 }
 
 /// O outro agente de um chat com o Claude e o Codex juntos. Os dois trabalham na mesma pasta, um

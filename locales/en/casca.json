@@ -612,5 +612,12 @@
  "Aprovação": "Approval",
  "Espera você aprovar antes da etapa {n}.": "Waits for your approval before step {n}.",
  "Rodam juntas": "Run together",
- "Adicionar etapa": "Add step"
+ "Adicionar etapa": "Add step",
+ "Nenhuma IA instalada. Instale uma em Configurações, Agentes.": "No AI installed. Install one in Settings, Agents.",
+ "Falta o git: o Vitral mostra o estado dos repositórios com ele. Instale pelo gerenciador de pacotes do sistema e abra o Vitral de novo.": "Git is missing: Vitral shows the state of your repositories with it. Install it with your system's package manager and open Vitral again.",
+ "Falta o Git para Windows: as IAs usam o Git Bash dele para rodar comandos. Instale pelo git-scm.com (ou, no PowerShell, winget install Git.Git) e abra o Vitral de novo.": "Git for Windows is missing: the AIs use its Git Bash to run commands. Install it from git-scm.com (or, in PowerShell, winget install Git.Git) and open Vitral again.",
+ "Não está instalado": "Not installed",
+ "Só com o Claude Code instalado": "Only with Claude Code installed",
+ "Cada chat trabalha direto numa pasta do seu computador, como num terminal. Sem pasta, ele ganha uma vazia só dele.": "Each chat works directly in a folder on your computer, as in a terminal. Without a folder, it gets an empty one of its own.",
+ "Cada chat trabalha direto numa pasta, como num terminal.": "Each chat works right in a folder, as in a terminal."
 }

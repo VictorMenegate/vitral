@@ -219,7 +219,7 @@ fn estado_da_passada(passada: &Passada) -> (SharedString, Hsla) {
 }
 
 /// Para onde o rosto do bot olha: para o trabalho quando trabalha, para você quando espera.
-fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
+pub(super) fn olhar_do_bot(bot: &Bot, m: &Motor) -> Olhar {
     match bot.chat.as_deref().map(|c| m.execucao(c)) {
         Some(Execucao::Rodando { .. }) => Olhar::Trabalhando,
         Some(Execucao::EsperandoVoce) => Olhar::EsperandoVoce,
@@ -295,7 +295,7 @@ impl TelaDoTime {
         let ao_mudar = cx.observe(&motor, |_, _, cx| cx.notify());
         // Nas Configurações, sem bot pedido, o primeiro já vem escolhido.
         let escolha = escolha.or_else(|| (modo == Modo::Configurar).then(|| motor.read(cx).time().bots.first().map(|b| Escolha::Bot(b.id.clone()))).flatten());
-        let agente = motor.read(cx).config.agente_padrao;
+        let agente = Agente::para_novo(motor.read(cx).config.agente_padrao);
         let novo = NovoBot { cor: None, agente, modelo: None, semente: crate::modelo::novo_id(), partida: None };
         let mut tela = TelaDoTime {
             motor,

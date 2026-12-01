@@ -111,14 +111,15 @@ fn no_path(nome: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|pasta| pasta.join(&nome)).find(|p| p.is_file())
 }
 
-/// O que falta instalar para o Vitral funcionar (o git, o Claude Code e, no Windows, o Git Bash) e
-/// as pastas de chat no OneDrive, como avisos na janela.
-pub fn avisos_de_instalacao(pastas: &[PathBuf]) -> Vec<String> {
+/// O que falta instalar para o Vitral funcionar (o git, uma IA e, no Windows, o Git Bash) e as
+/// pastas de chat no OneDrive, como avisos na janela. `primeira_vez`: a tela de boas-vindas está
+/// abrindo, e o passo das IAs dela já oferece instalar; o aviso de IA fica para depois.
+pub fn avisos_de_instalacao(pastas: &[PathBuf], primeira_vez: bool) -> Vec<String> {
     let mut avisos = Vec::new();
     let git = no_path("git").is_some();
     if !git {
         avisos.push(if cfg!(windows) {
-            "Falta o Git para Windows: o Claude Code usa o Git Bash dele para rodar comandos. Instale pelo \
+            "Falta o Git para Windows: as IAs usam o Git Bash dele para rodar comandos. Instale pelo \
              git-scm.com (ou, no PowerShell, winget install Git.Git) e abra o Vitral de novo."
                 .to_string()
         } else {
@@ -133,15 +134,13 @@ pub fn avisos_de_instalacao(pastas: &[PathBuf]) -> Vec<String> {
                 .to_string(),
         );
     }
-    if !crate::claude::binario_claude().is_absolute() {
-        avisos.push(if cfg!(windows) {
-            "Falta o Claude Code: no PowerShell, rode irm https://claude.ai/install.ps1 | iex e abra o Vitral de novo."
-                .to_string()
-        } else {
-            "Falta o Claude Code: no terminal, rode curl -fsSL https://claude.ai/install.sh | bash e abra o Vitral de \
-             novo."
-                .to_string()
-        });
+    // Só sem IA nenhuma: quem usa o Codex ou o Gemini não precisa do Claude Code (dono,
+    // 01/12/2026: um amigo sem o Claude Code viu "Falta o Claude Code" logo ao abrir).
+    if !primeira_vez && !crate::modelo::Agente::TODOS.into_iter().any(crate::modelo::Agente::instalado) {
+        avisos.push(
+            "Nenhuma IA instalada. Instale uma em Configurações, Agentes."
+                .to_string(),
+        );
     }
     if cfg!(windows) {
         let nuvens: Vec<PathBuf> = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]

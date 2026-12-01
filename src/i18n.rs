@@ -135,6 +135,17 @@ pub fn traduzir(texto: &'static str) -> Cow<'static, str> {
     }
 }
 
+/// Um texto que não nasceu de um `tr!` (os avisos da abertura, montados antes de a língua ser
+/// lida), na língua de agora se a tabela o tem; senão como veio.
+pub fn traduzir_texto(texto: &str) -> String {
+    let tabela = match lingua() {
+        Lingua::Portugues => return texto.to_string(),
+        Lingua::Ingles => &*INGLES,
+        Lingua::Espanhol => &*ESPANHOL,
+    };
+    tabela.get(texto).cloned().unwrap_or_else(|| texto.to_string())
+}
+
 /// O texto com os `{nome}` trocados pelos valores (o `tr!` com argumentos).
 pub fn traduzir_com(texto: &'static str, valores: &[(&str, String)]) -> String {
     let mut saida = traduzir(texto).into_owned();

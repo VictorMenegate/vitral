@@ -45,8 +45,8 @@ pub(super) struct BoasVindas {
     pasta: Option<PathBuf>,
     modo: usize,
     modelo: usize,
-    /// Quem responde nos chats novos: o índice em `Agente::instalados()` (0 é o Claude; a escolha
-    /// só aparece com outro agente instalado).
+    /// Quem responde nos chats novos: o índice em `Agente::instalados()` (0 é o primeiro instalado;
+    /// a escolha só aparece com mais de um).
     agente: usize,
     importar: bool,
     /// A revisão automática do turno pelo outro agente (`Config.revisar_edicoes`).
@@ -408,8 +408,8 @@ impl Janela {
     }
 
     /// Passo 3: as IAs. Cada uma com a marca, se já está instalada e, quando falta, o Instalar (o
-    /// instalador oficial no terminal). Nenhuma é obrigatória aqui: sem o Claude Code, o chat avisa
-    /// e oferece o mesmo botão.
+    /// instalador oficial no terminal). Basta uma: os chats e os bots novos nascem na primeira
+    /// instalada (`Agente::para_novo`), e o chat de uma que falta guarda a mensagem na fila.
     fn passo_das_ias(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let versao_claude = self.motor.as_ref().and_then(|m| m.read(cx).versao_claude);
         let linhas = crate::modelo::Agente::TODOS.into_iter().enumerate().map(|(i, agente)| {
@@ -753,6 +753,7 @@ impl Janela {
         let modelos: Vec<usize> = MODELOS.iter().enumerate().filter(|(_, (v, _))| matches!(*v, "opus" | "sonnet" | "haiku")).map(|(i, _)| i).collect();
         let modelo = modelos.iter().position(|i| *i == tela.modelo).unwrap_or(0);
         let importar = tela.importar;
+        let com_claude = crate::modelo::Agente::Claude.instalado();
         v_flex()
             .gap(esp::E16)
             .child(preferencia(
@@ -773,7 +774,9 @@ impl Janela {
                     Some(tr!("Cada chat pode trocar.").to_string()),
                 ))
             })
-            .child(preferencia(
+            // O modelo do Claude só para quem tem o Claude Code (quem só usa o Codex ou o Gemini não
+            // tem o que escolher aqui).
+            .when(com_claude, |s| s.child(preferencia(
                 tr!("Modelo do Claude"),
                 segmentado(
                     "bv-modelo",
@@ -795,16 +798,18 @@ impl Janela {
                 )
                 .into_any_element(),
                 None,
-            ))
+            )))
             // As chaves que valem para todos os chats, num cartão só (26/11/2026, dono: "coloca mais
             // configurações importantes na parte de início").
             .child(
                 v_flex()
                     .rounded(raio::CARTAO)
                     .bg(Cores::cartao_elevado())
-                    .child(Self::linha_de_chave(&janela, "bv-importar", tr!("Trazer as conversas que já existem"), tr!("Do Claude Code, nesta pasta."), importar, |t, v| t.importar = v))
-                    .child(Self::linha_de_chave(&janela, "bv-revisar", tr!("Revisão automática"), tr!("O outro agente confere o que mudou, só lendo."), tela.revisar, |t, v| t.revisar = v))
-                    .child(Self::linha_de_chave(&janela, "bv-sugerir", tr!("Sugerir a próxima mensagem"), tr!("Aparece apagada na caixa; o Tab aceita."), tela.sugerir, |t, v| t.sugerir = v))
+                    // Trazer as conversas e a sugestão são do Claude Code, e a revisão pede outro
+                    // agente: sem eles, as chaves não aparecem (dono, 01/12/2026).
+                    .when(com_claude, |s| s.child(Self::linha_de_chave(&janela, "bv-importar", tr!("Trazer as conversas que já existem"), tr!("Do Claude Code, nesta pasta."), importar, |t, v| t.importar = v)))
+                    .when(agentes.len() > 1, |s| s.child(Self::linha_de_chave(&janela, "bv-revisar", tr!("Revisão automática"), tr!("O outro agente confere o que mudou, só lendo."), tela.revisar, |t, v| t.revisar = v)))
+                    .when(com_claude, |s| s.child(Self::linha_de_chave(&janela, "bv-sugerir", tr!("Sugerir a próxima mensagem"), tr!("Aparece apagada na caixa; o Tab aceita."), tela.sugerir, |t, v| t.sugerir = v)))
                     .child(Self::linha_de_chave(&janela, "bv-avisos", tr!("Avisar quando um chat precisa de você"), tr!("Um aviso no canto, dentro do app."), tela.avisos, |t, v| t.avisos = v)),
             )
     }

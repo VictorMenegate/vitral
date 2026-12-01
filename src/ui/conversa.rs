@@ -1257,7 +1257,11 @@ impl Janela {
                     .borda(sinal_do_chat(motor, outro), format!("borda-aba-{painel_id}-{id}"))
                     // Sem lugar para 4 letras, só o estado num quadrado; o título vai na dica.
                     .quadrada(icone);
-                if icone {
+                // O chat de um bot leva o rosto dele (que já mostra se trabalha ou espera você), como
+                // no OpenBot (dono, 01/12/2026: "quando é bot tinha que ter o ícone do bot lá em cima").
+                if let Some(rosto) = rosto_na_aba(motor, outro) {
+                    aba = aba.simbolo(Simbolo::Elemento(rosto));
+                } else if icone {
                     aba = aba.simbolo(Simbolo::Elemento(icone_de_estado(sinal_do_chat(motor, outro), 16.).vivo(format!("aba-{painel_id}-{id}")).into_any_element()));
                 }
                 // O lápis do rascunho, com o começo dele na dica (rodada de uso, item 1.4).
@@ -1377,8 +1381,12 @@ impl Janela {
         // O número do painel liga a aba à linha do chat na lista: com a lista recolhida não há a
         // que ligar, e ele sai (dono, 13/11/2026).
         let numerada = varios && self.lista;
-        // Sem ícone: o estado do chat vai no contorno da aba (dono, 18/11/2026).
+        // Sem ícone: o estado do chat vai no contorno da aba (dono, 18/11/2026). O chat de um bot
+        // leva o rosto dele (01/12/2026).
         aba = aba.borda(sinal_do_chat(motor, chat), format!("borda-aba-{painel_id}-{}", chat.id));
+        if let Some(rosto) = rosto_na_aba(motor, chat) {
+            aba = aba.simbolo(Simbolo::Elemento(rosto));
+        }
         if numerada {
             aba = aba.numero(ix + 1, ativo).numero_oculto(!self.numeros_a_vista(cx));
         }
@@ -1786,7 +1794,7 @@ impl Janela {
 
     fn sem_conversa(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let vazio = EstadoVazio::new(Lucide::MessageSquarePlus, tr!("Comece um chat"))
-            .texto(tr!("Cada chat trabalha direto numa pasta do seu computador, como o Claude Code. Sem pasta, ele ganha uma vazia só dele."))
+            .texto(tr!("Cada chat trabalha direto numa pasta do seu computador, como num terminal. Sem pasta, ele ganha uma vazia só dele."))
             .acao(
                 botao_primario("comecar", Some(Lucide::Plus.into()), tr!("Novo chat"), TamanhoBotao::Controle, window, cx)
                     .tooltip_with_action(tr!("Novo chat"), &NovaConversa, None)
@@ -1924,3 +1932,8 @@ mod testes {
     }
 }
 
+/// O rosto do bot dono de um chat, no tamanho do símbolo da aba (`None`: o chat não é de bot).
+fn rosto_na_aba(motor: &Motor, chat: &Chat) -> Option<AnyElement> {
+    let bot = motor.bot_do_chat(chat)?;
+    Some(super::componentes::rosto::rosto(bot, 18., super::bots::olhar_do_bot(bot, motor)).into_any_element())
+}

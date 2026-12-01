@@ -541,9 +541,10 @@ fn com_abas_de_agente(chat: &Chat) -> bool {
     abas_de_agente(chat).len() > 1
 }
 
-/// As abas do seletor: o Claude sempre, e os outros instalados (ou o do chat).
+/// As abas do seletor: os agentes instalados e o do chat. Era o Claude sempre, e quem não o tinha
+/// podia escolhê-lo e cair no erro dele.
 fn abas_de_agente(chat: &Chat) -> Vec<Agente> {
-    Agente::TODOS.into_iter().filter(|a| *a == Agente::Claude || *a == chat.agente || a.instalado()).collect()
+    Agente::TODOS.into_iter().filter(|a| *a == chat.agente || a.instalado()).collect()
 }
 
 /// As chaves das linhas que abrem outras no lugar: escolher uma não muda modelo nem conta.

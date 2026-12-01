@@ -102,11 +102,12 @@ impl Bot {
 
     /// Para qual reserva o bot passa quando o plano de onde ele está (`agente` e `modelo` do
     /// chat) bate o limite: no agente dele, a primeira; já numa reserva, a seguinte da lista. Uma
-    /// reserva igual ao que acabou de bater o limite é pulada. `None`: acabaram.
+    /// reserva igual ao que acabou de bater o limite é pulada, e a de um agente que não está
+    /// instalado também. `None`: acabaram.
     pub fn proxima_reserva(&self, agente: Agente, modelo: Option<&str>) -> Option<usize> {
         let igual = |r: &Reserva| r.agente == agente && r.modelo.as_deref() == modelo;
         let depois = if self.na_reserva_desde.is_some() { self.reservas.iter().position(igual).map_or(0, |p| p + 1) } else { 0 };
-        self.reservas.iter().enumerate().skip(depois).find(|(_, r)| !igual(r)).map(|(n, _)| n)
+        self.reservas.iter().enumerate().skip(depois).find(|(_, r)| !igual(r) && r.agente.instalado()).map(|(n, _)| n)
     }
 
     /// Guarda uma lembrança. A repetida não entra de novo; a que não cabe é recusada, com o que

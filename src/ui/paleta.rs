@@ -166,6 +166,9 @@ impl Direto {
         use Direto::*;
         let sem_conversa = || tr!("Abra uma conversa no painel ativo").to_string();
         match self {
+            // Os três só existem no Claude Code: sem ele, a paleta diz por quê (dono, 01/12/2026: quem
+            // não usa o Claude Code recebia erro dele).
+            Importar | Contas | ServidoresMcp if !Agente::Claude.instalado() => Some(tr!("Só com o Claude Code instalado").to_string()),
             NovoChatEmOutraPasta | Importar | PastaDeTrabalho | Contas | ServidoresMcp | MemoriaDaEquipe | PastaDeDados => None,
             ConsultarMemoria => (!m.memoria_ligada).then(|| tr!("Ligue antes a memória da equipe").to_string()),
             Reiniciar => m.versao_pronta.is_none().then(|| tr!("Não há versão nova esperando").to_string()),

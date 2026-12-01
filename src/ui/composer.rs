@@ -748,8 +748,8 @@ fn dica_do_enviar(enter: Enter, reforco: bool) -> SharedString {
         Enter::Fila => tr!("Enviar\nEntra na fila: este turno não recebe mensagem agora"),
         _ if reforco => tr!("Enviar\nO Ultrathink e o Ultracode valem para o turno inteiro: esta espera a vez na fila"),
         Enter::Dirige => tr!("Enviar\nEntra no turno que está rodando, sem pará-lo\nCtrl+Enter manda depois, na fila"),
-        Enter::RespondePedido(1) => tr!("Enviar\nNega o pedido aberto e manda isto ao Claude como resposta\nCtrl+Enter manda depois, na fila"),
-        Enter::RespondePedido(_) => tr!("Enviar\nNega os pedidos abertos e manda isto ao Claude como resposta\nCtrl+Enter manda depois, na fila"),
+        Enter::RespondePedido(1) => tr!("Enviar\nNega o pedido aberto e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"),
+        Enter::RespondePedido(_) => tr!("Enviar\nNega os pedidos abertos e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"),
         Enter::RespondePergunta => tr!("Enviar\nResponde à pergunta com isto, sem escolher opção\nCtrl+Enter manda depois, na fila"),
     }
 }
@@ -2725,11 +2725,11 @@ mod testes_caixa {
     fn a_dica_do_enviar_diz_o_que_o_enter_faz() {
         assert_eq!(
             dica_do_enviar(Enter::RespondePedido(1), false),
-            "Enviar\nNega o pedido aberto e manda isto ao Claude como resposta\nCtrl+Enter manda depois, na fila"
+            "Enviar\nNega o pedido aberto e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"
         );
         assert_eq!(
             dica_do_enviar(Enter::RespondePedido(3), false),
-            "Enviar\nNega os pedidos abertos e manda isto ao Claude como resposta\nCtrl+Enter manda depois, na fila"
+            "Enviar\nNega os pedidos abertos e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"
         );
         assert_eq!(
             dica_do_enviar(Enter::Dirige, false),

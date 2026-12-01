@@ -1782,7 +1782,7 @@ impl Janela {
             if !avisos.is_empty() {
                 cx.on_next_frame(window, move |_, window, cx| {
                     for texto in avisos {
-                        window.push_notification(componentes::aviso(componentes::Tom::Info, texto), cx);
+                        window.push_notification(componentes::aviso(componentes::Tom::Info, crate::i18n::traduzir_texto(&texto)), cx);
                     }
                 });
             }
@@ -1881,8 +1881,9 @@ impl Janela {
         // os avisos da abertura e o que ela pede (o chat de `vitral <pasta>`) vão no primeiro
         // quadro.
         cx.on_next_frame(window, move |this, window, cx| {
+            // Montados antes de a língua ser lida: a tradução sai aqui.
             for texto in avisos {
-                window.push_notification(componentes::aviso(componentes::Tom::Info, texto), cx);
+                window.push_notification(componentes::aviso(componentes::Tom::Info, crate::i18n::traduzir_texto(&texto)), cx);
             }
             for abertura in aberturas {
                 this.aplicar_abertura(abertura, window, cx);

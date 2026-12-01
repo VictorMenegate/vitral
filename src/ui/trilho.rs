@@ -609,6 +609,8 @@ fn item_do_menu(
             )
         }
         NovoChatEmOutraPasta => menu.item(item(tr!("Chat em outra pasta…"), Lucide::FolderOpen, janela, |this, window, cx| this.dialogo_nova_conversa(window, cx))),
+        // Importar é trazer do Claude Code: sem ele, o item não aparece.
+        Importar if !crate::modelo::Agente::Claude.instalado() => menu,
         Importar => menu.item(item(tr!("Importar conversa…"), Lucide::Download, janela, |this, _, cx| {
             if let Some(motor) = this.motor.clone() {
                 motor.update(cx, |m, cx| m.importar_do_claude_code(false, cx));

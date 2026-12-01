@@ -671,8 +671,13 @@ impl Motor {
         })
         .detach();
         // Email e plano da conta principal: o `claude auth status` demora um pouco, por isso o
-        // uso guardado e o do Codex (só arquivos) são lidos à parte, logo abaixo.
+        // uso guardado e o do Codex (só arquivos) são lidos à parte, logo abaixo. Sem o Claude
+        // Code, nem pergunta.
+        let com_claude = Agente::Claude.instalado();
         cx.spawn(async move |motor, cx| {
+            if !com_claude {
+                return;
+            }
             let status = cx.background_spawn(async move { contas::status(None) }).await;
             let _ = motor.update(cx, |m, cx| {
                 if let Ok((email, plano)) = status
@@ -840,7 +845,8 @@ impl Motor {
             let mut pastas: Vec<PathBuf> = motor.chats.iter().filter(|c| !c.arquivado).map(|c| c.cwd.clone()).collect();
             pastas.sort();
             pastas.dedup();
-            motor.avisos_ao_abrir.extend(crate::sistema::avisos_de_instalacao(&pastas));
+            let primeira_vez = motor.config.pasta_de_trabalho.is_none() && motor.chats.is_empty();
+            motor.avisos_ao_abrir.extend(crate::sistema::avisos_de_instalacao(&pastas, primeira_vez));
         }
         // Quais contas têm o login guardado, já na abertura: o anel do Claude não pisca.
         motor.com_login = motor.contas.iter().filter(|c| busca::tem_login(c)).map(|c| c.id.clone()).collect();
@@ -1146,7 +1152,7 @@ impl Motor {
         };
         let mut chat = Chat::novo(id.clone(), "Nova conversa", cwd);
         chat.criado_por = criado_por.to_string();
-        chat.agente = self.config.agente_padrao;
+        chat.agente = Agente::para_novo(self.config.agente_padrao);
         chat.economia = self.config.economia_nos_novos;
         self.chats.push(chat);
         self.salvar();
@@ -3029,6 +3035,9 @@ impl Motor {
     /// Pergunta de novo ao Claude Code quais modelos ele oferece (em segundo plano, cerca de 1 s) e
     /// redesenha se a lista mudou: ao abrir o app e quando a versão dele muda.
     pub fn reler_modelos_do_claude(&self, cx: &mut Context<Self>) {
+        if !Agente::Claude.instalado() {
+            return;
+        }
         // A pergunta roda numa pasta vazia do cache do Vitral, e não na temporária do sistema.
         let pasta = self.dados.cache.join("perguntas");
         cx.spawn(async move |motor, cx| {

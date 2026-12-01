@@ -148,7 +148,7 @@ impl Motor {
     pub fn novo_bot_com_id(&mut self, id: String, cx: &mut Context<Self>) -> String {
         let usados: Vec<&str> = self.time.bots.iter().map(|b| b.nome.as_str()).collect();
         let nome = self.time.nome_livre("Bot", &usados);
-        let bot = Bot { id, nome, agente: self.config.agente_padrao, ..Default::default() };
+        let bot = Bot { id, nome, agente: crate::modelo::Agente::para_novo(self.config.agente_padrao), ..Default::default() };
         let id = bot.id.clone();
         self.time.bots.push(bot);
         self.time_mudou(cx);

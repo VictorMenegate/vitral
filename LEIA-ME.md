@@ -65,7 +65,15 @@ componentes do GPUI Kit.
   (trocar de aba só mostra os modelos do outro; quem responde muda ao escolher um; a aba do Codex tem
   o padrão dele e os modelos do `codex debug models`, relidos a cada abertura, com a descrição em
   português quando a frase do catálogo é reconhecida, `descricao_do_codex`); o padrão dos chats
-  novos é `Config.agente_padrao` (Configurações e boas-vindas). O Codex roda um `codex app-server`
+  novos é `Config.agente_padrao` (Configurações e boas-vindas). **Quem não tem o Claude Code**
+  (dono, 01/12/2026: um amigo sem ele viu "Falta o Claude Code" e erro do Claude logo no começo):
+  o Claude conta como instalado só com o programa achado (`Agente::instalado`, que relê a cada 3 s;
+  era `true` sempre), e o chat e o bot novos nascem no padrão se ele estiver instalado, senão no
+  primeiro instalado (`Agente::para_novo`). O seletor de modelo só mostra as abas das IAs
+  instaladas; a paleta recusa Importar, Contas e Servidores MCP sem o Claude Code; a página dele
+  nas Configurações oferece Instalar; as boas-vindas só mostram o modelo do Claude, trazer as
+  conversas e a sugestão com ele, e a revisão com duas IAs. O aviso da abertura só aparece sem IA
+  nenhuma, e nunca nas boas-vindas, que já têm o passo das IAs. O Codex roda um `codex app-server`
   por turno, com o protocolo JSON-RPC (`src/agente_codex/servidor.rs`): `thread/start` ou
   `thread/resume`, `turn/start`, `turn/steer` para mensagens durante o trabalho e `turn/interrupt`.
   A confirmação do steer tira a mensagem das pendentes; uma recusa devolve só ela à fila. O fim
