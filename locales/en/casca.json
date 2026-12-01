@@ -619,5 +619,10 @@
  "Não está instalado": "Not installed",
  "Só com o Claude Code instalado": "Only with Claude Code installed",
  "Cada chat trabalha direto numa pasta do seu computador, como num terminal. Sem pasta, ele ganha uma vazia só dele.": "Each chat works directly in a folder on your computer, as in a terminal. Without a folder, it gets an empty one of its own.",
- "Cada chat trabalha direto numa pasta, como num terminal.": "Each chat works right in a folder, as in a terminal."
+ "Cada chat trabalha direto numa pasta, como num terminal.": "Each chat works right in a folder, as in a terminal.",
+ "Abrir no navegador": "Open in the browser",
+ "Ver o código aqui": "See the code here",
+ "Ver aqui": "See it here",
+ "Abrir no aplicativo": "Open in the app",
+ "Ver o texto aqui": "See the text here"
 }

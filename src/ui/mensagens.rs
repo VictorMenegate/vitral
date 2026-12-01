@@ -1927,8 +1927,8 @@ impl Janela {
                     .take(6)
                     .collect();
                 (!entregas.is_empty()).then(|| {
-                    h_flex()
-                        .flex_wrap()
+                    v_flex()
+                        .w_full()
                         .gap(esp::E6)
                         .children(entregas.into_iter().enumerate().map(|(i, (caminho, tipo))| cartao_de_entrega(format!("entrega-{chave}-{i}"), &caminho, tipo, window, cx)))
                 })
@@ -2751,68 +2751,105 @@ fn pilha_de_imagens(chat: &str, lista: &[(usize, PathBuf)], cx: &Context<Janela>
 /// imagem abre o visor. O que saiu do disco fica apagado, com "sumiu". Dentro do seu balão
 /// (`no_balao`), a pílula vai no poço escuro, da família do código do balão: o cinza opaco parecia
 /// colado de fora no azul (balão e cartão de erro, 16/11/2026).
-/// Um arquivo que a resposta entrega: o ícone do tipo, o nome e os jeitos de abrir. A página vai
-/// ao navegador ou ao código aqui; a imagem, ao visor ou ao aplicativo; o SVG, ao navegador ou ao
-/// código; a planilha, ao aplicativo ou ao texto aqui; o documento, a mídia e o pacote, ao
-/// aplicativo ou à pasta.
+/// Um arquivo que a resposta entrega, num cartão de duas linhas: o ícone do tipo num quadrado, o
+/// nome e, embaixo, a extensão e o tamanho; à direita, os jeitos de abrir em botões de ícone, com
+/// o nome na dica. O clique no cartão faz o primeiro. A página vai ao navegador ou ao código aqui;
+/// a imagem, ao visor ou ao aplicativo; o SVG, ao navegador ou ao código; a planilha, ao aplicativo
+/// ou ao texto aqui; o documento e a mídia, ao aplicativo ou à pasta; o pacote, à pasta. Era uma
+/// pílula com os botões escritos, e na coluna estreita o último saía cortado (dono, 01/12/2026:
+/// "melhora isso", com o "Na pasta" pela metade).
 fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entrega, window: &Window, cx: &Context<Janela>) -> AnyElement {
     use super::links_arquivo::Entrega;
+    /// O que um botão do cartão faz.
+    #[derive(Clone, Copy)]
+    enum Jeito {
+        /// Aqui: no painel da direita, ou no visor a imagem.
+        Aqui,
+        /// No aplicativo do sistema.
+        Fora,
+        /// A pasta em que ele está.
+        Pasta,
+    }
     let completo = PathBuf::from(caminho);
     let nome = imagens::nome_do_arquivo(&completo);
     let link = super::links_arquivo::link_de(caminho, None);
-    let icone = match tipo {
-        Entrega::Pagina => Lucide::Globe,
-        Entrega::Imagem | Entrega::Svg => Lucide::FileImage,
-        Entrega::Documento => Lucide::FileText,
-        Entrega::Planilha => Lucide::Rows3,
-        Entrega::Midia => Lucide::MonitorPlay,
-        Entrega::Pacote => Lucide::Archive,
+    let (icone, tom) = match tipo {
+        Entrega::Pagina => (Lucide::Globe, 0.55),
+        Entrega::Imagem | Entrega::Svg => (Lucide::FileImage, 0.83),
+        Entrega::Documento => (Lucide::FileText, 0.0),
+        Entrega::Planilha => (Lucide::Rows3, 0.33),
+        Entrega::Midia => (Lucide::MonitorPlay, 0.75),
+        Entrega::Pacote => (Lucide::Archive, 0.12),
     };
-    // Abrir aqui (no painel da direita, ou no visor a imagem), abrir fora e mostrar na pasta.
-    let aqui = |id: &'static str, rotulo: SharedString, simbolo: Lucide| {
-        let link = link.clone();
-        botao_fantasma(id, Some(simbolo.into()), rotulo, TamanhoBotao::Barra, window, cx)
-            .on_click(move |_, window, cx| window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(link.clone())), cx))
-            .into_any_element()
-    };
-    let fora = |id: &'static str, rotulo: SharedString, simbolo: Lucide| {
-        let alvo = completo.clone();
-        botao_fantasma(id, Some(simbolo.into()), rotulo, TamanhoBotao::Barra, window, cx)
-            .on_click(move |_, _, cx| crate::sistema::abrir_fora(&alvo, cx))
-            .into_any_element()
-    };
-    let pasta = |id: &'static str| {
-        // A pasta em que ele está (com o arquivo, o sistema abriria o próprio arquivo).
-        let alvo = completo.parent().map(Path::to_path_buf).unwrap_or_else(|| completo.clone());
-        botao_fantasma(id, Some(Lucide::FolderOpen.into()), crate::tr!("Na pasta"), TamanhoBotao::Barra, window, cx)
-            .on_click(move |_, _, cx| crate::sistema::abrir_pasta(&alvo, cx))
-            .into_any_element()
-    };
-    let acoes: Vec<AnyElement> = match tipo {
-        Entrega::Pagina => vec![
-            fora("entrega-navegador", crate::tr!("Navegador"), Lucide::ExternalLink),
-            aqui("entrega-codigo", crate::tr!("Código"), Lucide::CodeXml),
+    let jeitos: Vec<(&'static str, Lucide, SharedString, Jeito)> = match tipo {
+        Entrega::Pagina | Entrega::Svg => vec![
+            ("entrega-navegador", Lucide::ExternalLink, crate::tr!("Abrir no navegador"), Jeito::Fora),
+            ("entrega-codigo", Lucide::CodeXml, crate::tr!("Ver o código aqui"), Jeito::Aqui),
         ],
-        Entrega::Imagem => vec![aqui("entrega-ver", crate::tr!("Ver"), Lucide::Eye), fora("entrega-fora", crate::tr!("Abrir fora"), Lucide::ExternalLink)],
-        Entrega::Svg => vec![
-            fora("entrega-navegador", crate::tr!("Navegador"), Lucide::ExternalLink),
-            aqui("entrega-codigo", crate::tr!("Código"), Lucide::CodeXml),
+        Entrega::Imagem => vec![
+            ("entrega-ver", Lucide::Eye, crate::tr!("Ver aqui"), Jeito::Aqui),
+            ("entrega-fora", Lucide::ExternalLink, crate::tr!("Abrir no aplicativo"), Jeito::Fora),
         ],
-        Entrega::Planilha => vec![fora("entrega-fora", crate::tr!("Abrir fora"), Lucide::ExternalLink), aqui("entrega-texto", crate::tr!("Texto"), Lucide::FileText)],
-        Entrega::Documento | Entrega::Midia => vec![fora("entrega-fora", crate::tr!("Abrir"), Lucide::ExternalLink), pasta("entrega-pasta")],
-        Entrega::Pacote => vec![pasta("entrega-pasta")],
+        Entrega::Planilha => vec![
+            ("entrega-fora", Lucide::ExternalLink, crate::tr!("Abrir no aplicativo"), Jeito::Fora),
+            ("entrega-texto", Lucide::FileText, crate::tr!("Ver o texto aqui"), Jeito::Aqui),
+        ],
+        Entrega::Documento | Entrega::Midia => vec![
+            ("entrega-fora", Lucide::ExternalLink, crate::tr!("Abrir no aplicativo"), Jeito::Fora),
+            ("entrega-pasta", Lucide::FolderOpen, crate::tr!("Mostrar na pasta"), Jeito::Pasta),
+        ],
+        Entrega::Pacote => vec![("entrega-pasta", Lucide::FolderOpen, crate::tr!("Mostrar na pasta"), Jeito::Pasta)],
     };
+    let fazer = {
+        let (link, completo) = (link.clone(), completo.clone());
+        move |jeito: Jeito, window: &mut Window, cx: &mut App| match jeito {
+            Jeito::Aqui => window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(link.clone())), cx),
+            Jeito::Fora => crate::sistema::abrir_fora(&completo, cx),
+            // A pasta em que ele está (com o arquivo, o sistema abriria o próprio arquivo).
+            Jeito::Pasta => crate::sistema::abrir_pasta(&completo.parent().map(Path::to_path_buf).unwrap_or_else(|| completo.clone()), cx),
+        }
+    };
+    let botoes: Vec<AnyElement> = jeitos
+        .iter()
+        .map(|(chave, simbolo, dica, jeito)| {
+            let (fazer, jeito) = (fazer.clone(), *jeito);
+            botao_icone(*chave, *simbolo, dica.clone(), TamanhoBotao::Linha, window, cx)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    fazer(jeito, window, cx);
+                })
+                .into_any_element()
+        })
+        .collect();
+    let primeiro = jeitos.first().map(|(_, _, _, j)| *j);
+    // Embaixo do nome: a extensão e o tamanho ("MP4 · 4,2 MB").
+    let extensao = completo.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+    let detalhe = [Some(extensao).filter(|e| !e.is_empty()), imagens::anexo(&completo).tamanho.map(|t| t.to_string())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let mut cor = Cores::destaque_texto();
+    cor.h = (cor.h + tom).rem_euclid(1.);
     h_flex()
         .id(SharedString::from(id))
-        .h(r(36.))
-        .pl(esp::E12)
-        .pr(esp::E4)
-        .gap(esp::E8)
-        .rounded(raio::CONTROLE)
+        .w_full()
+        .max_w(r(380.))
+        .min_w_0()
+        .h(r(52.))
+        .pl(esp::E8)
+        .pr(esp::E6)
+        .gap(esp::E12)
+        .rounded(raio::CARTAO)
         .bg(Cores::preto())
-        .child(icone_de(icone, 14.).text_color(Cores::tenue()))
-        .child(div().max_w(r(220.)).overflow_hidden().whitespace_nowrap().text_ellipsis_middle().text_size(r(13.)).text_color(Cores::texto()).child(nome))
-        .child(h_flex().flex_none().gap(esp::E2).children(acoes))
+        .cursor_pointer()
+        .hover(|s| s.bg(Cores::cartao_elevado()))
+        .child(div().flex_none().size(r(36.)).rounded(raio::CONTROLE).bg(cor.opacity(0.14)).flex().items_center().justify_center().child(icone_de(icone, 18.).text_color(cor)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_middle().text_size(r(13.)).font_weight(FontWeight::MEDIUM).text_color(Cores::texto()).child(nome))
+                .children((!detalhe.is_empty()).then(|| div().metadado().text_color(Cores::tenue()).child(detalhe))),
+        )
+        .child(h_flex().flex_none().gap(esp::E2).children(botoes))
+        .when_some(primeiro, |s, jeito| s.on_click(move |_, window, cx| fazer(jeito, window, cx)))
         .dica_no_ponteiro({
             let dica = SharedString::from(completo.display().to_string());
             move |window, cx| Tooltip::new(dica.clone()).build(window, cx)

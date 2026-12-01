@@ -1655,7 +1655,10 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
   com o véu e o grão por cima (no GNOME, a extensão Blur my Shell pode desfocar por fora). No Opaco
   a chapa cobre tudo e o pedido é só transparente, para não gastar o desfoque; trocar o nível troca
   o pedido na hora. `VITRAL_FUNDO=mica`, `transparente` ou `opaco` força um fundo em qualquer
-  nível, para comparar (o Mica só existe no Windows 11).
+  nível, para comparar (o Mica só existe no Windows 11). Em 01/12/2026 os três níveis ficaram
+  menos transparentes e o grão do fosco caiu para menos da metade (dono: "o transparente tá muito
+  granulado", "o leve tá muito forte, diminui todos"): com o fundo animado a lista não tem véu, e o
+  que deixa ver atrás é a chapa, que no Leve ficava pela metade e agora fica em 80%.
 - **Três materiais.** Tudo é feito só de luz e sombra de 1 px por dentro (`src/tema.rs`): **vidro**
   nos cartões (`aresta_de_vidro`: fio claro de 1 px nos lados, luz na própria quina de cima, sombra
   de 1 px na base e um brilho de 3% que entra uns 40 px pelo topo; o brilho fica em 3% porque com

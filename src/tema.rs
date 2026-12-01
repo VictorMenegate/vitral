@@ -1408,8 +1408,12 @@ fn zoom_dos_raios() -> f32 {
 // animado atrás, o véu da base (o fundo da lista) deixa ver a metade do que deixava em todos os
 // níveis, e o cartão das conversas fica como estava (dono: "tá muito forte na parte do fundo que
 // fica na lista, e no resto o do chat tá até pouco"). O véu era 0xe3, 0xdc, 0xa6 e 0x80.
+// Em 01/12/2026 todos ficaram menos transparentes (dono: "o leve tá muito forte, diminui todos"):
+// com o fundo animado a lista não tem véu, e o que deixa ver atrás é a chapa, que no Leve estava
+// pela metade. A chapa foi de 0,5, 0,35 e 0,3 para 0,8, 0,65 e 0,5; o véu de 0xee, 0xd3 e 0xc0 para
+// 0xf4, 0xe4 e 0xd4; o cartão de 0xee, 0xcc e 0xa6 para 0xf4, 0xe0 e 0xc4.
 pub const NIVEIS_DE_TRANSPARENCIA: [(u32, u32, f32); 4] =
-    [(0xf1, 0xf2, 1.), (0xee, 0xee, 0.5), (0xd3, 0xcc, 0.35), (0xc0, 0xa6, 0.3)];
+    [(0xf1, 0xf2, 1.), (0xf4, 0xf4, 0.8), (0xe4, 0xe0, 0.65), (0xd4, 0xc4, 0.5)];
 /// Os nomes dos níveis, na ordem.
 pub const NOMES_DA_TRANSPARENCIA: [&str; 4] = ["Opaco", "Leve", "Média", "Forte"];
 /// O nível com que o Vitral abre.

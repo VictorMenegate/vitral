@@ -49,8 +49,9 @@ const LADO_DO_GRAO: u32 = 256;
 /// Quanto do grão da receita vai nas áreas grandes de metal à vista (a doca da conversa).
 const GRAO_LEVE: f32 = 0.3;
 /// O grão do fosco da base, onde mora a lista: com o leve, o fundo lia granulado demais (dono,
-/// 17/11/2026: "deixa o fundo menos granulado").
-const GRAO_DO_FOSCO: f32 = 0.12;
+/// 17/11/2026: "deixa o fundo menos granulado"). Desceu de 0,12 para 0,05 (dono, 01/12/2026: "o
+/// transparente tá muito granulado"): sobre um papel de parede claro, os pontos escuros pulavam.
+const GRAO_DO_FOSCO: f32 = 0.05;
 /// Fora do ritmo vivo o tempo do campo anda a 40% (o metal deriva devagar); vivo, a 100%. Com a
 /// política de hoje (`movimento::QPS_EM_REPOUSO` em 0) o metal fica parado em repouso, e este
 /// andamento vale só enquanto outra coisa mantém o laço batendo (o ponteiro parado em cima do
