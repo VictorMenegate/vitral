@@ -3,6 +3,22 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.1
+
+O Vitral para quem não usa o Claude Code, e ajustes de desenho.
+
+- **Sem o Claude Code.** Quem usa só o Codex, o Gemini ou outra IA não vê mais "Falta o Claude
+  Code" ao abrir nem o erro dele no primeiro chat: o chat e o bot novos começam numa IA que está
+  instalada, o seletor de modelo mostra só as instaladas, e o que só existe no Claude Code
+  (importar conversas, as contas e os servidores MCP dele) diz que precisa dele. A página do
+  Claude Code nas Configurações oferece Instalar. O aviso da abertura só aparece sem IA nenhuma,
+  e na língua escolhida.
+- **Bots.** A aba do chat de um bot mostra o rosto dele.
+- **Arquivos na resposta.** O arquivo que a resposta entrega vira um cartão com o tipo, o nome, o
+  tamanho e os botões de abrir, que não cortam mais na coluna estreita. O clique no cartão abre.
+- **Transparência.** Os níveis Leve, Média e Forte ficaram menos transparentes, e o fundo bem
+  menos granulado.
+
 ## 0.15.0
 
 Os bots, o navegador e os fluxos redesenhados, com o OpenBot como referência.
