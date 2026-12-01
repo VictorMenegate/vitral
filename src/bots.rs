@@ -105,9 +105,15 @@ impl Bot {
     /// reserva igual ao que acabou de bater o limite é pulada, e a de um agente que não está
     /// instalado também. `None`: acabaram.
     pub fn proxima_reserva(&self, agente: Agente, modelo: Option<&str>) -> Option<usize> {
+        self.proxima_reserva_entre(agente, modelo, Agente::instalado)
+    }
+
+    /// A `proxima_reserva` com quem conta como instalado à parte (o teste não depende do que a
+    /// máquina tem: o CI não tem o Codex).
+    fn proxima_reserva_entre(&self, agente: Agente, modelo: Option<&str>, instalado: impl Fn(Agente) -> bool) -> Option<usize> {
         let igual = |r: &Reserva| r.agente == agente && r.modelo.as_deref() == modelo;
         let depois = if self.na_reserva_desde.is_some() { self.reservas.iter().position(igual).map_or(0, |p| p + 1) } else { 0 };
-        self.reservas.iter().enumerate().skip(depois).find(|(_, r)| !igual(r) && r.agente.instalado()).map(|(n, _)| n)
+        self.reservas.iter().enumerate().skip(depois).find(|(_, r)| !igual(r) && instalado(r.agente)).map(|(n, _)| n)
     }
 
     /// Guarda uma lembrança. A repetida não entra de novo; a que não cabe é recusada, com o que
@@ -1042,15 +1048,18 @@ mod testes {
         let reserva = |agente, modelo: Option<&str>| Reserva { agente, modelo: modelo.map(str::to_string) };
         let mut b = Bot { agente: Agente::Claude, reservas: vec![reserva(Agente::Codex, None), reserva(Agente::Claude, Some("haiku")), reserva(Agente::Codex, None)], ..Default::default() };
         // No agente dele, a primeira; numa reserva, a seguinte; a repetida do que bateu é pulada.
-        assert_eq!(b.proxima_reserva(Agente::Claude, None), Some(0));
+        assert_eq!(b.proxima_reserva_entre(Agente::Claude, None, |_| true), Some(0));
         b.na_reserva_desde = Some(1000);
-        assert_eq!(b.proxima_reserva(Agente::Codex, None), Some(1));
-        assert_eq!(b.proxima_reserva(Agente::Claude, Some("haiku")), Some(2));
+        assert_eq!(b.proxima_reserva_entre(Agente::Codex, None, |_| true), Some(1));
+        assert_eq!(b.proxima_reserva_entre(Agente::Claude, Some("haiku"), |_| true), Some(2));
         b.reservas.truncate(2);
-        assert_eq!(b.proxima_reserva(Agente::Claude, Some("haiku")), None);
+        assert_eq!(b.proxima_reserva_entre(Agente::Claude, Some("haiku"), |_| true), None);
         // A reserva igual ao agente do bot não serve para o limite dele.
         let so_ela = Bot { agente: Agente::Claude, reservas: vec![reserva(Agente::Claude, None)], ..Default::default() };
-        assert_eq!(so_ela.proxima_reserva(Agente::Claude, None), None);
+        assert_eq!(so_ela.proxima_reserva_entre(Agente::Claude, None, |_| true), None);
+        // A de um agente que não está instalado é pulada.
+        let sem_codex = Bot { agente: Agente::Claude, reservas: vec![reserva(Agente::Codex, None), reserva(Agente::Claude, Some("haiku"))], ..Default::default() };
+        assert_eq!(sem_codex.proxima_reserva_entre(Agente::Claude, None, |a| a != Agente::Codex), Some(1));
         // A volta: a hora que o provedor deu; sem ela, a janela.
         assert_eq!(b.volta_da_reserva(5 * 3600), Some(1000 + 5 * 3600));
         b.volta_em = Some(4321);
