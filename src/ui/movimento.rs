@@ -823,6 +823,8 @@ pub fn laco_a(window: &mut Window, cx: &mut App, qps: f32) -> f64 {
         spinner::compasso(window, cx);
         return fase;
     }
+    // Sem foco, no máximo o ritmo do compasso sem foco (ver `spinner::BATIDAS_SEM_FOCO`).
+    let qps = if window.is_window_active() { qps } else { qps.min(spinner::BATIDAS_SEM_FOCO as f32) };
     let lacos = cx.default_global::<Lacos>();
     let quando = lacos.quando(janela, agora, Duration::from_secs_f32(1. / qps.min(QPS)));
     if lacos.marcar(janela, quando) {

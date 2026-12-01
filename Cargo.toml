@@ -126,7 +126,13 @@ lto = "thin"
 # Cópia do gpui-base (a base dos componentes do kit), com as mudanças marcadas com "Vitral:": a
 # seleção de texto conta a primeira letra de uma linha quebrada na linha dela, e não no fim da de
 # cima (src/text_selection.rs, `selection_range_for_run`).
+# Cópia do gpui-pre (o núcleo do GPUI, 0.3.10, sem os exemplos), com as mudanças marcadas com
+# "Vitral:": refazer uma vista em cache não obriga mais as vistas em cache de dentro dela a se
+# refazerem (src/view.rs, `prepaint_view` e `paint_view`); cada uma já sabe se está suja. Com um
+# chat trabalhando, o contorno que respira na aba refazia a conversa inteira 30 vezes por segundo
+# (01/12/2026). No Zed, o mesmo assunto está no PR #66451.
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

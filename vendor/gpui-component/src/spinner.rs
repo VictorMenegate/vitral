@@ -13,6 +13,21 @@ use instant::{Duration, Instant};
 /// redesenhar a janela inteira.
 pub const BATIDAS_POR_SEGUNDO: u32 = 30;
 
+/// Vitral (01/12/2026): as batidas com a janela sem foco. Cada batida refaz o cartão do painel
+/// em que o spinner está (o GPUI refaz os pais de quem mudou), e com um chat trabalhando a 30 por
+/// segundo o Vitral gastava de 60% a 90% de um núcleo enquanto o dono usava outra janela. Sem
+/// foco, tudo continua andando (parado, o dono via "travado"), só que a 10 por segundo.
+pub const BATIDAS_SEM_FOCO: u32 = 10;
+
+/// Vitral: as batidas por segundo agora, pelo foco da janela.
+pub fn batidas_agora(window: &Window) -> u32 {
+    if window.is_window_active() {
+        BATIDAS_POR_SEGUNDO
+    } else {
+        BATIDAS_SEM_FOCO
+    }
+}
+
 /// Vitral: um compasso só para todos os spinners (e o brilho do texto) da janela. Com uma
 /// animação limitada por spinner, cada um agendava o próprio redesenho, e spinners que surgiam em
 /// momentos diferentes somavam 12 redesenhos por segundo cada.
@@ -57,10 +72,15 @@ pub fn compasso(window: &mut Window, cx: &mut App) -> Duration {
         }
     };
     if agendar {
-        let intervalo = Duration::from_secs(1) / BATIDAS_POR_SEGUNDO;
+        let intervalo = Duration::from_secs(1) / batidas_agora(window);
         // Na grade do compasso: janelas diferentes batem juntas.
         let resto = decorrido.as_nanos() % intervalo.as_nanos();
         let espera = intervalo - Duration::from_nanos(resto as u64);
+        // Vitral (01/12/2026): a batida vale até meio quadro antes da hora (`esperar_batida`), e o
+        // redesenho dela pedia a seguinte ainda antes do ponto da grade que acabou de servir: o
+        // mesmo ponto batia de novo no quadro seguinte. Eram 36 a 45 batidas por segundo em vez de
+        // 30 (medido com `VITRAL_QUADROS`). Perto demais do ponto, vale o próximo.
+        let espera = if espera < intervalo / 2 { espera + intervalo } else { espera };
         esperar_batida(window, janela, agora + espera);
     }
     decorrido

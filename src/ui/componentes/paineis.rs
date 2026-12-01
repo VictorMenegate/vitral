@@ -538,7 +538,9 @@ impl RenderOnce for ContornoDeEstado {
         if !self.respira || cx.reduce_motion() {
             return lugar.child(fio(0.9));
         }
-        let versao = u64::from(Rgba::from(cor).b.to_bits()) ^ u64::from(raio.as_f32().to_bits()) << 32;
+        // A cor inteira e o raio: a vista própria só se refaz quando eles mudam (ou na batida).
+        let rgba = Rgba::from(cor);
+        let versao = [rgba.r, rgba.g, rgba.b, rgba.a, raio.as_f32()].iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3));
         lugar.child(super::vista_viva::em_vista_propria(self.chave, StyleRefinement::default().size_full(), versao, cx, move |window, cx| {
             let fase = crate::ui::movimento::laco_a(window, cx, crate::ui::movimento::QPS_DO_LACO);
             let t = (fase / 2.4).fract() as f32;

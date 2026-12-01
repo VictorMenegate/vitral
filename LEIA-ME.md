@@ -546,6 +546,21 @@ componentes do GPUI Kit.
   texto chegando, de 41 a 55 para 36; cada tecla na caixa de mensagem, de uns 69 ms para uns 14;
   parado, 0% nos dois. Com um chat só rodando ferramenta (o anel e o metal batendo, nada
   chegando) nada mudou: uns 21 ms por quadro, que é a casca.
+- **Um chat trabalhando gastava de 60% a 90% de um núcleo** (dono, 01/12/2026, medido no app dele:
+  quase tudo na linha principal). Três causas, achadas com `ferramentas/medir-processador.sh`:
+  (1) o GPUI refazia a conversa inteira a cada batida de qualquer animação do mesmo painel (o
+  contorno que respira na aba, o relógio da caixa): refazer uma vista em cache obrigava as vistas
+  em cache de dentro dela a se refazerem. Na cópia do GPUI em `vendor/gpui-pre` (`src/view.rs`),
+  a de dentro só se refaz se estiver suja ou se o que ela guardou não for do desenho anterior
+  (`Window::quadro_vitral`): sem essa segunda condição, os índices de um desenho mais velho
+  derrubavam o app (`reuse_layouts` fora da faixa, visto ao abrir o navegador por cima). (2) A
+  batida vale até meio quadro antes da hora, e a seguinte caía no mesmo ponto da grade: eram 36 a
+  45 por segundo em vez de 30. (3) Com a janela sem foco o compasso batia a 30; agora bate a 10
+  (`spinner::BATIDAS_SEM_FOCO`), e os laços também, sem parar (parado, o dono via "travado").
+  Medido no binário de dev, num cage sem tela, com um chat esperando a primeira palavra: com o chat
+  à vista, de 85% para 41% com foco e 16% sem; com ele numa aba de fundo, de 39% para 21% com
+  foco. O fundo animado custa pouco (o campo leva 5 a 6 ms, fora da linha principal). O que sobra
+  por batida é o cartão do painel refeito (o GPUI refaz os pais de quem mudou), uns 5 a 10 ms.
   - **Só o que está à vista é montado** (`src/ui/mensagens/a_vista.rs`). A conversa continua uma
     coluna só dentro de uma área que rola (a âncora de leitura, a mensagem presa no alto, a busca
     e o sumário contam em pixels), mas o bloco longe da vista entra como um espaço da altura que
@@ -3649,15 +3664,14 @@ por dentro) e a sombra flutuante do Vitral, e os diálogos a sombra própria (`s
 (`src/tooltip.rs`); o aviso tem o ícone na linha, o × sempre visível e entrada mais curta
 (`src/notification.rs`); o `Kbd` escreve Super no lugar de Win e dá as teclas separadas
 (`src/kbd.rs`); a palavra mudada do diff fica mais discreta (`src/diff/mod.rs`); os spinners e o
-texto com brilho andam num compasso só, a 12 quadros por segundo para todos juntos
-(`src/spinner.rs`, `src/shimmer.rs`); o realce de sintaxe de um trecho solto é público
+texto com brilho andam num compasso só, a 30 quadros por segundo para todos juntos e a 10 com a
+janela sem foco (`src/spinner.rs`, `src/shimmer.rs`); o realce de sintaxe de um trecho solto é público
 (`src/highlighter`); o diff dá o texto de uma linha e abre a dobra de uma linha sem rolar
 (`src/diff/document.rs`, `src/diff/state.rs`); o rádio marca com uma bolinha (`src/radio.rs`); a
 barra de rolagem aparece e some seca e some 1,2 s depois do último uso (`src/theme/mod.rs`,
 `SCROLLBAR_*`; `scrollbar_motion` é pública para o teste do tema); o véu dos diálogos cobre só o
 quadro da janela, sem a margem da sombra (`src/dialog/dialog.rs`); a dica não reabre com o ponteiro
-fora da janela (`src/tooltip.rs`); com a janela sem foco, o compasso não bate e devolve a fase
-parada (`src/spinner.rs`); as divisórias redimensionáveis não desenham a linha fixa, só o indicador
+fora da janela (`src/tooltip.rs`); as divisórias redimensionáveis não desenham a linha fixa, só o indicador
 no hover (`src/resizable.rs`); popovers e menus entram com fade e 6 px do lado do gatilho, em 160 ms
 a no máximo 60 quadros por segundo (`src/popover.rs`, `entrada_flutuante`, e
 `src/menu/context_menu.rs`), e os flutuantes têm a linha de luz no topo (`src/styled.rs`); os avisos
