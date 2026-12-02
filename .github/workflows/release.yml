@@ -123,14 +123,15 @@ jobs:
           cache-on-failure: ${{ matrix.plataforma == 'windows-x86_64' && github.ref == 'refs/heads/windows' }}
 
       # O sherpa-onnx (a voz) baixa a biblioteca dele para target/sherpa-onnx-prebuilt no script de
-      # compilação, e o rust-cache guarda o script como já rodado mas não essa pasta: o link falhava
-      # com "could not find native static library sherpa-onnx-c-api" (02/12/2026). Sem a pasta, o
+      # compilação. O rust-cache devolve essa pasta sem os arquivos da biblioteca, e o script, que
+      # só olha se a pasta existe, não baixa de novo: o link falhava com "could not find native
+      # static library sherpa-onnx-c-api" (02/12/2026). Sem o arquivo, a pasta e o script saem, e o
       # script roda de novo e baixa.
       - name: Biblioteca da voz
         shell: bash
         run: |
-          if [ ! -d target/sherpa-onnx-prebuilt ]; then
-            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          if ! ls target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api* >/dev/null 2>&1; then
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
           fi
 
       - name: Testes
