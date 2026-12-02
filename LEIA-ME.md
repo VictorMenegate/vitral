@@ -1060,12 +1060,14 @@ Colar (Ctrl+V) imagem ou arquivos copiados, ou arrastar arquivos do gerenciador 
 vira anexo. `/` abre os comandos de barra (os do seu Claude Code, com `/clear` e
 `/compact`), num menu acima da caixa: ↑/↓ andam pelo menu (o campo fica no contexto "Menu" só
 enquanto ele está à vista), Tab ou Enter completam o item marcado (o Enter com o nome exato de um
-comando envia), e Esc fecha o menu sem apagar o que foi escrito; a próxima letra o abre de novo. Passe o mouse numa mensagem para copiar (e, na sua, corrigir e mandar de novo): as ações aparecem numa barra flutuante no canto de cima do seu balão, à direita, a 16 da borda
-(12 no painel mínimo: no trecho reto, na coluna do texto, e não na curva do canto), e no pé da resposta, à direita (em cima ela cobria a
-primeira linha); nada fica
-reservado nem à vista sem o ponteiro, e nada se mexe quando ela aparece. O hover da mensagem
-alcança a barra inteira, que fica metade para fora dela (`com_alcance_da_barra`): chegando por
-cima, o lápis não some antes do clique. Os blocos de código ficam
+comando envia), e Esc fecha o menu sem apagar o que foi escrito; a próxima letra o abre de novo. Passe o mouse numa mensagem para copiar (e, na sua, corrigir e mandar de novo): as ações aparecem numa linha só delas, embaixo do seu balão e da resposta que fecha o turno,
+à direita e sem pílula (a hora, editar, continuar em outro chat, voltar os arquivos, copiar). A
+linha fica sempre reservada, 24 de altura (`ALTURA_DAS_ACOES_DO_BALAO`), e faz o vão depois do
+balão: nada pula quando as ações aparecem e nada fica por baixo delas. Era uma barra flutuante em
+pílula, com o alcance do hover esticado 32 px para baixo para dar tempo de chegar nela: o alcance
+da resposta cobria o seu balão logo abaixo, e o ponteiro no balão mostrava a barra da resposta de
+cima (dono, 02/12/2026: "quando tô com o mouse na mensagem que mandei fica aparecendo o da de
+cima"). Os blocos de código ficam
 num preto quase puro, como as saídas de comando, e têm o próprio Copiar, numa coluna à direita que
 nunca cobre o código; a linguagem fica na dica dele ("Copiar código python"). Cada citação em
 bloco da resposta ("> ...", em geral a mensagem pronta para mandar a outra pessoa; na cor do

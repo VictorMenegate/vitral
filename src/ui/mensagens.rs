@@ -109,6 +109,10 @@ pub(super) fn minima(nivel: LarguraPainel) -> bool {
 
 /// A folga dos lados do balão do usuário: 12, e 10 no painel mínimo (eram 16; dono, 17/11/2026:
 /// "diminui o padding disso"). O texto do balão e a barra de ações em cima dele medem daqui.
+/// A altura da linha das ações embaixo do seu balão (a hora, editar, continuar em outro chat,
+/// voltar os arquivos e copiar), sempre reservada.
+const ALTURA_DAS_ACOES_DO_BALAO: f32 = 24.;
+
 fn folga_do_balao(nivel: LarguraPainel) -> f32 {
     // 11 dos lados, a do protótipo Linear (25/11/2026); 10 no painel mínimo.
     if minima(nivel) { 10. } else { 11. }
@@ -285,9 +289,12 @@ fn espaco_antes(anterior: Option<Bloco>, atual: Bloco) -> Rems {
         return r(0.);
     };
     match (anterior, atual) {
+        // Embaixo do seu balão já vem a linha das ações (02/12/2026), que faz o vão.
+        (Balao, Dia) => esp::ENTRE_TURNOS,
+        (Balao, _) => r(0.),
         // Linear (25/11/2026): 10 entre as falas (o dia, o seu balão e a resposta) e 7 dentro
         // da resposta, os vãos do protótipo.
-        (_, Dia) | (Dia, _) | (_, Balao) | (Balao, _) => esp::ENTRE_TURNOS,
+        (_, Dia) | (Dia, _) | (_, Balao) => esp::ENTRE_TURNOS,
         (Log, Log) => r(0.),
         _ => esp::NO_TURNO,
     }
@@ -1596,20 +1603,27 @@ impl Janela {
         // parecia transparente (dono, 26/11/2026).
         // O `deferred` desliga o hover de grupo do GPUI: quem diz que o ponteiro está na sua
         // mensagem é a Janela (`falas_sob_ponteiro`).
-        let barra = div().absolute().bottom_0().right(r(folga_do_balao(contexto.nivel)));
+        // Dono, 02/12/2026 ("tá meio ruim o hover"): a barra flutuante, na pílula escura, cobria o
+        // fim do balão ou a linha de baixo (o "Trabalhou 8 s"). Agora ela mora numa linha só dela,
+        // embaixo do balão e alinhada à direita dele, sem pílula: o lugar fica sempre reservado (nada
+        // pula) e as ações aparecem com o ponteiro na mensagem.
         let sob_o_ponteiro = self.fala_com_a_barra(&grupo);
         let esta = grupo.clone();
+        let linha_de_acoes = h_flex()
+            .flex_none()
+            .h(r(ALTURA_DAS_ACOES_DO_BALAO))
+            .mt(esp::E2)
+            .w_full()
+            .justify_end()
+            .pr(r(folga_do_balao(contexto.nivel) - 4.))
+            .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-do-balao", De::Parado)));
         v_flex()
             .id(grupo.clone())
             .relative()
             .w_full()
-            .map(com_alcance_da_barra_embaixo)
             .on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(&esta, *dentro, cx)))
             .child(div().relative().w_full().child(corpo))
-            .when(sob_o_ponteiro, |s| {
-                let area = self.area_das_mensagens(contexto.painel);
-                s.child(deferred(super::vista_mensagens::recortada_na_area(barra.child(barra_de_acoes(acoes, cx)), area)))
-            })
+            .child(linha_de_acoes)
             .into_any_element()
     }
 
@@ -1933,17 +1947,14 @@ impl Janela {
                         .children(entregas.into_iter().enumerate().map(|(i, (caminho, tipo))| cartao_de_entrega(format!("entrega-{chave}-{i}"), &caminho, tipo, window, cx)))
                 })
             })
-            // A barra fica embaixo da resposta, no vão até o bloco seguinte (32 antes do seu balão
-            // e no fim da lista): em cima ela cobria metade da primeira linha (relatório de
-            // aparência, 16/11/2026, V7) e, no pé do texto, o fim da última, que na coluna estreita
-            // era um terço da linha. O seu balão continua com ela em cima. Só no texto que fecha o
-            // turno: no do meio, a trilha vem a 12 e a barra ficava em cima dela (dono, 18/11/2026:
-            // "o hover tá em cima da parte de copiar e hora").
-            // Pintada depois de tudo (`deferred`): a linha logo abaixo (a revisão da memória) não
-            // passa por cima dela, e a barra não parece transparente (dono, 18/11/2026: "faz ser
-            // menos transparente isso").
-            .when(sob_o_ponteiro, |s| s.child(deferred(super::vista_mensagens::recortada_na_area(div().absolute().bottom(r(-30.)).right_0().child(barra_de_acoes(
-                hora_na_barra(em)
+            // A barra fica embaixo da resposta, numa linha só dela, à direita (só no texto que fecha
+            // o turno: no do meio, a trilha vem logo depois). Era uma barra flutuante, com o alcance
+            // do ponteiro esticado 32 px para baixo para dar tempo de chegar nela: o alcance cobria o
+            // seu balão logo abaixo, e o ponteiro no balão mostrava a barra da resposta de cima (dono,
+            // 02/12/2026: "quando tô com o mouse na mensagem que mandei fica aparecendo o da de
+            // cima"). Agora o lugar fica reservado e nada se sobrepõe.
+            .when(cabe_a_barra, |s| {
+                let acoes: Vec<AnyElement> = hora_na_barra(em)
                     .into_iter()
                     // "Continuar daqui em outro chat", só nas respostas da própria conversa.
                     .chain(
@@ -1952,26 +1963,30 @@ impl Janela {
                         .then(|| super::bifurcar::botao(chave, contexto.painel, indice, window, cx).into_any_element()),
                     )
                     .chain([copiar(chave, texto).into_any_element()])
-                    .collect(),
-                cx,
-            )), self.area_das_mensagens(contexto.painel))).with_priority(1)));
+                    .collect();
+                s.child(
+                    h_flex()
+                        .flex_none()
+                        .h(r(ALTURA_DAS_ACOES_DO_BALAO))
+                        .mt(-esp::E6)
+                        .w_full()
+                        .justify_end()
+                        .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-da-resposta", De::Parado))),
+                )
+            });
         let esta = grupo.clone();
         div()
             .id(grupo)
             .w_full()
-            .map(com_alcance_da_barra_embaixo)
             .when(cabe_a_barra, |s| s.on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(&esta, *dentro, cx))))
             .child(resposta)
             .into_any_element()
     }
 
-    /// O ponteiro entrou (ou saiu) de uma mensagem com barra de ações: a Janela guarda qual, e
-    /// as mensagens se redesenham com a barra dela por cima de tudo.
-    /// O ponteiro pode estar em duas ao mesmo tempo (o alcance de uma desce sobre a de baixo), e as
-    /// duas mostram a barra, como no hover de grupo.
-    /// A barra de ações é de uma mensagem só: a última em que o ponteiro entrou e de que ainda não
-    /// saiu. O alcance da barra de uma resposta desce sobre o seu balão logo abaixo, e as duas
-    /// apareciam juntas, uma em cima da outra (dono, 26/11/2026: "aqui fica dois").
+    /// O ponteiro entrou (ou saiu) de uma mensagem com ações: a Janela guarda qual, e as mensagens se
+    /// redesenham com as ações dela na linha de baixo. Desde 02/12/2026 as áreas não se sobrepõem
+    /// (a linha das ações é reservada, sem o alcance esticado para baixo), e a última em que o
+    /// ponteiro entrou é a única em que ele está.
     fn fala_com_a_barra(&self, grupo: &SharedString) -> bool {
         self.falas_sob_ponteiro.last() == Some(grupo)
     }
@@ -2424,16 +2439,6 @@ fn poco_de_codigo(raio: Rems) -> StyleRefinement {
     poco
 }
 
-/// As ações de uma mensagem numa barra flutuante (28 em pílula, botões de 24): aparece com o fade
-/// do protótipo (a `.barra-msg`) no hover da mensagem, sem reservar altura, e some seca. Quem chama
-/// a posiciona. Era seca também ao aparecer, para não animar em cadeia ao passar o ponteiro pela
-/// conversa; só a barra da mensagem sob o ponteiro existe, então é um fade por vez (dono,
-/// 27/11/2026: "tá faltando um monte de animações").
-/// O mesmo para a barra embaixo da resposta, que ocupa os 30 depois do texto: 32 de folga
-/// embaixo, devolvidos pela margem.
-fn com_alcance_da_barra_embaixo<E: Styled>(elemento: E) -> E {
-    elemento.pb(esp::E32).mb(r(-32.))
-}
 
 /// As mensagens suas na conversa, com o índice: o texto (as primeiras linhas, que a faixa presa
 /// no alto mostra em duas) ou, só com anexos, a contagem deles.
@@ -2452,25 +2457,6 @@ pub(super) fn texto_da_presa(texto: &str) -> String {
 }
 
 /// A barra de ações de uma mensagem (quem chama só a desenha com o ponteiro na mensagem).
-impl Janela {
-    /// A área das mensagens do painel no último desenho (`Painel::area_das_mensagens`).
-    fn area_das_mensagens(&self, painel: u64) -> std::rc::Rc<std::cell::Cell<Bounds<Pixels>>> {
-        self.paineis.iter().find(|p| p.id == painel).map(|p| p.area_das_mensagens.clone()).unwrap_or_default()
-    }
-}
-
-fn barra_de_acoes(acoes: Vec<AnyElement>, _: &App) -> impl IntoElement + use<> {
-    let barra = h_flex()
-        .h(r(28.))
-        .p(esp::E2)
-        .gap(esp::E2)
-        // Chapada (Linear, 25/11/2026): o quase preto dos menus, sem fio nem sombra.
-        .bg(Cores::flutuante())
-        .rounded(raio::de(28.))
-        .children(acoes);
-    movimento::entrar(barra, "barra-de-acoes", De::Parado)
-}
-
 /// À direita de uma linha: a seta de abrir e, com o ponteiro em cima, as ações no lugar dela.
 /// Em repouso só a coluna da seta fica reservada, e a pílula encosta nela; no hover, a linha sob
 /// o ponteiro abre espaço para as ações.
@@ -6919,9 +6905,12 @@ mod testes {
         // Protótipo Linear (25/11/2026): 10 entre as falas (o dia, o seu balão e a resposta).
         assert!(perto(px(Some(Texto), Balao), 10.));
         assert!(perto(px(Some(Log), Balao), 10.));
-        assert!(perto(px(Some(Balao), Texto), 10.));
-        assert!(perto(px(Some(Balao), Log), 10.));
-        assert!(perto(px(Some(Balao), Marco), 10.));
+        // Depois do seu balão, nada: a linha das ações dele (26, sempre reservada) já faz o vão
+        // (02/12/2026). Antes de um dia, os 10 de sempre.
+        assert!(perto(px(Some(Balao), Texto), 0.));
+        assert!(perto(px(Some(Balao), Log), 0.));
+        assert!(perto(px(Some(Balao), Marco), 0.));
+        assert!(perto(px(Some(Balao), Dia), 10.));
         assert!(perto(px(Some(Marco), Dia), 10.));
         assert!(perto(px(Some(Dia), Balao), 10.));
         assert!(perto(px(Some(Marco), Balao), 10.));

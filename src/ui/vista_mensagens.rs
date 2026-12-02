@@ -257,18 +257,6 @@ pub fn recortada_no_alto(filho: impl IntoElement, alto: impl Fn() -> Pixels + 's
     RecorteNoAlto { alto: Box::new(alto), area: None, filho: filho.into_any_element() }.into_any_element()
 }
 
-/// `filho` recortado na área das mensagens do painel (`Painel::area_das_mensagens`), lida na hora
-/// de desenhar: a barra de ações de uma mensagem é pintada por cima de tudo (`deferred`), e sem o
-/// recorte a da última resposta passava por cima da caixa de mensagem (dono, 26/11/2026: "esse
-/// negócio de baixo da mensagem tá atravessando as coisas"). Sem a área medida, não recorta.
-pub fn recortada_na_area(filho: impl IntoElement, area: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>) -> AnyElement {
-    RecorteNoAlto {
-        alto: Box::new(|| px(0.)),
-        area: Some(area),
-        filho: filho.into_any_element(),
-    }
-    .into_any_element()
-}
 
 /// Quanto do topo da conversa fica de fora: a parte da faixa presa que ainda está à vista.
 pub fn alto_do_recorte(altura_da_faixa: Pixels, empurrao: Pixels) -> Pixels {
