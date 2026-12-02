@@ -3,6 +3,16 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.2
+
+Bem menos processador com um chat trabalhando.
+
+- **Processador.** Com um chat trabalhando, o Vitral refazia a conversa inteira a cada batida das
+  animações (o que gira, o contorno que pulsa na aba, o relógio da caixa), e batia mais vezes que
+  devia. Agora a conversa só se refaz quando muda, as batidas ficam em 30 por segundo e, com a
+  janela sem foco, em 10 (tudo continua andando). Nas medidas, o gasto com um chat trabalhando
+  caiu para menos da metade com a janela em foco e para um quinto sem foco.
+
 ## 0.15.1
 
 O Vitral para quem não usa o Claude Code, e ajustes de desenho.
