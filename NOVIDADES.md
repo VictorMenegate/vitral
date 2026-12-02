@@ -3,6 +3,15 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.3
+
+Menos processador com um chat escrevendo.
+
+- **Processador.** O texto que chega numa resposta passa a entrar junto com as animações, e não
+  em redesenhos à parte. As animações (o que gira e o que pulsa) andam a 20 quadros por segundo
+  em vez de 30. Com um chat escrevendo, o gasto caiu de uns 62% para uns 43% de um núcleo nas
+  medidas.
+
 ## 0.15.2
 
 Bem menos processador com um chat trabalhando.

@@ -538,7 +538,7 @@ componentes do GPUI Kit.
   vistas com cache, que só se refazem quando elas mesmas são avisadas: as mensagens de cada painel
   e a lista (`src/ui/vista_mensagens.rs`) e o que anima sozinho, o metal e os anéis
   (`componentes/vista_viva.rs`). O laço do metal e do anel girando bate junto com o compasso dos
-  spinners, 30 vezes por segundo (`movimento::laco_a`), e não numa grade própria. Estas coisas
+  spinners, 20 vezes por segundo desde 02/12/2026 (`movimento::laco_a`), e não numa grade própria. Estas coisas
   seguram o custo, medidas em 23/11/2026 no binário otimizado, na bancada, com três conversas de
   450 itens lado a lado a 150% (`VITRAL_QUADROS=1` e o tempo da thread principal em `/proc`; a
   máquina estava ocupada, então vale a diferença). Por quadro, de antes para depois: rolar um
@@ -565,8 +565,8 @@ componentes do GPUI Kit.
   o texto chegando: uns 16 quadros por segundo fora da grade das batidas, cada um refazendo o
   cartão. Agora as mensagens entram na próxima batida (`spinner::na_proxima_batida`, chamado no
   `Janela::texto_chegando`), no mesmo quadro das animações: no cage, com `[escreve 40]` e a
-  transparência Média, de 62% para 51%. Com 20 batidas por segundo em vez de 30 o mesmo caso dá
-  42% (o anel girando fica a 20; ficou em 30, que foi pedido do dono em 18/11).
+  transparência Média, de 62% para 51%. E as batidas desceram de 30 para 20 por segundo (dono,
+  02/12/2026: "pode deixar em 20"; o 30 era pedido dele de 18/11): o mesmo caso dá 42%.
   - **Só o que está à vista é montado** (`src/ui/mensagens/a_vista.rs`). A conversa continua uma
     coluna só dentro de uma área que rola (a âncora de leitura, a mensagem presa no alto, a busca
     e o sumário contam em pixels), mas o bloco longe da vista entra como um espaço da altura que
@@ -3670,7 +3670,7 @@ por dentro) e a sombra flutuante do Vitral, e os diálogos a sombra própria (`s
 (`src/tooltip.rs`); o aviso tem o ícone na linha, o × sempre visível e entrada mais curta
 (`src/notification.rs`); o `Kbd` escreve Super no lugar de Win e dá as teclas separadas
 (`src/kbd.rs`); a palavra mudada do diff fica mais discreta (`src/diff/mod.rs`); os spinners e o
-texto com brilho andam num compasso só, a 30 quadros por segundo para todos juntos e a 10 com a
+texto com brilho andam num compasso só, a 20 quadros por segundo para todos juntos e a 10 com a
 janela sem foco (`src/spinner.rs`, `src/shimmer.rs`); o realce de sintaxe de um trecho solto é público
 (`src/highlighter`); o diff dá o texto de uma linha e abre a dobra de uma linha sem rolar
 (`src/diff/document.rs`, `src/diff/state.rs`); o rádio marca com uma bolinha (`src/radio.rs`); a
