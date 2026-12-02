@@ -2009,9 +2009,26 @@ impl Janela {
         // O rascunho de um chat fora de vista: o lápis pequeno e "Rascunho: começo do texto" na
         // segunda linha, no lugar da hora (rodada de uso, item 1.4).
         let rascunho = if achado.is_none() { self.rascunho_fora_de_vista(&chat.id) } else { None };
+        // O chat trabalhando numa página do navegador: a linha de baixo diz o que ele faz nela
+        // (02/12/2026, "é pra funcionar com os chats normais também", como na lista dos bots). Vale
+        // enquanto ele roda e mexeu na página há menos de 30 s, para a linha não piscar entre
+        // uma ação e outra.
+        let navegando = (achado.is_none() && rascunho.is_none() && matches!(motor.execucao(&chat.id), Execucao::Rodando { .. }))
+            .then(|| motor.navegador_aberto().map(|n| n.estado(&chat.id)))
+            .flatten()
+            .and_then(|e| e.acao)
+            .filter(|a| a.em_curso || crate::modelo::agora().saturating_sub(a.quando) < 30)
+            .map(|a| {
+                h_flex()
+                    .gap(esp::E4)
+                    .min_w_0()
+                    .text_color(Cores::destaque_texto())
+                    .child(div().flex_none().child(icone(Lucide::Compass, 11., window)))
+                    .child(div().flex_1().min_w_0().truncate().child(super::navegador::texto_do_passo(&a)))
+            });
         // O cartão é uma linha só (o balão, o título e a hora); a de baixo volta na busca que achou
-        // no texto, para mostrar onde, e no rascunho.
-        let enxuta = achado.is_none() && rascunho.is_none();
+        // no texto, para mostrar onde, no rascunho e com o chat numa página.
+        let enxuta = achado.is_none() && rascunho.is_none() && navegando.is_none();
         // A pasta vem antes do trecho achado ("loja · …", "Sem pasta · …").
         let subtitulo_do_rascunho = rascunho.map(|r| {
             h_flex()
@@ -2052,7 +2069,7 @@ impl Janela {
         // lista fica no mínimo, e número mais hora comiam uns 80 px do título ("Nova co…")
         // (relatório de design, 16/11/2026).
         let quando = (em_painel.is_none() && subtitulo_do_rascunho.is_none()).then_some(hora);
-        let subtitulo = subtitulo.or(subtitulo_do_rascunho);
+        let subtitulo = subtitulo.or(subtitulo_do_rascunho).or(navegando);
         let sinal = sinal_do_chat(motor, chat);
         // A resposta nova já está no ponto do avatar: aqui o azul só entra quando lá vale outro.
         // O número do painel vem por último, para ficar sempre na mesma coluna, encostado na borda.

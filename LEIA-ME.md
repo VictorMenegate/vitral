@@ -312,6 +312,12 @@ componentes do GPUI Kit.
   Mudanças (rodada de uso, item 5.1). (3) `Chat::contexto_grande` põe uma linha no seletor
   de modelo, na aba do Claude, dizendo quanto a troca faz reler. O medidor da conversa (contexto,
   custo, modelo, conta e Compactar) já existia, no anel da caixa.
+- **As falas do meio do turno.** Enquanto o turno roda, o que o agente escreve no meio dele fica à
+  vista mesmo com as ferramentas recolhidas (dono, 27/11/2026). Com a resposta final, essas falas
+  entram no recolhido "Trabalhou…" junto das ferramentas e só aparecem ao abri-lo (dono,
+  02/12/2026: "quando mandar a mensagem final esconder as mensagens que manda quando tá fazendo,
+  tá ficando meio bagunçado"); o erro, o plano e o fim de um agente em segundo plano continuam à
+  vista (`mensagens::fica_fora_do_recolhido`, que recebe se o turno ainda roda).
 - **Marco de compactação.** Enquanto o Claude Code resume a conversa (o `/compact`, ou sozinho com
   o contexto cheio), a linha viva do turno diz "Compactando…" no lugar do "Pensando…", na conversa
   e na linha de estado da caixa (`mensagens::rotulo_do_turno_calado`, `Motor::compactando`). Ao
@@ -2952,6 +2958,9 @@ seguem sem ele.
   (`imagem_marcada`: contornos e números desenhados na foto, gravada na pasta das capturas).
   Enquanto marca, a página não muda de tamanho: o que ela diz estar debaixo do mouse tem de bater
   com a foto parada. Na bancada, `VITRAL_TELA=marcar:<endereço>` abre já marcando, com uma marca.
+- **Nos chats comuns** (dono, 02/12/2026: "é pra funcionar com os chats normais também"): tudo
+  acima vale por aba de chat, bot ou não; a lista de conversas diz o que o chat faz na página
+  enquanto ele roda e mexeu nela há menos de 30 s (a linha de baixo, com a bússola).
 - **Nos Bots.** A tela do time (canal, fluxo, bot) tem em cima a faixa **Navegando agora**
   (`navegador::faixa_dos_bots_navegando`): a página de cada bot ao vivo, com o rosto e o que ele
   faz nela; o clique abre a página na tela cheia, com a caixa de pedir ao bot. A lista dos bots

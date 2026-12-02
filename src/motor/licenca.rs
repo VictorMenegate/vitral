@@ -170,6 +170,14 @@ impl Motor {
         }
     }
 
+    /// Devolve aos agentes todas as páginas que você tinha assumido (a tela cheia fechou).
+    pub fn devolver_paginas(&mut self, cx: &mut Context<Self>) {
+        if !self.paginas_com_voce.is_empty() {
+            self.paginas_com_voce.clear();
+            cx.notify();
+        }
+    }
+
     /// A aba do chat está com você (o "Assumir"), e o agente não mexe nela.
     pub fn pagina_com_voce(&self, chat: &str) -> bool {
         self.paginas_com_voce.contains(chat)

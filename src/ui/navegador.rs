@@ -198,7 +198,7 @@ pub(super) fn alvo_a_mostrar(acao: &Acao) -> Option<[f32; 4]> {
 }
 
 /// Um passo do agente na lista, no passado ou em curso.
-fn texto_do_passo(acao: &Acao) -> SharedString {
+pub(super) fn texto_do_passo(acao: &Acao) -> SharedString {
     let alvo = crate::bots::uma_linha(&acao.alvo, 48);
     match (acao.tipo, acao.em_curso) {
         (TipoDeAcao::Abrir, true) => tr!("Abrindo {alvo}", alvo = alvo),
@@ -1240,10 +1240,14 @@ impl Janela {
 
     /// O "Voltar ao chat": o navegador sai da janela inteira e a conversa volta. A página que
     /// você tinha assumido volta para o agente.
+    ///
+    /// Não lê a tela: o "Voltar ao chat" e o "Deixar flutuando" chamam daqui de dentro dela, e
+    /// ler a tela no meio da atualização dela derrubava o app (02/12/2026). Só se assume página
+    /// pela tela cheia, então fechar devolve todas.
     pub(super) fn fechar_navegador_cheio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let (Some(tela), Some(motor)) = (self.navegador.take(), self.motor.clone()) {
-            let dono = tela.read(cx).dono.clone();
-            motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx));
+        self.navegador = None;
+        if let Some(motor) = self.motor.clone() {
+            motor.update(cx, |m, cx| m.devolver_paginas(cx));
         }
         self.focar_composer(window, cx);
         cx.notify();
@@ -1251,9 +1255,8 @@ impl Janela {
 
     /// Fecha o navegador: a aba dele sai da direita, que volta para "Este chat".
     pub(super) fn fechar_navegador(&mut self, cx: &mut Context<Self>) {
-        if let (Some(tela), Some(motor)) = (self.navegador.as_ref(), self.motor.clone()) {
-            let dono = tela.read(cx).dono.clone();
-            motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx));
+        if let Some(motor) = self.motor.clone() {
+            motor.update(cx, |m, cx| m.devolver_paginas(cx));
         }
         (self.navegador, self.navegador_no_painel) = (None, false);
         if self.aba_direita == super::abas_direita::AbaDireita::Navegador {

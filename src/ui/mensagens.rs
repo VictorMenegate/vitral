@@ -552,7 +552,8 @@ impl Janela {
         // Os recolhidos ("Trabalhou…", a revisão da memória) que um clique acabou de abrir: os blocos
         // de dentro entram com fade e 6 px de cima, uma vez (o primeiro índice e o fim, sem eles).
         let agora_mesmo_aberto = std::time::Instant::now();
-        let mut abrindo: Vec<(usize, usize)> = Vec::new();
+        // Os recolhidos que um clique acabou de abrir: o começo, o fim e se o turno ainda roda.
+        let mut abrindo: Vec<(usize, usize, bool)> = Vec::new();
         // O separador "Novo" leva o índice do bloco logo depois dele: a abertura no começo da
         // resposta o deixa à vista no alto (conferência, 16/11/2026).
         let separador_do_novo = |seguinte: usize| {
@@ -577,7 +578,7 @@ impl Janela {
                 let chave = format!("{}:{indice}:memoria", chat.id);
                 let aberta = self.expandidos.contains(&chave);
                 if aberta && self.abertos_agora.recente(&chave, agora_mesmo_aberto) {
-                    abrindo.push((indice, fim_item));
+                    abrindo.push((indice, fim_item, false));
                 }
                 let rodando = fim_item == chat.itens.len() && motor.revendo_memoria(&chat.id);
                 let itens_da_revisao = &chat.itens[indice..fim_item];
@@ -603,7 +604,7 @@ impl Janela {
                 turno_posto = Some(turno.mensagem);
                 let aberto = self.expandidos.contains(&turno.chave(&chat.id));
                 if aberto && self.abertos_agora.recente(&turno.chave(&chat.id), agora_mesmo_aberto) {
-                    abrindo.push((turno.mensagem, turno.resposta));
+                    abrindo.push((turno.mensagem, turno.resposta, turno.ao_vivo));
                 }
                 let fim = visiveis[i..].iter().position(|(k, _)| *k >= turno.resposta).map_or(visiveis.len(), |p| i + p);
                 // O separador "Novo" de um item lá dentro fica antes da linha.
@@ -631,7 +632,7 @@ impl Janela {
                         if let Some(plano) = plano_na_conversa(escondido) {
                             // O cartão do plano abre e fecha: sempre montado, sem altura guardada.
                             blocos.push(Planejado::pronto(Bloco::Texto, Some(k), eu.plano_respondido(ctx, k, plano, cx)));
-                        } else if fica_fora_do_recolhido(escondido) {
+                        } else if fica_fora_do_recolhido(escondido, turno.ao_vivo) {
                             let chave = chave_do_item(TipoDaChave::Item, k, escondido, &extras_de(k));
                             blocos.push(
                                 Planejado::novo(Some(k), chave, move || eu.item(ctx, k, escondido, window, cx)).fica_montado(fica_montado([escondido])),
@@ -931,8 +932,9 @@ impl Janela {
             let abre = !sem_entrada
                 && montado
                 && indice.is_some_and(|i| {
-                    abrindo.iter().any(|(de, ate)| i > *de && i < *ate)
-                        && chat.itens.get(i).is_some_and(|item| !fica_fora_do_recolhido(item) && plano_na_conversa(item).is_none())
+                    abrindo.iter().any(|(de, ate, ao_vivo)| {
+                        i > *de && i < *ate && chat.itens.get(i).is_some_and(|item| !fica_fora_do_recolhido(item, *ao_vivo) && plano_na_conversa(item).is_none())
+                    })
                 });
             lista = match (indice, entrada) {
                 (Some(i), Some(nova)) => lista.child(movimento::entrada_subindo(("entra", i), nova, De::Baixo, caixa)),
@@ -3233,13 +3235,15 @@ fn resumo_ao_vivo(itens: &[Item], turno: TurnoRecolhivel) -> String {
     partes.join(" · ")
 }
 
-/// O que fica à vista com o turno recolhido: todo texto que o agente escreve no meio do turno, o
-/// aviso de erro e o cartão de falha. O recolhido esconde as ferramentas, não o que ele diz (dono,
-/// 27/11/2026: "mesmo quando tá minimizado tinha que aparecer os textos de retorno que manda
-/// durante o chat"; antes só ficava o texto que terminava em pergunta).
-pub(super) fn fica_fora_do_recolhido(item: &Item) -> bool {
+/// O que fica à vista com o turno recolhido: o aviso de erro, o cartão de falha e, com o turno
+/// ainda rodando, o texto que o agente escreve no meio dele (dono, 27/11/2026: "mesmo quando tá
+/// minimizado tinha que aparecer os textos de retorno que manda durante o chat"). Com a resposta
+/// final, os textos do meio entram no recolhido junto das ferramentas e só aparecem ao abri-lo
+/// (dono, 02/12/2026: "quando mandar a mensagem final esconder as mensagens que manda quando tá
+/// fazendo, tá ficando meio bagunçado").
+pub(super) fn fica_fora_do_recolhido(item: &Item, ao_vivo: bool) -> bool {
     match item {
-        Item::Assistente { texto, .. } => !texto.trim().is_empty(),
+        Item::Assistente { texto, .. } => ao_vivo && !texto.trim().is_empty(),
         // O marco de compactação diz onde o contexto foi cortado: fica à vista.
         Item::Aviso { texto, erro, .. } => {
             *erro || tipo_aviso(texto, *erro) == ClasseAvisoChat::Alerta || texto.starts_with(crate::motor::CONTEXTO_COMPACTADO)
@@ -7249,8 +7253,8 @@ mod testes {
     fn o_fim_do_agente_fica_fora_do_turno_recolhido() {
         use super::fica_fora_do_recolhido;
         let fim = |erro: bool| Item::FimDoAgente { chamada: "t".into(), descricao: "Mapear o carrinho".into(), erro, durou: 60, em: 0 };
-        assert!(fica_fora_do_recolhido(&fim(true)));
-        assert!(fica_fora_do_recolhido(&fim(false)));
+        assert!(fica_fora_do_recolhido(&fim(true), false));
+        assert!(fica_fora_do_recolhido(&fim(false), false));
     }
 
     #[test]
@@ -7495,11 +7499,12 @@ mod testes {
         // Sem texto intermediário (só a trilha e a resposta), não recolhe: a trilha já basta.
         let curto = vec![usuario("faz"), ferramenta("Bash", "ls", Some("ok"), false), assistente("Feito.")];
         assert!(turnos_recolhiveis(&curto, false).is_empty());
-        // Os textos do meio (o "Vou olhar." e a pergunta) e o erro ficam à vista; a ferramenta, não.
-        assert!(fica_fora_do_recolhido(&itens[4]));
-        assert!(fica_fora_do_recolhido(&itens[1]));
-        assert!(!fica_fora_do_recolhido(&itens[2]));
-        assert!(fica_fora_do_recolhido(&Item::Aviso { texto: "O turno terminou com erro: x".into(), erro: true, em: 0 }));
+        // Com o turno rodando, os textos do meio (o "Vou olhar." e a pergunta) ficam à vista; com a
+        // resposta final, entram no recolhido. O erro fica sempre; a ferramenta, nunca.
+        assert!(fica_fora_do_recolhido(&itens[4], true) && fica_fora_do_recolhido(&itens[1], true));
+        assert!(!fica_fora_do_recolhido(&itens[4], false) && !fica_fora_do_recolhido(&itens[1], false));
+        assert!(!fica_fora_do_recolhido(&itens[2], true));
+        assert!(fica_fora_do_recolhido(&Item::Aviso { texto: "O turno terminou com erro: x".into(), erro: true, em: 0 }, false));
         // Sem hora, sem número.
         let sem_hora: Vec<Item> = itens.iter().map(|i| match i {
             Item::Usuario { texto, .. } => usuario(texto),
@@ -7680,9 +7685,9 @@ mod testes {
         assert_eq!(plano_na_conversa(&ferramenta("Bash", "Bash · ls", Some("ok"), false)), None);
         assert_eq!(plano_na_conversa(&usuario("oi")), None);
         // Com o turno recolhido em "Trabalhou…", o cartão fica à vista.
-        assert!(fica_fora_do_recolhido(&aprovado) && fica_fora_do_recolhido(&recusado));
-        assert!(!fica_fora_do_recolhido(&chamada_do_plano(Some("ok"), false, None)));
-        assert!(!fica_fora_do_recolhido(&ferramenta("Bash", "Bash · ls", Some("ok"), false)));
+        assert!(fica_fora_do_recolhido(&aprovado, false) && fica_fora_do_recolhido(&recusado, false));
+        assert!(!fica_fora_do_recolhido(&chamada_do_plano(Some("ok"), false, None), false));
+        assert!(!fica_fora_do_recolhido(&ferramenta("Bash", "Bash · ls", Some("ok"), false), false));
         // A linha de quando não há o texto, e o que o turno espera enquanto o pedido está aberto.
         assert_eq!(verbo_da_ferramenta("ExitPlanMode", false), "Propôs um plano");
         assert_eq!(texto_atividade(&[usuario("oi"), chamada_do_plano(None, false, None)], false, 0), "Esperando a sua aprovação…");
@@ -7704,8 +7709,8 @@ mod testes {
         use super::rotulo_do_turno_calado;
         let texto = crate::motor::marco_da_compactacao(false, Some(168_432));
         assert_eq!(tipo_aviso(&texto, false), ClasseAvisoChat::Marco);
-        assert!(fica_fora_do_recolhido(&Item::Aviso { em: 0, texto, erro: false }));
-        assert!(!fica_fora_do_recolhido(&Item::Aviso { em: 0, texto: "Nova tentativa".into(), erro: false }));
+        assert!(fica_fora_do_recolhido(&Item::Aviso { em: 0, texto, erro: false }, false));
+        assert!(!fica_fora_do_recolhido(&Item::Aviso { em: 0, texto: "Nova tentativa".into(), erro: false }, false));
         assert_eq!(rotulo_do_turno_calado(true, false), "Compactando…");
         assert_eq!(rotulo_do_turno_calado(true, true), "Compactando…");
         assert_eq!(rotulo_do_turno_calado(false, true), "Agentes trabalhando em segundo plano…");
