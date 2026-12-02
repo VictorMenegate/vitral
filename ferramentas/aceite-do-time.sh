@@ -17,7 +17,8 @@
 #      wtype; sem ele, esta conferência é pulada).
 #  11. navegador_pedir_ajuda: sem página aberta é recusado; com uma página (servida daqui mesmo),
 #      o chat fica esperando você e o navegador vem para a frente (pulada sem navegador na
-#      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim).
+#      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim, e
+#      FOTO_DO_CURSOR=<arquivo.png>, a do agente clicando, com o cursor e o contorno dele).
 #  12. o fluxo com etapas juntas, campos e condição: as duas juntas rodam ao mesmo tempo, os
 #      campos entregues por responder_etapa são conferidos, a etapa cuja condição não vale é
 #      pulada e a que vale roda; a etapa que pede campos e não os entrega faz o fluxo falhar;
@@ -235,6 +236,14 @@ if abriu and not abriu.get("isError") and "Entrar na loja" in texto(abriu):
     foto = os.environ.get("FOTO_DA_AJUDA")
     if foto and shutil.which("grim"):
         time.sleep(2)
+        subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
+    # FOTO_DO_CURSOR=<arquivo.png>: o agente clica no botão com a página à vista, e a foto sai no
+    # meio do clique, com o cursor dele e o contorno do alvo (só a foto: não é conferência).
+    foto = os.environ.get("FOTO_DO_CURSOR")
+    if foto and shutil.which("grim"):
+        time.sleep(2)
+        threading.Thread(target=lambda: chamar(solto, "navegador_clicar", {"alvo": "Entrar"}, 20), daemon=True).start()
+        time.sleep(0.6)
         subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
 else:
     print("pulou o chat que pede ajuda no navegador fica esperando você (a página não abriu: " + texto(abriu)[:120] + ")")

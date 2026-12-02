@@ -837,6 +837,9 @@ pub struct Janela {
     navegador_no_painel: bool,
     /// As faixas "abriu tal página no navegador" que você fechou (o chat e o endereço).
     faixas_do_navegador_fechadas: std::collections::HashSet<String>,
+    /// A soma das versões das miniaturas à vista no painel da direita: quando muda, o painel se
+    /// refaz (o vídeo da página chega por conta própria, sem o motor avisar).
+    marca_das_miniaturas: u64,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -980,6 +983,17 @@ fn linha_dos_quadros(quadros: u32, campo: Option<(u32, Duration)>) -> String {
 impl Janela {
     pub fn new(motor: Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         iniciar_contador_de_quadros(cx);
+        // As miniaturas do navegador ao vivo: confere 10 vezes por segundo se o vídeo de alguma
+        // página à vista no painel mudou (02/12/2026). Sem navegador, sai na hora.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                if this.update(cx, |janela, cx| janela.acompanhar_miniaturas(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar")));
         let mut assinaturas = vec![cx.subscribe_in(&busca, window, |this, _, evento, _, cx| {
             if matches!(evento, InputEvent::Change) {
@@ -1116,6 +1130,7 @@ impl Janela {
             navegador: None,
             navegador_no_painel: false,
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
+            marca_das_miniaturas: 0,
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,

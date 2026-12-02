@@ -29,13 +29,13 @@
 //! navegador; a rolagem do touchpad enchia a fila; o link de aba nova sumia.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -47,8 +47,22 @@ use serde_json::{Value, json};
 /// tamanho da janela do Vitral.
 pub const LARGURA: u32 = 1280;
 pub const ALTURA: u32 = 800;
-/// De quanto em quanto tempo a foto da página é tirada, com a aba à vista.
+/// De quanto em quanto tempo a foto da página é tirada, com a aba à vista e sem o vídeo (no
+/// Windows, que fala pela porta); com o vídeo, de quanto em quanto o endereço e o título são lidos.
 const ENTRE_FOTOS: Duration = Duration::from_millis(500);
+/// O lado maior do vídeo de uma miniatura (o painel da direita).
+const LADO_DA_MINIATURA: u32 = 640;
+/// Quanto o agente espera, com alguém olhando, entre mostrar o alvo e clicar nele: o cursor dele
+/// anda até lá e o contorno aparece antes do clique.
+const MOSTRAR_O_ALVO: Duration = Duration::from_millis(350);
+
+/// A versão das fotos, uma para todas as abas: a foto tirada e o quadro do vídeo passam pela
+/// mesma, e a tela refaz a imagem quando ela muda.
+static VERSAO_DAS_FOTOS: AtomicU64 = AtomicU64::new(0);
+
+fn nova_versao() -> u64 {
+    VERSAO_DAS_FOTOS.fetch_add(1, Ordering::Relaxed) + 1
+}
 /// Quanto uma página pode demorar para carregar antes de a ferramenta responder assim mesmo.
 const ESPERA_DA_PAGINA: Duration = Duration::from_secs(15);
 /// Quanto do texto da página vai para o agente.
@@ -184,12 +198,25 @@ struct Cano {
     sessoes: Mutex<HashMap<String, mpsc::Sender<String>>>,
     esperando: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     vivo: AtomicBool,
+    /// O estado de cada aba que manda vídeo (`Page.startScreencast`), pela sessão: o quadro que
+    /// chega vira a foto dela aqui mesmo, sem passar pela thread da aba.
+    quadros: Mutex<HashMap<String, Arc<Mutex<Estado>>>>,
+    /// Os ids das confirmações de quadro: a resposta delas não interessa a ninguém.
+    acks: Mutex<HashSet<u64>>,
 }
 
 #[cfg(unix)]
 impl Cano {
     fn novo(escrita: std::io::PipeWriter, leitura: std::io::PipeReader) -> Arc<Cano> {
-        let cano = Arc::new(Cano { escrita: Mutex::new(escrita), proximo: std::sync::atomic::AtomicU64::new(1_000_000), sessoes: Mutex::new(HashMap::new()), esperando: Mutex::new(HashMap::new()), vivo: AtomicBool::new(true) });
+        let cano = Arc::new(Cano {
+            escrita: Mutex::new(escrita),
+            proximo: std::sync::atomic::AtomicU64::new(1_000_000),
+            sessoes: Mutex::new(HashMap::new()),
+            esperando: Mutex::new(HashMap::new()),
+            vivo: AtomicBool::new(true),
+            quadros: Mutex::new(HashMap::new()),
+            acks: Mutex::new(HashSet::new()),
+        });
         let lido = cano.clone();
         let _ = std::thread::Builder::new().name("vitral-navegador-cano".into()).spawn(move || {
             let mut leitor = io::BufReader::new(leitura);
@@ -206,6 +233,13 @@ impl Cano {
                 let Ok(texto) = String::from_utf8(std::mem::take(&mut mensagem)) else { continue };
                 let Ok(valor) = serde_json::from_str::<Value>(&texto) else { continue };
                 if let Some(sessao) = valor["sessionId"].as_str() {
+                    if valor["method"] == "Page.screencastFrame" {
+                        lido.quadro(sessao, &valor["params"]);
+                        continue;
+                    }
+                    if valor["id"].as_u64().is_some_and(|id| travar(&lido.acks).remove(&id)) {
+                        continue;
+                    }
                     if let Some(fila) = travar(&lido.sessoes).get(sessao) {
                         let _ = fila.send(texto);
                     }
@@ -217,6 +251,7 @@ impl Cano {
             lido.vivo.store(false, Ordering::Relaxed);
             travar(&lido.sessoes).clear();
             travar(&lido.esperando).clear();
+            travar(&lido.quadros).clear();
         });
         cano
     }
@@ -231,6 +266,19 @@ impl Cano {
 
     fn novo_id(&self) -> u64 {
         self.proximo.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Um quadro do vídeo de uma aba: vira a foto dela, e só depois a confirmação volta ao
+    /// navegador, que não manda o seguinte antes dela (o freio natural: quadro que a tela não
+    /// acompanha não se acumula).
+    fn quadro(&self, sessao: &str, parametros: &Value) {
+        let estado = travar(&self.quadros).get(sessao).cloned();
+        if let Some(foto) = estado.as_ref().and_then(|_| foto_do_quadro(parametros)) {
+            travar(estado.as_ref().unwrap()).foto = Some(foto);
+        }
+        let id = self.novo_id();
+        travar(&self.acks).insert(id);
+        let _ = self.mandar(&json!({ "id": id, "sessionId": sessao, "method": "Page.screencastFrameAck", "params": { "sessionId": parametros["sessionId"] } }));
     }
 
     /// Uma chamada ao navegador, fora de qualquer aba (abrir, ligar e fechar abas).
@@ -251,6 +299,22 @@ impl Cano {
             None => Ok(valor["result"].clone()),
         }
     }
+}
+
+/// A foto de um quadro do vídeo (`Page.screencastFrame`): o JPEG decodificado, e o tamanho da
+/// página em px de CSS (o quadro da miniatura é menor que ela; o clique se guia pela página).
+fn foto_do_quadro(parametros: &Value) -> Option<Foto> {
+    let jpeg = crate::imagens_recebidas::decodificar(parametros["data"].as_str()?)?;
+    let imagem = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).ok()?;
+    let mut rgba = imagem.to_rgba8();
+    rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    let (largura, altura) = (rgba.width(), rgba.height());
+    let meta = &parametros["metadata"];
+    let pagina = match (meta["deviceWidth"].as_f64(), meta["deviceHeight"].as_f64()) {
+        (Some(l), Some(a)) if l >= 1. && a >= 1. => (l.round() as u32, a.round() as u32),
+        _ => (largura, altura),
+    };
+    Some(Foto { versao: nova_versao(), largura, altura, pagina, bgra: Arc::new(rgba.into_raw()) })
 }
 
 /// Por onde uma aba fala com o navegador: o WebSocket dela (a porta, no Windows) ou a sessão
@@ -293,8 +357,17 @@ impl Drop for Ligacao {
     fn drop(&mut self) {
         if let Ligacao::Cano { cano, sessao, .. } = self {
             travar(&cano.sessoes).remove(sessao.as_str());
+            travar(&cano.quadros).remove(sessao.as_str());
         }
     }
+}
+
+/// O elemento que o agente vai clicar ou preencher: o centro dele e a caixa (x, y, largura e
+/// altura, em px de CSS), já na vista.
+struct Alvo {
+    x: f64,
+    y: f64,
+    caixa: [f32; 4],
 }
 
 struct Cdp {
@@ -472,6 +545,24 @@ impl Cdp {
     }
 
     /// A foto do que está à vista, em PNG.
+    /// A aba fala pelo cano (Linux e macOS): é aí que o vídeo da página funciona.
+    fn por_cano(&self) -> bool {
+        #[cfg(unix)]
+        return matches!(self.ligacao, Ligacao::Cano { .. });
+        #[cfg(not(unix))]
+        false
+    }
+
+    /// Os quadros do vídeo desta aba passam a virar a foto de `estado`.
+    fn receber_quadros(&self, estado: &Arc<Mutex<Estado>>) {
+        #[cfg(unix)]
+        if let Ligacao::Cano { cano, sessao, .. } = &self.ligacao {
+            travar(&cano.quadros).insert(sessao.clone(), estado.clone());
+        }
+        #[cfg(not(unix))]
+        let _ = estado;
+    }
+
     fn fotografar(&mut self) -> Result<Vec<u8>, String> {
         let foto = self.chamar("Page.captureScreenshot", json!({ "format": "png" }))?;
         crate::imagens_recebidas::decodificar(foto["data"].as_str().unwrap_or_default()).filter(|b| !b.is_empty()).ok_or_else(|| "a foto da página veio vazia".to_string())
@@ -487,7 +578,7 @@ impl Cdp {
     /// O centro do elemento que `alvo` cita (o número da leitura, um seletor CSS ou o texto dele),
     /// já trazido para a vista. O erro diz ao agente o que houve: não achou, o número não existe
     /// mais, ou há outra coisa por cima dele.
-    fn achar(&mut self, alvo: &str) -> Result<(f64, f64), String> {
+    fn achar(&mut self, alvo: &str) -> Result<Alvo, String> {
         let codigo = format!("({ACHAR_NA_PAGINA})({})", serde_json::to_string(alvo).unwrap_or_else(|_| "\"\"".into()));
         let achado = self.avaliar(&codigo)?;
         let ponto: Value = achado.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
@@ -499,7 +590,10 @@ impl Cdp {
             });
         }
         match (ponto["x"].as_f64(), ponto["y"].as_f64()) {
-            (Some(x), Some(y)) => Ok((x, y)),
+            (Some(x), Some(y)) => {
+                let lado = |chave: &str| ponto[chave].as_f64().unwrap_or_default() as f32;
+                Ok(Alvo { x, y, caixa: [lado("l"), lado("t"), lado("w"), lado("h")] })
+            }
             _ => Err(format!("Não achei \"{alvo}\" na página. Use navegador_ler para ver os números do que dá para clicar.")),
         }
     }
@@ -557,7 +651,7 @@ const ACHAR_NA_PAGINA: &str = r#"(alvo) => {
     const por = (cima.innerText || cima.getAttribute('aria-label') || cima.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 60);
     return JSON.stringify({ erro: 'coberto', por });
   }
-  return JSON.stringify({ x, y });
+  return JSON.stringify({ x, y, l: r.left, t: r.top, w: r.width, h: r.height });
 }"#;
 
 /// Escolhe a opção de uma lista (`<select>`) pelo texto dela: digitar numa lista não escreve
@@ -915,6 +1009,8 @@ pub struct Foto {
     pub versao: u64,
     pub largura: u32,
     pub altura: u32,
+    /// O tamanho da página em px de CSS: o da foto, menos no vídeo da miniatura, que é menor.
+    pub pagina: (u32, u32),
     pub bgra: Arc<Vec<u8>>,
 }
 
@@ -928,7 +1024,12 @@ pub struct Estado {
     pub carregando: bool,
     /// O que o agente fez por último na aba (a tela diz "Clicando em “Comprar”"), e quando.
     pub acao: Option<Acao>,
+    /// As últimas ações do agente na aba, a mais nova por último (a lista de passos da tela).
+    pub passos: Vec<Acao>,
 }
+
+/// Quantos passos a aba guarda.
+const PASSOS_GUARDADOS: usize = 30;
 
 /// Uma ação do agente na página, para a tela contar (estudo do OpenBot, 30/11/2026: lá a
 /// conversa avisa quando o agente abriu uma página, e a aba mostra quem está nela).
@@ -940,6 +1041,11 @@ pub struct Acao {
     pub quando: u64,
     /// A ação ainda está em curso.
     pub em_curso: bool,
+    /// Onde está o alvo na página (x, y, largura e altura, em px de CSS), quando há um: a tela
+    /// leva o cursor do agente até ele e o contorna (02/12/2026, "ver o que estão fazendo").
+    pub caixa: Option<[f32; 4]>,
+    /// Quando a ação terminou (o contorno some pouco depois).
+    pub terminou: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -977,6 +1083,8 @@ struct Centro {
     abas: Mutex<HashMap<String, Arc<Aba>>>,
     /// O dono da aba que a tela mostra (`None`: a tela está fechada). Só ela tira fotos.
     a_vista: Mutex<Option<String>>,
+    /// Os donos das abas à vista em miniatura (o painel da direita): elas mandam um vídeo menor.
+    miniaturas: Mutex<HashSet<String>>,
     /// As capturas pedidas pelos agentes, contadas para os arquivos se revezarem.
     capturas_feitas: Mutex<u32>,
     parou: AtomicBool,
@@ -1010,7 +1118,7 @@ impl Navegador {
     /// agentes pedem ficam gravadas. Nada abre ainda: o Chromium sobe no primeiro pedido.
     pub fn novo(perfil: PathBuf, capturas: PathBuf) -> Navegador {
         Navegador {
-            centro: Arc::new(Centro { perfil, capturas, processo: Mutex::new(None), abas: Mutex::new(HashMap::new()), a_vista: Mutex::new(None), capturas_feitas: Mutex::new(0), parou: AtomicBool::new(false) }),
+            centro: Arc::new(Centro { perfil, capturas, processo: Mutex::new(None), abas: Mutex::new(HashMap::new()), a_vista: Mutex::new(None), miniaturas: Mutex::new(HashSet::new()), capturas_feitas: Mutex::new(0), parou: AtomicBool::new(false) }),
         }
     }
 
@@ -1055,9 +1163,19 @@ impl Navegador {
         travar(&self.centro.abas).get(dono).map(|aba| travar(&aba.estado).clone()).unwrap_or_default()
     }
 
+    /// A versão da foto da aba do dono (0 sem foto ou sem aba), sem copiar o estado.
+    pub fn versao_da_foto(&self, dono: &str) -> u64 {
+        travar(&self.centro.abas).get(dono).and_then(|aba| travar(&aba.estado).foto.as_ref().map(|f| f.versao)).unwrap_or(0)
+    }
+
     /// Qual aba a tela mostra (`None`: a tela fechou). Só essa tira fotos.
     pub fn olhar(&self, dono: Option<&str>) {
         *travar(&self.centro.a_vista) = dono.map(str::to_string);
+    }
+
+    /// As abas à vista em miniatura (o painel da direita): mandam um vídeo menor.
+    pub fn miniaturas(&self, donos: impl IntoIterator<Item = String>) {
+        *travar(&self.centro.miniaturas) = donos.into_iter().collect();
     }
 
     /// Os donos das abas abertas, a sua primeiro.
@@ -1088,13 +1206,18 @@ impl Drop for Navegador {
 fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>, estado: Arc<Mutex<Estado>>) {
     let mut aberta: Option<(String, Cdp)> = None;
     let mut atrasados: VecDeque<Pedido> = VecDeque::new();
-    let (mut versao, mut ultima_foto, mut ultimo_uso) = (0u64, Vec::<u8>::new(), Instant::now());
+    let (mut ultima_foto, mut ultimo_uso) = (Vec::<u8>::new(), Instant::now());
     let mut foto_devida = false;
+    // O tamanho da página agora e o vídeo que ela manda (o lado maior e de quantos em quantos
+    // quadros do navegador), se manda.
+    let mut tamanho = (LARGURA, ALTURA);
+    let mut transmitindo: Option<(u32, u32, u32)> = None;
     loop {
         let Some(centro) = centro.upgrade().filter(|c| !c.parou.load(Ordering::Relaxed)) else {
             break;
         };
         let a_vista = travar(&centro.a_vista).as_deref() == Some(dono.as_str());
+        let miniatura = travar(&centro.miniaturas).contains(&dono);
         let mut pedido = match atrasados.pop_front() {
             Some(pedido) => Some(pedido),
             None => match fila.recv_timeout(if a_vista { ENTRE_FOTOS } else { Duration::from_secs(5) }) {
@@ -1129,6 +1252,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
                 }
             }
             pedido = Some(Pedido::Tamanho { largura, altura });
+            tamanho = (largura.clamp(320, 3840), altura.clamp(240, 2400));
         }
         if let Some(pedido) = pedido {
             ultimo_uso = Instant::now();
@@ -1136,8 +1260,10 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             if aberta.is_none() {
                 match centro.via().and_then(abrir_aba) {
                     Ok(nova) => {
+                        nova.1.receber_quadros(&estado);
                         aberta = Some(nova);
                         travar(&estado).erro = None;
+                        (transmitindo, tamanho) = (None, (LARGURA, ALTURA));
                     }
                     Err(erro) => {
                         let mut agora = travar(&estado);
@@ -1155,7 +1281,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             // A aba de um agente tira uma foto depois de cada ação dele, mesmo sem ninguém olhando:
             // é a miniatura que a conversa mostra.
             foto_devida |= matches!(pedido, Pedido::Ferramenta { .. });
-            let falha = atender(cdp, pedido, &centro, &estado).err();
+            let falha = atender(cdp, pedido, &centro, &estado, a_vista || miniatura).err();
             let onde = cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string));
             let caiu = cdp.caiu;
             let mut agora = travar(&estado);
@@ -1168,16 +1294,42 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             agora.erro = if caiu { Some("O navegador parou. A próxima ação abre de novo.".into()) } else { falha };
             drop(agora);
             if caiu {
-                aberta = None;
+                (aberta, transmitindo) = (None, None);
                 continue;
             }
         } else if !a_vista && ultimo_uso.elapsed() > OCIOSA {
             break;
         }
-        // A foto e o endereço de agora, para a tela (só a aba à vista).
-        if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista || foto_devida) {
+        // O vídeo da página (só pelo cano): no tamanho dela com a aba à vista, menor com ela em
+        // miniatura, nenhum sem ninguém olhando. Chega como quadros JPEG só quando a página muda
+        // (02/12/2026; antes era uma foto PNG a cada meio segundo, só na janela inteira).
+        if let Some((_, cdp)) = aberta.as_mut().filter(|(_, c)| c.por_cano()) {
+            let desejado = if a_vista {
+                Some((tamanho.0, tamanho.1, 2))
+            } else if miniatura {
+                let escala = (LADO_DA_MINIATURA as f32 / tamanho.0.max(tamanho.1) as f32).min(1.);
+                Some(((tamanho.0 as f32 * escala) as u32, (tamanho.1 as f32 * escala) as u32, 6))
+            } else {
+                None
+            };
+            if desejado != transmitindo {
+                if transmitindo.is_some() {
+                    let _ = cdp.chamar("Page.stopScreencast", json!({}));
+                }
+                if let Some((largura, altura, cada)) = desejado {
+                    let _ = cdp.chamar("Page.startScreencast", json!({ "format": "jpeg", "quality": 80, "maxWidth": largura, "maxHeight": altura, "everyNthFrame": cada }));
+                    // Uma foto já: o primeiro quadro só vem quando a página muda.
+                    foto_devida = true;
+                }
+                transmitindo = desejado;
+            }
+        }
+        // A foto e o endereço de agora, para a tela (a aba à vista ou em miniatura). Com o vídeo,
+        // a foto só depois de uma ação do agente ou ao começar.
+        if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista || miniatura || foto_devida) {
+            let fotografar = foto_devida || transmitindo.is_none();
             foto_devida = false;
-            let png = cdp.fotografar().ok();
+            let png = if fotografar { cdp.fotografar().ok() } else { None };
             let onde: Value = cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
             // Só a foto que mudou vira imagem nova (a tela não refaz nada com a página parada).
             let nova = png.filter(|png| *png != ultima_foto).and_then(|png| {
@@ -1185,8 +1337,8 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
                 ultima_foto = png;
                 let mut rgba = imagem.to_rgba8();
                 rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                versao += 1;
-                Some(Foto { versao, largura: rgba.width(), altura: rgba.height(), bgra: Arc::new(rgba.into_raw()) })
+                let (largura, altura) = (rgba.width(), rgba.height());
+                Some(Foto { versao: nova_versao(), largura, altura, pagina: (largura, altura), bgra: Arc::new(rgba.into_raw()) })
             });
             let mut agora = travar(&estado);
             if let Some(foto) = nova {
@@ -1218,7 +1370,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
 
 /// Atende um pedido. O erro é o que mostrar na tela (um endereço que não abre); a ligação que
 /// caiu fica marcada no `Cdp`. O erro de uma ferramenta vai para quem a chamou.
-fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado>) -> Result<(), String> {
+fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado>, assistido: bool) -> Result<(), String> {
     match pedido {
         Pedido::Acordar => {}
         Pedido::Abrir(texto) => match endereco_completo(&texto) {
@@ -1256,11 +1408,25 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
             cdp.avisos.clear();
             if let Some(tipo) = TipoDeAcao::da_ferramenta(&nome) {
                 let alvo = ["url", "alvo"].iter().find_map(|chave| argumentos[*chave].as_str()).unwrap_or_default().trim().to_string();
-                travar(estado).acao = Some(Acao { tipo, alvo, quando: crate::modelo::agora(), em_curso: true });
+                let acao = Acao { tipo, alvo, quando: crate::modelo::agora(), em_curso: true, caixa: None, terminou: None };
+                let mut agora = travar(estado);
+                agora.acao = Some(acao.clone());
+                agora.passos.push(acao);
+                if agora.passos.len() > PASSOS_GUARDADOS {
+                    agora.passos.remove(0);
+                }
             }
-            let resultado = ferramenta(cdp, &nome, &argumentos, liberados.as_deref(), centro);
-            if let Some(acao) = travar(estado).acao.as_mut() {
-                acao.em_curso = false;
+            let resultado = ferramenta(cdp, &nome, &argumentos, liberados.as_deref(), centro, estado, assistido);
+            {
+                let mut agora = travar(estado);
+                if let Some(acao) = agora.acao.as_mut().filter(|a| a.em_curso) {
+                    acao.em_curso = false;
+                    acao.terminou = Some(Instant::now());
+                    let feita = acao.clone();
+                    if let Some(ultimo) = agora.passos.last_mut() {
+                        *ultimo = feita;
+                    }
+                }
             }
             // O que a página fez sozinha no caminho (um aviso que ela abriu) vai junto.
             let avisos = std::mem::take(&mut cdp.avisos).join("\n");
@@ -1293,10 +1459,27 @@ fn fora_do_liberado(cdp: &mut Cdp, liberados: Option<&[String]>) -> Option<Strin
     })
 }
 
+/// Põe o alvo na ação em curso (a tela leva o cursor do agente até ele e o contorna) e, com alguém
+/// olhando, espera o cursor chegar antes de agir.
+fn mostrar_o_alvo(estado: &Mutex<Estado>, alvo: &Alvo, assistido: bool) {
+    let mut agora = travar(estado);
+    if let Some(acao) = agora.acao.as_mut() {
+        acao.caixa = Some(alvo.caixa);
+    }
+    let acao = agora.acao.clone();
+    if let (Some(acao), Some(ultimo)) = (acao, agora.passos.last_mut()) {
+        *ultimo = acao;
+    }
+    drop(agora);
+    if assistido {
+        std::thread::sleep(MOSTRAR_O_ALVO);
+    }
+}
+
 /// Uma ferramenta `navegador_*`: o que ela devolve ao agente. Fora dos sites liberados, o agente
 /// fica sabendo para onde a página foi, mas não recebe o conteúdo nem age nela (um
 /// redirecionamento ou um link clicado não pulam a permissão).
-fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>, centro: &Centro) -> Result<String, String> {
+fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>, centro: &Centro, estado: &Mutex<Estado>, assistido: bool) -> Result<String, String> {
     let texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
     // Ler, clicar, escrever e fotografar só valem na página de um site liberado.
     if nome != "navegador_abrir"
@@ -1319,16 +1502,18 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
         }
         "navegador_ler" => lida(cdp),
         "navegador_clicar" => {
-            let (x, y) = cdp.achar(&texto("alvo"))?;
+            let alvo = cdp.achar(&texto("alvo"))?;
+            mostrar_o_alvo(estado, &alvo, assistido);
             let antes = cdp.documento();
-            cdp.clicar(x, y)?;
+            cdp.clicar(alvo.x, alvo.y)?;
             // Um segundo e meio para o clique trocar de página; se trocou, até 8 s para carregar.
             cdp.esperar_pagina(antes, Duration::from_millis(1500), Duration::from_secs(8));
             lida(cdp)
         }
         "navegador_digitar" => {
-            let (x, y) = cdp.achar(&texto("alvo"))?;
-            cdp.clicar(x, y)?;
+            let alvo = cdp.achar(&texto("alvo"))?;
+            mostrar_o_alvo(estado, &alvo, assistido);
+            cdp.clicar(alvo.x, alvo.y)?;
             let escrito = a["texto"].as_str().unwrap_or_default();
             let na_lista = cdp.avaliar(&format!("({ESCOLHER_NA_LISTA})({})", serde_json::to_string(escrito).unwrap_or_else(|_| "\"\"".into())))?;
             match na_lista.as_str() {
@@ -1466,7 +1651,8 @@ mod testes {
         #[cfg(unix)]
         assert!(matches!(via, Via::Cano(_)));
         let (_, mut cdp) = abrir_aba(via).expect("a aba");
-        let chamar = |cdp: &mut Cdp, nome: &str, a: Value| ferramenta(cdp, nome, &a, None, &centro);
+        let estado = Arc::new(Mutex::new(Estado::default()));
+        let chamar = |cdp: &mut Cdp, nome: &str, a: Value| ferramenta(cdp, nome, &a, None, &centro, &estado, false);
         let listagem = |leitura: &str| leitura.split_once("O que dá para clicar").map(|(_, l)| l.to_string()).unwrap_or_default();
         let pagina = format!(
             "data:text/html,<title>Teste</title><h1>Oi</h1><input placeholder='Nome'><input type='password' placeholder='Senha' value='segredo123'>\
@@ -1530,6 +1716,31 @@ mod testes {
         let png = std::fs::read(pasta.join("pagina-1.png")).unwrap();
         let imagem = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         assert_eq!((imagem.width(), imagem.height()), (LARGURA, ALTURA));
+        // O vídeo da página (pelo cano): o quadro vira a foto do estado, no tamanho pedido, com o
+        // tamanho da página ao lado; a página mudando manda quadro novo.
+        #[cfg(unix)]
+        {
+            cdp.receber_quadros(&estado);
+            cdp.chamar("Page.startScreencast", json!({ "format": "jpeg", "quality": 80, "maxWidth": 640, "maxHeight": 400, "everyNthFrame": 1 })).unwrap();
+            let versao = |estado: &Mutex<Estado>| travar(estado).foto.as_ref().map(|f| f.versao);
+            for cor in ["red", "blue"] {
+                let antes = versao(&estado);
+                cdp.avaliar(&format!("document.body.style.background = '{cor}'")).unwrap();
+                let comeco = Instant::now();
+                while versao(&estado) == antes && comeco.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let foto = travar(&estado).foto.clone().expect("um quadro do vídeo");
+                assert_ne!(Some(foto.versao), antes, "a página mudou e o quadro não veio");
+                assert_eq!(foto.pagina, (LARGURA, ALTURA));
+                assert!(foto.largura <= 640 && foto.altura <= 400, "{}x{}", foto.largura, foto.altura);
+            }
+            cdp.chamar("Page.stopScreencast", json!({})).unwrap();
+            // O alvo do clique tem a caixa do elemento, para a tela contornar.
+            cdp.navegar("data:text/html,<button style='position:absolute;left:100px;top:50px;width:80px;height:30px'>Ok</button>", Duration::from_secs(5)).unwrap();
+            let alvo = cdp.achar("Ok").unwrap();
+            assert_eq!(alvo.caixa, [100., 50., 80., 30.]);
+        }
         // Duas abas (a sua e a de um chat) não se misturam.
         navegador.olhar(Some(""));
         let (pronto, espera) = mpsc::channel();

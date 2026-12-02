@@ -628,5 +628,19 @@
  "Páginas pelo navegador": "Pages in the browser",
  "O navegador do Vitral abre num perfil próprio, sem os seus logins. O que pede login a IA pede para você fazer na página.": "Vitral's browser opens in its own profile, without your logins. For anything that needs a login, the AI asks you to do it on the page.",
  "Ligado, as IAs abrem as páginas no navegador do Vitral, e você acompanha.": "On, the AIs open pages in Vitral's browser, and you can follow along.",
- "Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.": "Off, Claude also reads pages through WebFetch, without you seeing them."
+ "Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.": "Off, Claude also reads pages through WebFetch, without you seeing them.",
+ "Abrindo {alvo}": "Opening {alvo}",
+ "Abriu {alvo}": "Opened {alvo}",
+ "Lendo a página": "Reading the page",
+ "Leu a página": "Read the page",
+ "Clicando em “{alvo}”": "Clicking “{alvo}”",
+ "Clicou em “{alvo}”": "Clicked “{alvo}”",
+ "Escrevendo em “{alvo}”": "Typing in “{alvo}”",
+ "Escreveu em “{alvo}”": "Typed in “{alvo}”",
+ "Tirou uma foto da página": "Took a picture of the page",
+ "agora": "now",
+ "há {n} min": "{n} min ago",
+ "há {n} h": "{n} h ago",
+ "Passos": "Steps",
+ "Esconder os passos": "Hide the steps"
 }

@@ -2896,6 +2896,30 @@ valor fora de `auto`, `prompt`, `writes`, `approve`). Os ACP (Gemini e os outros
 do Vitral no `session/new` quando o `initialize` diz `mcpCapabilities.http`; os que não dizem
 seguem sem ele.
 
+**Ver ao vivo o que a IA faz** (02/12/2026, mesmo pedido):
+
+- **O vídeo da página.** Pelo cano (Linux e macOS), a aba à vista manda `Page.startScreencast`
+  em JPEG 80, no tamanho dela e a cada 2 quadros do navegador; as abas em miniatura no painel da
+  direita, a até 640 px e a cada 6. O navegador só manda quadro quando a página muda. A thread
+  que lê o cano decodifica o quadro direto no estado da aba (`Cano::quadro`, `foto_do_quadro`) e
+  só então confirma (`Page.screencastFrameAck`): quadro que a tela não acompanha não se acumula.
+  Antes era um PNG a cada meio segundo, só na janela inteira, e as miniaturas ficavam paradas. A
+  `Foto` leva o tamanho da página (`pagina`) além do da imagem: o clique e a rolagem se guiam por
+  ele. Uma foto PNG ainda sai ao começar o vídeo (o primeiro quadro só vem quando a página muda) e
+  depois de cada ação do agente sem ninguém olhando. No Windows (pela porta) segue a foto a cada
+  meio segundo. A tela cheia confere a cada 50 ms; o painel, a cada 100 ms
+  (`Janela::acompanhar_miniaturas`, que também diz ao navegador quais abas estão em miniatura).
+- **O cursor e o contorno do agente.** O `navegador_clicar` e o `navegador_digitar` guardam na
+  ação a caixa do alvo (`Acao::caixa`) e, com alguém olhando (a aba à vista ou em miniatura),
+  esperam 350 ms antes de agir (`MOSTRAR_O_ALVO`): a tela leva o cursor do agente até o alvo
+  (do alvo de antes, em `movimento::PASSO`) e o contorna, até 1,5 s depois da ação. São
+  desenhados pelo Vitral por cima da foto, então não entram nas capturas que o agente recebe.
+- **Os passos.** A aba guarda as últimas 30 ações (`Estado::passos`), e a tela cheia de uma aba
+  de chat as lista à direita da página, a mais nova em cima (`coluna_de_passos`).
+- O teste `navegador_de_verdade` (ignorado, roda com o Helium) confere o quadro chegando a cada
+  mudança da página, no tamanho pedido e com o tamanho da página, e a caixa do alvo. O aceite
+  tira a foto do agente clicando com `FOTO_DO_CURSOR=<arquivo.png>`.
+
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
 que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):
 

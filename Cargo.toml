@@ -22,7 +22,7 @@ dunce = "1.0.5"
 gpui-kit = { version = "0.8.1", features = ["syntect"] }
 # image: o print do Windows chega como BMP (CF_DIB) e vira PNG para ir ao agente. Já vinha pelo
 # GPUI com estes formatos: não compila nada a mais.
-image = { version = "0.25", default-features = false, features = ["png", "bmp", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff"] }
 # minisign-verify: confere a assinatura das versões novas (sem dependências, do autor do minisign).
 minisign-verify = "0.3.0"
 # Atualização automática: semver compara as versões, sha2 confere o pacote baixado, tar e flate2

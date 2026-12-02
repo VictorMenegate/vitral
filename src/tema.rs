@@ -583,6 +583,13 @@ gpui_kit::assets::icon_assets!(
     IconesExtras,
     [
         Activity,
+        Camera,
+        Eye,
+        HandGrab,
+        MousePointer2,
+        MousePointerClick,
+        PictureInPicture2,
+        SquareDashedMousePointer,
         Archive,
         ArchiveRestore,
         AtSign,

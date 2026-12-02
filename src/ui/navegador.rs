@@ -34,6 +34,7 @@ use gpui_kit::*;
 
 use super::{
     Janela,
+    movimento::{self, Curva},
     componentes::{
         TamanhoBotao, botao_fantasma, botao_icone, botao_primario, metal,
         rosto::{Olhar, rosto},
@@ -45,8 +46,11 @@ use crate::{
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
 };
 
-/// De quanto em quanto tempo a tela confere se há foto nova.
-const CONFERIR_A_CADA: Duration = Duration::from_millis(200);
+/// De quanto em quanto tempo a tela confere se há foto nova: o vídeo da página chega a até 20
+/// quadros por segundo (era 200 ms com a foto a cada meio segundo).
+const CONFERIR_A_CADA: Duration = Duration::from_millis(50);
+/// Quanto o contorno do alvo do agente fica na página depois da ação.
+const CONTORNO_DEPOIS: Duration = Duration::from_millis(1500);
 
 /// O que a tela mostrou por último: quando muda, ela redesenha.
 #[derive(Clone, Default, PartialEq)]
@@ -61,6 +65,9 @@ struct Vista {
     ajuda: Option<String>,
     /// A ação do agente na aba (a linha "clicando em…" acompanha).
     acao: Option<Acao>,
+    /// O contorno do alvo do agente está na página (some um pouco depois da ação).
+    contorno: bool,
+    passos: usize,
 }
 
 pub(super) struct TelaDoNavegador {
@@ -77,6 +84,11 @@ pub(super) struct TelaDoNavegador {
     vista: Vista,
     /// Onde a foto foi pintada no último quadro: leva o clique ao ponto certo da página.
     area: Rc<Cell<Bounds<Pixels>>>,
+    /// Onde começa o espaço da página (o canto dele) no último quadro: o cursor e o contorno do
+    /// agente se posicionam a partir dele.
+    base: Rc<Cell<Point<Pixels>>>,
+    /// A lista de passos do agente, à direita da página.
+    passos_abertos: bool,
     /// O tamanho pedido por último para a aba (o dono, a largura e a altura): o pedido sai uma
     /// vez por tamanho novo, não a cada quadro.
     tamanho_pedido: Rc<RefCell<(String, u32, u32)>>,
@@ -133,6 +145,49 @@ fn acao_curta(acao: &Acao) -> SharedString {
         TipoDeAcao::Clicar => tr!("clicando em “{alvo}”…", alvo = crate::bots::uma_linha(&acao.alvo, 40)),
         TipoDeAcao::Digitar => tr!("escrevendo em “{alvo}”…", alvo = crate::bots::uma_linha(&acao.alvo, 40)),
         TipoDeAcao::Foto => tr!("tirando uma foto…"),
+    }
+}
+
+/// O alvo da ação do agente a contornar na página: durante a ação e um pouco depois dela.
+fn alvo_a_mostrar(acao: &Acao) -> Option<[f32; 4]> {
+    let caixa = acao.caixa?;
+    (acao.em_curso || acao.terminou.is_some_and(|t| t.elapsed() < CONTORNO_DEPOIS)).then_some(caixa)
+}
+
+/// Um passo do agente na lista, no passado ou em curso.
+fn texto_do_passo(acao: &Acao) -> SharedString {
+    let alvo = crate::bots::uma_linha(&acao.alvo, 48);
+    match (acao.tipo, acao.em_curso) {
+        (TipoDeAcao::Abrir, true) => tr!("Abrindo {alvo}", alvo = alvo),
+        (TipoDeAcao::Abrir, false) => tr!("Abriu {alvo}", alvo = alvo),
+        (TipoDeAcao::Ler, true) => tr!("Lendo a página"),
+        (TipoDeAcao::Ler, false) => tr!("Leu a página"),
+        (TipoDeAcao::Clicar, true) => tr!("Clicando em “{alvo}”", alvo = alvo),
+        (TipoDeAcao::Clicar, false) => tr!("Clicou em “{alvo}”", alvo = alvo),
+        (TipoDeAcao::Digitar, true) => tr!("Escrevendo em “{alvo}”", alvo = alvo),
+        (TipoDeAcao::Digitar, false) => tr!("Escreveu em “{alvo}”", alvo = alvo),
+        (TipoDeAcao::Foto, _) => tr!("Tirou uma foto da página"),
+    }
+}
+
+/// O símbolo de cada tipo de passo.
+fn icone_do_passo(tipo: TipoDeAcao) -> Lucide {
+    match tipo {
+        TipoDeAcao::Abrir => Lucide::Compass,
+        TipoDeAcao::Ler => Lucide::Eye,
+        TipoDeAcao::Clicar => Lucide::MousePointerClick,
+        TipoDeAcao::Digitar => Lucide::Keyboard,
+        TipoDeAcao::Foto => Lucide::Camera,
+    }
+}
+
+/// Há quanto tempo, curto ("agora", "há 3 min").
+fn ha_quanto(quando: u64) -> SharedString {
+    let segundos = crate::modelo::agora().saturating_sub(quando);
+    match segundos {
+        0..60 => tr!("agora"),
+        60..3600 => tr!("há {n} min", n = segundos / 60),
+        _ => tr!("há {n} h", n = segundos / 3600),
     }
 }
 
@@ -207,6 +262,8 @@ impl TelaDoNavegador {
             foco: cx.focus_handle(),
             vista: Vista::default(),
             area: Rc::new(Cell::new(Bounds::default())),
+            base: Rc::new(Cell::new(Point::default())),
+            passos_abertos: true,
             tamanho_pedido: Rc::new(RefCell::new((String::new(), 0, 0))),
             _assinaturas: vec![ao_enter, ao_mandar],
             _relogio: relogio,
@@ -227,6 +284,8 @@ impl TelaDoNavegador {
             carregando: estado.carregando,
             donos: self.navegador.donos(),
             ajuda: self.motor.read(cx).ajuda_no_navegador(&self.dono).map(|(pedido, _)| pedido),
+            contorno: estado.acao.as_ref().and_then(alvo_a_mostrar).is_some(),
+            passos: estado.passos.len(),
             acao: estado.acao,
         };
         if agora == self.vista {
@@ -414,6 +473,95 @@ impl TelaDoNavegador {
     }
 }
 
+impl TelaDoNavegador {
+    /// O cursor do agente e o contorno do alvo, por cima da página (02/12/2026, "ver o que estão
+    /// fazendo"): desenhados pelo Vitral, não entram nas fotos que o agente recebe. O cursor anda
+    /// do alvo de antes até o de agora.
+    fn cursor_do_agente(&self, caixa: [f32; 4], pagina: (u32, u32), window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (area, base) = (self.area.get(), self.base.get());
+        if area.size.width.as_f32() <= 1. {
+            return None;
+        }
+        let escala = area.size.width.as_f32() / pagina.0.max(1) as f32;
+        let (ox, oy) = ((area.origin.x - base.x).as_f32(), (area.origin.y - base.y).as_f32());
+        let [x, y, largura, altura] = caixa;
+        let chave = chave_da_miniatura(&self.dono) as usize;
+        let alvo = (ox + (x + largura / 2.) * escala, oy + (y + altura / 2.) * escala);
+        let cursor_x = movimento::valor(("cursor-do-agente-x", chave), alvo.0, movimento::PASSO, Curva::Mover, window, cx);
+        let cursor_y = movimento::valor(("cursor-do-agente-y", chave), alvo.1, movimento::PASSO, Curva::Mover, window, cx);
+        let cor = Cores::destaque();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(ox + x * escala - 3.))
+                        .top(px(oy + y * escala - 3.))
+                        .w(px(largura * escala + 6.))
+                        .h(px(altura * escala + 6.))
+                        .rounded(raio::de(6.))
+                        .border_2()
+                        .border_color(cor)
+                        .bg(cor.opacity(0.1)),
+                )
+                .child(div().absolute().left(px(cursor_x - 2.)).top(px(cursor_y - 2.)).text_color(cor).child(super::componentes::icone(Lucide::MousePointer2, 22., window)))
+                .into_any_element(),
+        )
+    }
+
+    /// A lista de passos do agente dono da aba, à direita da página: o que ele fez nela, o mais
+    /// novo em cima.
+    fn coluna_de_passos(&self, estado: &Estado, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.dono.is_empty() || estado.passos.is_empty() || !self.passos_abertos {
+            return None;
+        }
+        let itens: Vec<AnyElement> = estado
+            .passos
+            .iter()
+            .rev()
+            .map(|passo| {
+                h_flex()
+                    .items_start()
+                    .gap(esp::E8)
+                    .py(esp::E6)
+                    .child(div().flex_none().pt(r(2.)).text_color(if passo.em_curso { Cores::destaque_texto() } else { Cores::tenue() }).child(super::componentes::icone(icone_do_passo(passo.tipo), 14., window)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(r(12.5)).line_height(r(18.)).text_color(if passo.em_curso { Cores::destaque_texto() } else { Cores::texto() }).child(texto_do_passo(passo)))
+                            .child(div().metadado().text_color(Cores::apagado()).child(ha_quanto(passo.quando))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            v_flex()
+                .flex_none()
+                .w(r(248.))
+                .h_full()
+                .border_l_1()
+                .border_color(Cores::linha())
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .h(r(36.))
+                        .pl(esp::E12)
+                        .pr(esp::E4)
+                        .child(div().flex_1().rotulo().text_color(Cores::tenue()).child(tr!("Passos")))
+                        .child(botao_icone("fechar-passos", Lucide::X, tr!("Esconder os passos"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, _, cx| {
+                            this.passos_abertos = false;
+                            cx.notify();
+                        }))),
+                )
+                .child(div().id("passos-do-agente").flex_1().min_h_0().overflow_y_scroll().px(esp::E12).child(v_flex().children(itens)))
+                .into_any_element(),
+        )
+    }
+}
+
 impl Drop for TelaDoNavegador {
     fn drop(&mut self) {
         // Sem tela, nenhuma aba tira fotos (os agentes continuam podendo usá-las).
@@ -481,12 +629,13 @@ impl Render for TelaDoNavegador {
         // A página no espaço todo: a aba passa a ter o tamanho dele (uma vez por tamanho novo) e,
         // até a foto nova chegar, a de antes aparece inteira, sem deformar.
         let pintura = {
-            let (area, foto, navegador, dono, pedido) = (self.area.clone(), estado.foto.clone(), self.navegador.clone(), self.dono.clone(), self.tamanho_pedido.clone());
+            let (area, base, foto, navegador, dono, pedido) = (self.area.clone(), self.base.clone(), estado.foto.clone(), self.navegador.clone(), self.dono.clone(), self.tamanho_pedido.clone());
             canvas(
                 |_, _, _| {},
                 move |limites, _, window, cx| {
+                    base.set(limites.origin);
                     let (largura, altura) = (limites.size.width.as_f32().round() as u32, limites.size.height.as_f32().round() as u32);
-                    if largura >= 320 && altura >= 240 && foto.as_ref().map(|f| (f.largura, f.altura)) != Some((largura, altura)) {
+                    if largura >= 320 && altura >= 240 && foto.as_ref().map(|f| f.pagina) != Some((largura, altura)) {
                         let mut ultimo = pedido.borrow_mut();
                         if *ultimo != (dono.clone(), largura, altura) {
                             navegador.pedir(&dono, Pedido::Tamanho { largura, altura });
@@ -497,8 +646,9 @@ impl Render for TelaDoNavegador {
                         area.set(Bounds::default());
                         return;
                     };
-                    let escala = (limites.size.width.as_f32() / foto.largura as f32).min(limites.size.height.as_f32() / foto.altura as f32);
-                    let tamanho = size(px(foto.largura as f32 * escala), px(foto.altura as f32 * escala));
+                    let (pagina_l, pagina_a) = (foto.pagina.0.max(1) as f32, foto.pagina.1.max(1) as f32);
+                    let escala = (limites.size.width.as_f32() / pagina_l).min(limites.size.height.as_f32() / pagina_a);
+                    let tamanho = size(px(pagina_l * escala), px(pagina_a * escala));
                     let onde = Bounds { origin: point(limites.origin.x + (limites.size.width - tamanho.width) / 2., limites.origin.y), size: tamanho };
                     area.set(onde);
                     // A cópia da foto para o atlas só acontece quando a versão muda, e a versão
@@ -518,7 +668,7 @@ impl Render for TelaDoNavegador {
                 MouseButton::Left,
                 cx.listener(|this, evento: &MouseDownEvent, window, cx| {
                     window.focus(&this.foco, cx);
-                    let tamanho = this.navegador.estado(&this.dono).foto.map(|f| (f.largura, f.altura));
+                    let tamanho = this.navegador.estado(&this.dono).foto.map(|f| f.pagina);
                     if let Some((x, y)) = tamanho.and_then(|t| ponto_da_pagina(this.area.get(), evento.position, t)) {
                         this.navegador.pedir(&this.dono, Pedido::Clique { x, y });
                     }
@@ -526,7 +676,7 @@ impl Render for TelaDoNavegador {
             )
             .on_scroll(cx.listener(|this, evento: &ScrollEvent, window, _| {
                 let dy = -evento.delta.pixel_delta(window.line_height()).y.as_f32();
-                let tamanho = this.navegador.estado(&this.dono).foto.map(|f| (f.largura, f.altura));
+                let tamanho = this.navegador.estado(&this.dono).foto.map(|f| f.pagina);
                 if let Some((x, y)) = tamanho.and_then(|t| ponto_da_pagina(this.area.get(), evento.position, t)) {
                     this.navegador.pedir(&this.dono, Pedido::Rolar { x, y, dy });
                 }
@@ -557,13 +707,22 @@ impl Render for TelaDoNavegador {
             )
         });
         let acao = estado.acao.as_ref().and_then(|a| self.pilula_da_acao(a, cx));
+        let cursor = estado.acao.as_ref().and_then(alvo_a_mostrar).zip(estado.foto.as_ref()).and_then(|(caixa, foto)| self.cursor_do_agente(caixa, foto.pagina, window, cx));
+        let passos = self.coluna_de_passos(&estado, window, cx);
         v_flex()
             .size_full()
             .child(topo)
             .child(barra)
             .children(self.faixa_da_ajuda(window, cx))
             .children(linha_de_erro)
-            .child(div().relative().flex_1().min_h_0().w_full().bg(Cores::preto()).child(pagina).children(acao).children(caixa))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(div().relative().flex_1().min_w_0().h_full().bg(Cores::preto()).child(pagina).children(cursor).children(acao).children(caixa))
+                    .children(passos),
+            )
     }
 }
 
@@ -631,6 +790,28 @@ impl Janela {
             self.aba_direita = super::abas_direita::AbaDireita::Chat;
         }
         cx.notify();
+    }
+
+    /// As miniaturas do painel da direita ao vivo: diz ao navegador quais abas estão à vista nele
+    /// (elas mandam um vídeo menor) e refaz o painel quando o vídeo de alguma mudou.
+    pub(super) fn acompanhar_miniaturas(&mut self, cx: &mut Context<Self>) {
+        let Some(motor) = self.motor.clone() else {
+            return;
+        };
+        let Some(navegador) = motor.read(cx).navegador_aberto() else {
+            return;
+        };
+        let visivel = self.navegador.is_none()
+            && self.navegador_no_painel
+            && self.aba_visivel(motor.read(cx)) == super::abas_direita::AbaDireita::Navegador
+            && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita));
+        let donos: Vec<String> = if visivel { navegador.donos() } else { Vec::new() };
+        let marca = donos.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add);
+        navegador.miniaturas(donos);
+        if marca != self.marca_das_miniaturas {
+            self.marca_das_miniaturas = marca;
+            self.vista_da_direita.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// O chat cuja aba vem primeiro: o da conversa à vista (com as Ideias ou o time no lugar das
