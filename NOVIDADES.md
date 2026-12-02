@@ -3,6 +3,19 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.4
+
+Mais fluidez, e os emoji de volta.
+
+- **Emoji.** Os emoji voltaram a aparecer na conversa, coloridos quando o sistema tem a fonte
+  Twemoji.
+- **Fluidez.** Um quadro que atrasava um pouco fazia a janela cair para 30 quadros por segundo;
+  agora ela desenha assim que o quadro fica pronto. A rolagem da roda anda no ritmo da tela, sem
+  os saltos de tempos em tempos. Passar o mouse por um botão com dica e clicar não refazem mais a
+  janela inteira.
+- **Ações da mensagem.** Os botões de uma mensagem ficam numa linha própria embaixo dela, e o
+  mouse numa mensagem não mostra mais os botões da mensagem de cima.
+
 ## 0.15.3
 
 Menos processador com um chat escrevendo.
