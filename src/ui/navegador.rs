@@ -1201,7 +1201,7 @@ impl Janela {
             && self.aba_direita == super::abas_direita::AbaDireita::Navegador
             && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita));
         if a_vista {
-            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            let dono = self.chat_ao_lado_do_navegador(cx).unwrap_or_default();
             self.abrir_navegador_cheio(dono, window, cx);
             return;
         }
@@ -1276,11 +1276,20 @@ impl Janela {
             && self.aba_visivel(motor.read(cx)) == super::abas_direita::AbaDireita::Navegador
             && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita));
         let mut donos: Vec<String> = if visivel { navegador.donos() } else { Vec::new() };
+        let marca = donos.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add);
+        // Com o time à vista, as páginas dos bots também (a faixa "Navegando agora").
+        let do_time: Vec<String> = if self.time.is_some() && self.navegador.is_none() { bots_com_pagina(motor.read(cx)).into_iter().map(|(d, _)| d).collect() } else { Vec::new() };
+        let marca_do_time = do_time.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add);
+        if marca_do_time != self.marca_do_time {
+            self.marca_do_time = marca_do_time;
+            if let Some(time) = self.time.clone() {
+                time.update(cx, |_, cx| cx.notify());
+            }
+        }
+        donos.extend(do_time.into_iter().filter(|d| !donos.contains(d)).collect::<Vec<_>>());
         // A aba da janela flutuante também manda vídeo (o painel não se refaz por ela).
         let flutuante = self.aba_flutuante(cx);
-        let marca_dela = flutuante.as_ref().map_or(0, |d| navegador.versao_da_foto(d));
         donos.extend(flutuante.filter(|d| !donos.contains(d)));
-        let marca = donos.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add).wrapping_sub(marca_dela);
         navegador.miniaturas(donos);
         if marca != self.marca_das_miniaturas {
             self.marca_das_miniaturas = marca;
@@ -1288,11 +1297,27 @@ impl Janela {
         }
     }
 
-    /// O chat cuja aba vem primeiro: o da conversa à vista (com as Ideias ou o time no lugar das
-    /// conversas, nenhum).
-    pub(super) fn chat_ao_lado_do_navegador(&self) -> Option<String> {
-        if self.quadro.is_some() || self.time.is_some() {
+    /// O chat cuja aba vem primeiro: o da conversa à vista; com o time no lugar das conversas, o
+    /// do bot que mexeu numa página por último (02/12/2026: a bússola dos Bots abria a sua aba);
+    /// com as Ideias, nenhum.
+    pub(super) fn chat_ao_lado_do_navegador(&self, cx: &App) -> Option<String> {
+        if self.quadro.is_some() {
             return None;
+        }
+        if self.time.is_some() {
+            let motor = self.motor.as_ref()?.read(cx);
+            let navegador = motor.navegador_aberto()?;
+            return navegador
+                .donos()
+                .into_iter()
+                .filter(|d| motor.chat(d).is_some_and(|c| motor.bot_do_chat(c).is_some()))
+                .map(|d| {
+                    let estado = navegador.estado(&d);
+                    (estado.acao.as_ref().map_or(0, |a| a.quando), tem_pagina(&estado), d)
+                })
+                .filter(|(_, pagina, _)| *pagina)
+                .max_by_key(|(quando, _, _)| *quando)
+                .map(|(_, _, d)| d);
         }
         self.selecionado.clone()
     }
@@ -1308,7 +1333,7 @@ impl Janela {
     pub(super) fn painel_do_navegador(&mut self, motor: &Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let cabecalho = self.barra_de_abas(motor.read(cx), super::abas_direita::AbaDireita::Navegador, false, "arrastar-navegador", window, cx);
         let m = motor.read(cx);
-        let ao_lado = self.chat_ao_lado_do_navegador();
+        let ao_lado = self.chat_ao_lado_do_navegador(cx);
         let mut paginas: Vec<(String, Estado)> = m
             .navegador_aberto()
             .map(|n| n.donos().into_iter().map(|d| { let e = n.estado(&d); (d, e) }).filter(|(_, e)| tem_pagina(e)).collect())
@@ -1474,9 +1499,88 @@ impl Janela {
     }
 }
 
-/// A miniatura de uma página: a foto na largura do cartão, na proporção dela.
+/// As abas dos bots que têm página aberta, a que mexeu por último primeiro.
+pub(super) fn bots_com_pagina(motor: &Motor) -> Vec<(String, Estado)> {
+    let Some(navegador) = motor.navegador_aberto() else {
+        return Vec::new();
+    };
+    let mut abas: Vec<(String, Estado)> = navegador
+        .donos()
+        .into_iter()
+        .filter(|d| motor.chat(d).is_some_and(|c| motor.bot_do_chat(c).is_some()))
+        .map(|d| {
+            let estado = navegador.estado(&d);
+            (d, estado)
+        })
+        .filter(|(_, e)| tem_pagina(e))
+        .collect();
+    abas.sort_by_key(|(_, e)| std::cmp::Reverse(e.acao.as_ref().map_or(0, |a| a.quando)));
+    abas
+}
+
+/// A faixa dos bots navegando, em cima da tela do time (02/12/2026): a página de cada um ao vivo,
+/// com o rosto e o que ele faz nela; o clique abre a página na tela cheia, com a caixa de pedir
+/// ao bot embaixo.
+pub(super) fn faixa_dos_bots_navegando(motor: &Motor, janela: WeakEntity<Janela>, window: &Window) -> Option<AnyElement> {
+    let abas = bots_com_pagina(motor);
+    if abas.is_empty() {
+        return None;
+    }
+    let cartoes: Vec<AnyElement> = abas
+        .into_iter()
+        .enumerate()
+        .map(|(i, (dono, estado))| {
+            let (nome, bot) = quem_e(motor, &dono);
+            let em_curso = estado.acao.as_ref().filter(|a| a.em_curso);
+            let linha: SharedString = em_curso.map(acao_curta).unwrap_or_else(|| titulo_da_pagina(&estado).into());
+            let quadro = match estado.foto.clone() {
+                Some(foto) => miniatura(foto, chave_da_miniatura(&dono) ^ 0x0200_0000),
+                None => div().w_full().aspect_ratio(1.6).into_any_element(),
+            };
+            let janela = janela.clone();
+            v_flex()
+                .id(("bot-navegando", i))
+                .flex_none()
+                .w(r(176.))
+                .p(esp::E6)
+                .gap(esp::E6)
+                .rounded(raio::cartao())
+                .cursor_pointer()
+                .hover(|d| d.bg(Cores::hover()))
+                .child(div().w_full().rounded(raio::controle()).overflow_hidden().border_1().border_color(Cores::borda()).bg(Cores::preto()).child(quadro))
+                .child(
+                    h_flex()
+                        .gap(esp::E6)
+                        .children(bot.as_ref().map(|b| rosto(b, 18., if em_curso.is_some() { Olhar::Trabalhando } else { Olhar::Parado })))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().min_w_0().truncate().text_size(r(12.)).font_weight(FontWeight::MEDIUM).text_color(Cores::forte()).child(nome))
+                                .child(div().min_w_0().truncate().text_size(r(11.5)).text_color(if em_curso.is_some() { Cores::destaque_texto() } else { Cores::tenue() }).child(linha)),
+                        ),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = janela.update(cx, |j, cx| j.ver_pagina_do_chat(&dono, window, cx));
+                })
+                .into_any_element()
+        })
+        .collect();
+    Some(
+        v_flex()
+            .flex_none()
+            .px(esp::E16)
+            .pt(esp::E12)
+            .gap(esp::E4)
+            .child(h_flex().gap(esp::E6).text_color(Cores::tenue()).child(super::componentes::icone(Lucide::Compass, 14., window)).child(div().rotulo().child(tr!("Navegando agora"))))
+            .child(h_flex().id("bots-navegando").gap(esp::E8).overflow_x_scroll().children(cartoes))
+            .into_any_element(),
+    )
+}
+
+/// A miniatura de uma página: a foto na largura do cartão, na proporção da página.
 fn miniatura(foto: Foto, chave: u32) -> AnyElement {
-    let proporcao = foto.largura as f32 / foto.altura.max(1) as f32;
+    let proporcao = foto.pagina.0 as f32 / foto.pagina.1.max(1) as f32;
     div()
         .w_full()
         .aspect_ratio(proporcao)

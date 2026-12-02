@@ -18,7 +18,8 @@
 #  11. navegador_pedir_ajuda: sem página aberta é recusado; com uma página (servida daqui mesmo),
 #      o chat fica esperando você e o navegador vem para a frente (pulada sem navegador na
 #      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim, e
-#      FOTO_DO_CURSOR=<arquivo.png>, a do agente clicando, com o cursor e o contorno dele).
+#      FOTO_DO_CURSOR=<arquivo.png>, a do agente clicando, com o cursor e o contorno dele;
+#      FOTO_DOS_BOTS=<arquivo.png>, a da tela do time com a faixa dos bots navegando).
 #  12. o fluxo com etapas juntas, campos e condição: as duas juntas rodam ao mesmo tempo, os
 #      campos entregues por responder_etapa são conferidos, a etapa cuja condição não vale é
 #      pulada e a que vale roda; a etapa que pede campos e não os entrega faz o fluxo falhar;
@@ -230,6 +231,11 @@ servidor = socketserver.TCPServer(("127.0.0.1", 0), Quieto)
 threading.Thread(target=servidor.serve_forever, daemon=True).start()
 abriu = chamar(solto, "navegador_abrir", {"url": f"http://localhost:{servidor.server_address[1]}/"}, 100)
 if abriu and not abriu.get("isError") and "Entrar na loja" in texto(abriu):
+    # FOTO_DOS_BOTS=<arquivo.png>: a tela do time com a faixa dos bots navegando (só a foto).
+    foto = os.environ.get("FOTO_DOS_BOTS")
+    if foto and shutil.which("grim"):
+        time.sleep(2)
+        subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
     parado = chamar(solto, "navegador_pedir_ajuda", {"motivo": "digitar a senha da loja"}, 6) is None
     linha = next((l for l in texto(chamar(pergunta, "listar_chats", {}, 10)).splitlines() if solto in l), "")
     confere("o chat que pede ajuda no navegador fica esperando você", parado and "esperando você" in linha, linha)

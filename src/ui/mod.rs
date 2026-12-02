@@ -841,6 +841,8 @@ pub struct Janela {
     /// A soma das versões das miniaturas à vista no painel da direita: quando muda, o painel se
     /// refaz (o vídeo da página chega por conta própria, sem o motor avisar).
     marca_das_miniaturas: u64,
+    /// O mesmo para a faixa dos bots navegando, na tela do time.
+    marca_do_time: u64,
     /// A janela flutuante do navegador (uma por vez), com a aba que ela mostra.
     flutuante: Option<(AnyWindowHandle, Entity<navegador_flutuante::NavegadorFlutuante>)>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
@@ -1134,6 +1136,7 @@ impl Janela {
             navegador_no_painel: false,
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             marca_das_miniaturas: 0,
+            marca_do_time: 0,
             flutuante: None,
             motor: None,
             selecionado: None,
@@ -1886,7 +1889,7 @@ impl Janela {
         if let Ok(tela) = std::env::var("VITRAL_TELA")
             && let Some(resto) = tela.strip_prefix("navegador")
         {
-            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            let dono = self.chat_ao_lado_do_navegador(cx).unwrap_or_default();
             self.abrir_navegador_cheio(dono, window, cx);
             if let (Some(navegador), Some(endereco)) = (self.navegador.clone(), resto.strip_prefix(':')) {
                 navegador.update(cx, |n, _| n.abrir(endereco));
@@ -1897,7 +1900,7 @@ impl Janela {
         if let Ok(tela) = std::env::var("VITRAL_TELA")
             && let Some(endereco) = tela.strip_prefix("marcar:")
         {
-            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            let dono = self.chat_ao_lado_do_navegador(cx).unwrap_or_default();
             if let Some(motor) = self.motor.clone() {
                 motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, endereco, cx));
             }
@@ -1920,7 +1923,7 @@ impl Janela {
         if let Ok(tela) = std::env::var("VITRAL_TELA")
             && let Some(endereco) = tela.strip_prefix("flutuante:")
         {
-            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            let dono = self.chat_ao_lado_do_navegador(cx).unwrap_or_default();
             if let Some(motor) = self.motor.clone() {
                 motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, endereco, cx));
             }

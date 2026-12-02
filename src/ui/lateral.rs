@@ -1344,10 +1344,13 @@ impl Janela {
                 let chat = b.chat.as_deref().and_then(|c| motor.chat_gravado(c));
                 let execucao = b.chat.as_deref().map(|c| motor.execucao(c));
                 let nao_lido = chat.is_some_and(|c| motor.nao_lido(c));
-                let (olhar, previa, cor): (Olhar, SharedString, Hsla) = match execucao {
-                    Some(Execucao::Rodando { .. }) => (Olhar::Trabalhando, tr!("trabalhando…"), Cores::destaque_texto()),
-                    Some(Execucao::EsperandoVoce) => (Olhar::EsperandoVoce, tr!("esperando você"), Cores::espera()),
-                    Some(Execucao::Erro(_)) => (Olhar::ComErro, tr!("com erro"), Cores::espera()),
+                // O bot mexendo numa página agora: a lista diz o que ele faz nela (02/12/2026).
+                let navegando = b.chat.as_deref().and_then(|c| motor.navegador_aberto().map(|n| n.estado(c))).and_then(|e| e.acao.filter(|a| a.em_curso));
+                let (olhar, previa, cor): (Olhar, SharedString, Hsla) = match (execucao, navegando.as_ref()) {
+                    (Some(Execucao::EsperandoVoce), _) => (Olhar::EsperandoVoce, tr!("esperando você"), Cores::espera()),
+                    (_, Some(acao)) => (Olhar::Trabalhando, super::navegador::acao_curta(acao), Cores::destaque_texto()),
+                    (Some(Execucao::Rodando { .. }), _) => (Olhar::Trabalhando, tr!("trabalhando…"), Cores::destaque_texto()),
+                    (Some(Execucao::Erro(_)), _) => (Olhar::ComErro, tr!("com erro"), Cores::espera()),
                     _ => {
                         let fala = chat.and_then(ultima_fala).unwrap_or_else(|| crate::bots::uma_linha(&b.instrucoes, 140));
                         (Olhar::Parado, fala.into(), Cores::tenue_da_lista())
@@ -1422,7 +1425,7 @@ impl Janela {
                 tr!("Bots"),
                 vec![
                     botao("navegador-dos-bots", Lucide::Compass, tr!("Abrir o navegador"), |this, window, cx| {
-                        let dono = this.chat_ao_lado_do_navegador().unwrap_or_default();
+                        let dono = this.chat_ao_lado_do_navegador(cx).unwrap_or_default();
                         this.abrir_navegador_cheio(dono, window, cx)
                     }),
                     botao("configurar-bots", Lucide::Pencil, tr!("Configurar os bots"), |this, window, cx| this.configurar_bots(None, window, cx)),

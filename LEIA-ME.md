@@ -2952,6 +2952,13 @@ seguem sem ele.
   (`imagem_marcada`: contornos e números desenhados na foto, gravada na pasta das capturas).
   Enquanto marca, a página não muda de tamanho: o que ela diz estar debaixo do mouse tem de bater
   com a foto parada. Na bancada, `VITRAL_TELA=marcar:<endereço>` abre já marcando, com uma marca.
+- **Nos Bots.** A tela do time (canal, fluxo, bot) tem em cima a faixa **Navegando agora**
+  (`navegador::faixa_dos_bots_navegando`): a página de cada bot ao vivo, com o rosto e o que ele
+  faz nela; o clique abre a página na tela cheia, com a caixa de pedir ao bot. A lista dos bots
+  diz o que o bot faz na página enquanto ele age ("clicando em…"). A bússola dos Bots (e o
+  Ctrl+Shift+B com o time à vista) abre a aba do bot que mexeu numa página por último, e não mais
+  a sua (`chat_ao_lado_do_navegador`). Na bancada, `VITRAL_TELA=bots:navegando:<endereço>`; o
+  aceite fotografa a tela do time com `FOTO_DOS_BOTS=<arquivo.png>`.
 
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
 que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):

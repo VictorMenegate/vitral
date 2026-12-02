@@ -1680,7 +1680,13 @@ impl Render for TelaDoTime {
 impl TelaDoTime {
     /// O Esc volta às conversas, mas só com o foco na tela: com o foco num campo (uma fala pela
     /// metade no canal), o primeiro Esc só sai do campo. Trocar de vista sobe de leve.
-    fn moldura(&self, tela: AnyElement, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn moldura(&self, tela: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Em cima, os bots que estão numa página, ao vivo (no uso, não nas Configurações).
+        let navegando = (self.modo == Modo::Usar).then(|| super::navegador::faixa_dos_bots_navegando(self.motor.read(cx), self.janela.clone(), window)).flatten();
+        let tela = match navegando {
+            Some(faixa) => v_flex().size_full().child(faixa).child(div().flex_1().min_h_0().child(tela)).into_any_element(),
+            None => tela,
+        };
         div()
             .size_full()
             .track_focus(&self.foco)
@@ -1770,6 +1776,16 @@ impl Janela {
                 if let Some(bot) = bot {
                     self.abrir_bot(&bot, window, cx);
                 }
+            }
+            // `bots:navegando:<endereço>`: a página abre na aba do primeiro bot com chat, e o
+            // canal fica à vista com a faixa dos bots navegando em cima.
+            _ if qual.starts_with("navegando") => {
+                let endereco = std::env::var("VITRAL_TELA").ok().and_then(|t| t.split_once("navegando:").map(|(_, e)| e.to_string())).unwrap_or_default();
+                let chat = motor.read(cx).time().bots.iter().find_map(|b| b.chat.clone());
+                if let Some(chat) = chat.filter(|_| !endereco.is_empty()) {
+                    motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&chat, &endereco, cx));
+                }
+                self.abrir_no_time(canal.map(Escolha::Canal), window, cx);
             }
             _ => {}
         }
