@@ -2396,6 +2396,15 @@ impl Window {
         }
     }
 
+    /// Vitral (02/12/2026): redesenha só `view` e os pais dela, sem jogar fora o cache das outras
+    /// vistas, como o `refresh` faz. É o que a dica e o estado de clique usam.
+    pub(crate) fn redesenhar_vista(&mut self, view: EntityId) {
+        if self.invalidator.not_drawing() {
+            self.mark_view_dirty(view);
+            self.invalidator.set_dirty(true);
+        }
+    }
+
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;

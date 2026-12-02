@@ -567,6 +567,18 @@ componentes do GPUI Kit.
   `Janela::texto_chegando`), no mesmo quadro das animações: no cage, com `[escreve 40]` e a
   transparência Média, de 62% para 51%. E as batidas desceram de 30 para 20 por segundo (dono,
   02/12/2026: "pode deixar em 20"; o 30 era pedido dele de 18/11): o mesmo caso dá 42%.
+- **Fluidez (02/12/2026, "ainda acho meio travado").** A dica (mostrar e esconder) e o clique
+  (o estado de clicado e o clique pendente) chamavam `window.refresh()` no GPUI, que joga fora o
+  cache de todas as vistas e refaz a janela inteira, conversas incluídas: passar o mouse por
+  botões com dica e clicar custavam quadros cheios. Na cópia do GPUI (`vendor/gpui-pre`,
+  `src/elements/div.rs`) eles passam a redesenhar só a vista dona do elemento
+  (`Window::redesenhar_vista`). E se cada IA está instalada fica guardado por 3 s
+  (`modelo::instalado_guardado`): o seletor da caixa conferia as nove no disco a cada desenho
+  (0,3 ms cada vez). A rolagem continua refazendo os blocos à vista a cada passo (10 a 17 ms no
+  binário de dev, conversa longa): o GPUI 0.3.10 não reaproveita uma vista em cache que mudou de
+  lugar. Achados da pesquisa (PRs do Zed): #65013 (o laço do Wayland espera um refresh inteiro
+  quando um quadro atrasa, e cai para 30 por segundo) e #67194 (o quadro manda dano da janela
+  inteira) não estão no gpui-pre 0.3.10; o #66451 é o conserto do cache que já está aqui.
   - **Só o que está à vista é montado** (`src/ui/mensagens/a_vista.rs`). A conversa continua uma
     coluna só dentro de uma área que rola (a âncora de leitura, a mensagem presa no alto, a busca
     e o sumário contam em pixels), mas o bloco longe da vista entra como um espaço da altura que

@@ -375,10 +375,17 @@ impl Agente {
     }
 
     /// O programa deste agente está instalado. O Claude Code era dado como sempre instalado, e
-    /// quem não o tinha recebia o erro dele no primeiro chat; agora conta como os outros.
+    /// quem não o tinha recebia o erro dele no primeiro chat; agora conta como os outros. A
+    /// resposta vale 3 s para todos (`instalado_guardado`): cada conferência corre o PATH, uns
+    /// 0,3 ms para as nove IAs, e o seletor da caixa perguntava a cada desenho (02/12/2026).
     pub fn instalado(self) -> bool {
+        instalado_guardado(self)
+    }
+
+    /// A conferência de verdade, no disco.
+    fn instalado_agora(self) -> bool {
         match self {
-            Agente::Claude => claude_instalado(),
+            Agente::Claude => cfg!(test) || crate::claude::binario_claude().is_absolute(),
             Agente::Codex => crate::agente_codex::instalado(),
             Agente::Gemini => crate::agente_gemini::instalado(),
             outro => crate::agente_acp::perfil(outro).is_some_and(crate::agente_acp::PerfilAcp::instalado),
@@ -386,22 +393,23 @@ impl Agente {
     }
 }
 
-/// O Claude Code está no PATH ou num dos lugares do instalador oficial. A resposta vale 3 s: a
-/// conta corre o PATH, e as telas perguntam a cada desenho (o Instalar das boas-vindas a vê mudar
-/// logo depois). Nos testes, o Claude conta como instalado, como antes.
-fn claude_instalado() -> bool {
+/// Se cada agente está instalado, guardado por 3 s: a conta corre o PATH, e as telas perguntam a
+/// cada desenho (o Instalar das boas-vindas vê a mudança logo depois). Nos testes, o Claude conta
+/// como instalado, como antes.
+fn instalado_guardado(agente: Agente) -> bool {
     if cfg!(test) {
-        return true;
+        return agente.instalado_agora();
     }
-    static GUARDADA: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
-    let mut guardada = GUARDADA.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((quando, sim)) = *guardada
+    static GUARDADOS: std::sync::Mutex<Vec<(Agente, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut guardados = GUARDADOS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, quando, sim)) = guardados.iter().find(|(a, ..)| *a == agente)
         && quando.elapsed() < std::time::Duration::from_secs(3)
     {
-        return sim;
+        return *sim;
     }
-    let sim = crate::claude::binario_claude().is_absolute();
-    *guardada = Some((std::time::Instant::now(), sim));
+    let sim = agente.instalado_agora();
+    guardados.retain(|(a, ..)| *a != agente);
+    guardados.push((agente, std::time::Instant::now(), sim));
     sim
 }
 
@@ -1646,3 +1654,4 @@ mod testes {
         assert!(CHAVES_DA_CONFIG_QUE_SAIRAM.contains(&"fileira_de_projetos"));
     }
 }
+
