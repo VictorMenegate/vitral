@@ -488,6 +488,9 @@ pub struct Motor {
     /// O chat que acabou de pedir para você assumir a página dele no navegador
     /// (`navegador_pedir_ajuda`): a janela abre o navegador na aba dele.
     pub ajuda_a_mostrar: Option<String>,
+    /// Os chats cuja aba no navegador você assumiu (o "Assumir" da tela do navegador): enquanto
+    /// isso, as ferramentas do navegador deles recusam, e não esperam na fila (02/12/2026).
+    pub paginas_com_voce: std::collections::HashSet<String>,
     /// Chats que começaram a rodar por pedido de OUTRO chat (`mensagem_para_chat`, `abrir_chat`):
     /// a Janela os põe numa aba de fundo (`Config.chat_chamado_abre_aba`).
     pub chats_trazidos: Vec<String>,
@@ -826,6 +829,7 @@ impl Motor {
             janela_ativa: true,
             pedido_de_abrir: None,
             ajuda_a_mostrar: None,
+            paginas_com_voce: std::collections::HashSet::new(),
             chats_trazidos: Vec::new(),
             subconversa_do_mapa: None,
             avisos: Arc::default(),

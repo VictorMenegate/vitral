@@ -45,6 +45,11 @@ impl AcaoGuardada {
     }
 }
 
+/// O que o agente ouve ao tentar usar a aba que você assumiu.
+pub const RECUSA_COM_VOCE: &str = "O usuário assumiu a sua aba no navegador do Vitral e está mexendo nela. Não use as \
+ferramentas do navegador até ele devolver: termine o turno dizendo o que ia fazer na página, e siga quando ele mandar a \
+próxima mensagem.";
+
 /// Os sites que a conversa já liberou (as regras `site:` do "Não perguntar de novo").
 pub(super) fn sites_liberados(chat: &Chat) -> Vec<String> {
     chat.permitidas.iter().filter_map(|regra| regra.strip_prefix("site:")).map(str::to_string).collect()
@@ -55,6 +60,12 @@ impl Motor {
     /// pergunta), senão pede a você.
     pub(super) fn ferramenta_do_navegador(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) {
         let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
+        // Você assumiu a página: o agente não mexe nela até você devolver (como no OpenBot, a
+        // ação é recusada, não guardada para depois).
+        if self.paginas_com_voce.contains(&chat.id) {
+            let _ = resposta.try_send(Resposta::erro(RECUSA_COM_VOCE));
+            return;
+        }
         if ferramenta == "navegador_pedir_ajuda" {
             self.pedir_ajuda_no_navegador(chat, &argumentos, resposta, cx);
             return;
@@ -148,6 +159,20 @@ impl Motor {
         self.ajuda_a_mostrar = Some(chat.id.clone());
         let entrada = json!({ "motivo": motivo, "pagina": pagina });
         self.pedir_licenca(chat, PEDIR_AJUDA, entrada, AcaoGuardada::AjudaNoNavegador { chat: chat.id.clone(), resposta }, cx);
+    }
+
+    /// Você assume a aba de um chat no navegador (`sim`) ou a devolve: assumida, o agente não
+    /// mexe nela.
+    pub fn assumir_pagina(&mut self, chat: &str, sim: bool, cx: &mut Context<Self>) {
+        let mudou = if sim { self.paginas_com_voce.insert(chat.to_string()) } else { self.paginas_com_voce.remove(chat) };
+        if mudou {
+            cx.notify();
+        }
+    }
+
+    /// A aba do chat está com você (o "Assumir"), e o agente não mexe nela.
+    pub fn pagina_com_voce(&self, chat: &str) -> bool {
+        self.paginas_com_voce.contains(chat)
     }
 
     /// O pedido de ajuda aberto de um chat no navegador: o id do pedido e o que ele pede.

@@ -642,5 +642,14 @@
  "há {n} min": "hace {n} min",
  "há {n} h": "hace {n} h",
  "Passos": "Pasos",
- "Esconder os passos": "Ocultar los pasos"
+ "Esconder os passos": "Ocultar los pasos",
+ "Você está mexendo nesta página. {quem} espera você devolver.": "Estás usando esta página. {quem} espera a que la devuelvas.",
+ "Devolver": "Devolver",
+ "Assumir": "Tomar el control",
+ "Deixar flutuando": "Dejar flotando",
+ "Abrir no Vitral": "Abrir en Vitral",
+ "Fechar": "Cerrar",
+ "{quem} não tem página aberta": "{quem} no tiene ninguna página abierta",
+ "{quem} respondeu": "{quem} respondió",
+ "Ver no chat": "Ver en el chat"
 }

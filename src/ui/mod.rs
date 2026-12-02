@@ -54,6 +54,7 @@ mod pergunta;
 mod previa_markdown;
 mod bots;
 mod navegador;
+mod navegador_flutuante;
 mod quadro_ideias;
 mod ramo;
 pub(crate) mod paineis;
@@ -840,6 +841,8 @@ pub struct Janela {
     /// A soma das versões das miniaturas à vista no painel da direita: quando muda, o painel se
     /// refaz (o vídeo da página chega por conta própria, sem o motor avisar).
     marca_das_miniaturas: u64,
+    /// A janela flutuante do navegador (uma por vez), com a aba que ela mostra.
+    flutuante: Option<(AnyWindowHandle, Entity<navegador_flutuante::NavegadorFlutuante>)>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
     /// print colado, uma pílula tirada), o rascunho vai para o disco (item 1.4).
     assinatura_dos_anexos: (usize, usize, usize, usize),
@@ -1131,6 +1134,7 @@ impl Janela {
             navegador_no_painel: false,
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             marca_das_miniaturas: 0,
+            flutuante: None,
             motor: None,
             selecionado: None,
             filtro: Filtro::Todos,
@@ -1887,6 +1891,17 @@ impl Janela {
             if let (Some(navegador), Some(endereco)) = (self.navegador.clone(), resto.strip_prefix(':')) {
                 navegador.update(cx, |n, _| n.abrir(endereco));
             }
+        }
+        // `VITRAL_TELA=flutuante:<endereço>`: a página abre na aba do chat à vista e vai para a
+        // janela flutuante.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(endereco) = tela.strip_prefix("flutuante:")
+        {
+            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            if let Some(motor) = self.motor.clone() {
+                motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, endereco, cx));
+            }
+            self.abrir_flutuante(dono, window, cx);
         }
         // Na primeira abertura (nenhum chat ainda e nenhuma pasta de trabalho escolhida), a tela
         // de boas-vindas; `VITRAL_BOAS_VINDAS=1` a abre de novo, para ver o desenho.

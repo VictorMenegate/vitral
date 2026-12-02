@@ -68,6 +68,11 @@ struct Vista {
     /// O contorno do alvo do agente está na página (some um pouco depois da ação).
     contorno: bool,
     passos: usize,
+    /// Você assumiu a aba (o agente não mexe nela até você devolver).
+    com_voce: bool,
+    /// O chat dono da aba está trabalhando, e a hora da última resposta dele.
+    rodando: bool,
+    resposta: u64,
 }
 
 pub(super) struct TelaDoNavegador {
@@ -89,6 +94,8 @@ pub(super) struct TelaDoNavegador {
     base: Rc<Cell<Point<Pixels>>>,
     /// A lista de passos do agente, à direita da página.
     passos_abertos: bool,
+    /// A resposta do agente que você fechou na doca (a hora dela).
+    resposta_fechada: u64,
     /// O tamanho pedido por último para a aba (o dono, a largura e a altura): o pedido sai uma
     /// vez por tamanho novo, não a cada quadro.
     tamanho_pedido: Rc<RefCell<(String, u32, u32)>>,
@@ -128,17 +135,17 @@ fn tecla_especial(tecla: &str) -> Option<(&'static str, i64)> {
 }
 
 /// A página que vale mostrar: com endereço e fora do branco.
-fn tem_pagina(estado: &Estado) -> bool {
+pub(super) fn tem_pagina(estado: &Estado) -> bool {
     !estado.url.is_empty() && estado.url != "about:blank"
 }
 
 /// O título de uma página para mostrar: o dela, ou o site.
-fn titulo_da_pagina(estado: &Estado) -> String {
+pub(super) fn titulo_da_pagina(estado: &Estado) -> String {
     if estado.titulo.trim().is_empty() { crate::navegador::site_do_endereco(&estado.url).unwrap_or_else(|| estado.url.clone()) } else { estado.titulo.clone() }
 }
 
 /// O que o agente faz agora na página, curto ("clicando em “Apply”…").
-fn acao_curta(acao: &Acao) -> SharedString {
+pub(super) fn acao_curta(acao: &Acao) -> SharedString {
     match acao.tipo {
         TipoDeAcao::Abrir => tr!("abrindo a página…"),
         TipoDeAcao::Ler => tr!("lendo a página…"),
@@ -149,7 +156,7 @@ fn acao_curta(acao: &Acao) -> SharedString {
 }
 
 /// O alvo da ação do agente a contornar na página: durante a ação e um pouco depois dela.
-fn alvo_a_mostrar(acao: &Acao) -> Option<[f32; 4]> {
+pub(super) fn alvo_a_mostrar(acao: &Acao) -> Option<[f32; 4]> {
     let caixa = acao.caixa?;
     (acao.em_curso || acao.terminou.is_some_and(|t| t.elapsed() < CONTORNO_DEPOIS)).then_some(caixa)
 }
@@ -191,8 +198,56 @@ fn ha_quanto(quando: u64) -> SharedString {
     }
 }
 
+/// O cursor do agente e o contorno do alvo, por cima da página (02/12/2026, "ver o que estão
+/// fazendo"): desenhados pelo Vitral, não entram nas fotos que o agente recebe. O cursor anda do
+/// alvo de antes até o de agora. `area` é onde a foto foi pintada e `base`, o canto do espaço da
+/// página (as duas do último quadro).
+pub(super) fn cursor_sobre_a_pagina(area: Bounds<Pixels>, base: Point<Pixels>, dono: &str, caixa: [f32; 4], pagina: (u32, u32), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    if area.size.width.as_f32() <= 1. {
+        return None;
+    }
+    let escala = area.size.width.as_f32() / pagina.0.max(1) as f32;
+    let (ox, oy) = ((area.origin.x - base.x).as_f32(), (area.origin.y - base.y).as_f32());
+    let [x, y, largura, altura] = caixa;
+    let chave = chave_da_miniatura(dono) as usize;
+    let alvo = (ox + (x + largura / 2.) * escala, oy + (y + altura / 2.) * escala);
+    let cursor_x = movimento::valor(("cursor-do-agente-x", chave), alvo.0, movimento::PASSO, Curva::Mover, window, cx);
+    let cursor_y = movimento::valor(("cursor-do-agente-y", chave), alvo.1, movimento::PASSO, Curva::Mover, window, cx);
+    let cor = Cores::destaque();
+    let lado = if escala < 0.6 { 16. } else { 22. };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(ox + x * escala - 3.))
+                    .top(px(oy + y * escala - 3.))
+                    .w(px(largura * escala + 6.))
+                    .h(px(altura * escala + 6.))
+                    .rounded(raio::de(6.))
+                    .border_2()
+                    .border_color(cor)
+                    .bg(cor.opacity(0.1)),
+            )
+            .child(div().absolute().left(px(cursor_x - 2.)).top(px(cursor_y - 2.)).text_color(cor).child(super::componentes::icone(Lucide::MousePointer2, lado, window)))
+            .into_any_element(),
+    )
+}
+
+/// A última resposta do chat ao que você mandou por último (a hora e o texto): a doca do
+/// navegador a mostra, para você ver o que o agente disse sem voltar ao chat (02/12/2026).
+fn ultima_resposta(motor: &Motor, chat: &str) -> Option<(u64, String)> {
+    let chat = motor.chat(chat)?;
+    chat.itens.iter().rev().take_while(|i| !matches!(i, crate::modelo::Item::Usuario { .. })).find_map(|i| match i {
+        crate::modelo::Item::Assistente { texto, em } if !texto.trim().is_empty() => Some((*em, texto.clone())),
+        _ => None,
+    })
+}
+
 /// O nome e o bot de quem é dono de uma aba ("" é você).
-fn quem_e(motor: &Motor, dono: &str) -> (SharedString, Option<crate::bots::Bot>) {
+pub(super) fn quem_e(motor: &Motor, dono: &str) -> (SharedString, Option<crate::bots::Bot>) {
     if dono.is_empty() {
         return (tr!("Você"), None);
     }
@@ -203,7 +258,7 @@ fn quem_e(motor: &Motor, dono: &str) -> (SharedString, Option<crate::bots::Bot>)
 }
 
 /// A marca de quem é dono de uma aba: o rosto do bot, ou o símbolo do chat (ou o seu).
-fn marca_do_dono(bot: Option<&crate::bots::Bot>, dono: &str, lado: f32, window: &Window) -> AnyElement {
+pub(super) fn marca_do_dono(bot: Option<&crate::bots::Bot>, dono: &str, lado: f32, window: &Window) -> AnyElement {
     match bot {
         Some(b) => rosto(b, lado, Olhar::Parado).into_any_element(),
         None => div().flex_none().text_color(Cores::tenue()).child(super::componentes::icone(if dono.is_empty() { Lucide::Compass } else { Lucide::MessageCircle }, lado - 2., window)).into_any_element(),
@@ -211,7 +266,7 @@ fn marca_do_dono(bot: Option<&crate::bots::Bot>, dono: &str, lado: f32, window: 
 }
 
 /// A chave de cada miniatura na guarda de imagens (uma por aba, para não trocarem entre si).
-fn chave_da_miniatura(dono: &str) -> u32 {
+pub(super) fn chave_da_miniatura(dono: &str) -> u32 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     dono.hash(&mut h);
     0x0c00_0000 | (h.finish() as u32 & 0xffff)
@@ -264,6 +319,7 @@ impl TelaDoNavegador {
             area: Rc::new(Cell::new(Bounds::default())),
             base: Rc::new(Cell::new(Point::default())),
             passos_abertos: true,
+            resposta_fechada: 0,
             tamanho_pedido: Rc::new(RefCell::new((String::new(), 0, 0))),
             _assinaturas: vec![ao_enter, ao_mandar],
             _relogio: relogio,
@@ -285,6 +341,9 @@ impl TelaDoNavegador {
             donos: self.navegador.donos(),
             ajuda: self.motor.read(cx).ajuda_no_navegador(&self.dono).map(|(pedido, _)| pedido),
             contorno: estado.acao.as_ref().and_then(alvo_a_mostrar).is_some(),
+            com_voce: self.motor.read(cx).pagina_com_voce(&self.dono),
+            rodando: !self.dono.is_empty() && self.motor.read(cx).execucao(&self.dono).rodando(),
+            resposta: ultima_resposta(self.motor.read(cx), &self.dono).map_or(0, |(em, _)| em),
             passos: estado.passos.len(),
             acao: estado.acao,
         };
@@ -328,9 +387,38 @@ impl TelaDoNavegador {
         )
     }
 
+    /// A faixa de quando você assumiu a página: o agente espera, e o Devolver a solta.
+    fn faixa_do_controle(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let motor = self.motor.read(cx);
+        if self.dono.is_empty() || !motor.pagina_com_voce(&self.dono) || motor.ajuda_no_navegador(&self.dono).is_some() {
+            return None;
+        }
+        let (quem, _) = quem_e(motor, &self.dono);
+        let (motor, dono) = (self.motor.clone(), self.dono.clone());
+        Some(
+            h_flex()
+                .flex_none()
+                .mx(esp::E12)
+                .mb(esp::E8)
+                .px(esp::E12)
+                .py(esp::E8)
+                .gap(esp::E8)
+                .rounded(raio::controle())
+                .bg(Cores::cartao_elevado())
+                .child(div().flex_none().text_color(Cores::destaque_texto()).child(super::componentes::icone(Lucide::HandGrab, 16., window)))
+                .child(div().flex_1().min_w_0().text_size(r(13.)).line_height(r(19.)).text_color(Cores::texto()).child(tr!("Você está mexendo nesta página. {quem} espera você devolver.", quem = quem)))
+                .child(botao_primario("devolver-pagina", None, tr!("Devolver"), TamanhoBotao::Linha, window, cx).on_click(move |_, _, cx| motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx))))
+                .into_any_element(),
+        )
+    }
+
     /// Passa a mostrar a aba de `dono`. Sem página nela, o foco vai para o endereço; com página,
-    /// para ela.
+    /// para ela. A aba que você tinha assumido volta para o agente.
     pub(super) fn ver(&mut self, dono: String, window: &mut Window, cx: &mut Context<Self>) {
+        if dono != self.dono {
+            let antes = self.dono.clone();
+            self.motor.update(cx, |m, cx| m.assumir_pagina(&antes, false, cx));
+        }
         self.navegador.olhar(Some(&dono));
         self.dono = dono;
         self.vista = Vista::default();
@@ -351,6 +439,15 @@ impl TelaDoNavegador {
     /// Abre um endereço na aba à vista (o `VITRAL_TELA=navegador:<endereço>` da bancada).
     pub(super) fn abrir(&mut self, endereco: &str) {
         self.navegador.pedir(&self.dono, Pedido::Abrir(endereco.to_string()));
+    }
+
+    /// A página vai para a janela flutuante, e a conversa volta.
+    fn flutuar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dono = self.dono.clone();
+        let _ = self.janela.update(cx, |j, cx| {
+            j.abrir_flutuante(dono, window, cx);
+            j.fechar_navegador_cheio(window, cx);
+        });
     }
 
     fn voltar_ao_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -474,41 +571,8 @@ impl TelaDoNavegador {
 }
 
 impl TelaDoNavegador {
-    /// O cursor do agente e o contorno do alvo, por cima da página (02/12/2026, "ver o que estão
-    /// fazendo"): desenhados pelo Vitral, não entram nas fotos que o agente recebe. O cursor anda
-    /// do alvo de antes até o de agora.
     fn cursor_do_agente(&self, caixa: [f32; 4], pagina: (u32, u32), window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (area, base) = (self.area.get(), self.base.get());
-        if area.size.width.as_f32() <= 1. {
-            return None;
-        }
-        let escala = area.size.width.as_f32() / pagina.0.max(1) as f32;
-        let (ox, oy) = ((area.origin.x - base.x).as_f32(), (area.origin.y - base.y).as_f32());
-        let [x, y, largura, altura] = caixa;
-        let chave = chave_da_miniatura(&self.dono) as usize;
-        let alvo = (ox + (x + largura / 2.) * escala, oy + (y + altura / 2.) * escala);
-        let cursor_x = movimento::valor(("cursor-do-agente-x", chave), alvo.0, movimento::PASSO, Curva::Mover, window, cx);
-        let cursor_y = movimento::valor(("cursor-do-agente-y", chave), alvo.1, movimento::PASSO, Curva::Mover, window, cx);
-        let cor = Cores::destaque();
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(ox + x * escala - 3.))
-                        .top(px(oy + y * escala - 3.))
-                        .w(px(largura * escala + 6.))
-                        .h(px(altura * escala + 6.))
-                        .rounded(raio::de(6.))
-                        .border_2()
-                        .border_color(cor)
-                        .bg(cor.opacity(0.1)),
-                )
-                .child(div().absolute().left(px(cursor_x - 2.)).top(px(cursor_y - 2.)).text_color(cor).child(super::componentes::icone(Lucide::MousePointer2, 22., window)))
-                .into_any_element(),
-        )
+        cursor_sobre_a_pagina(self.area.get(), self.base.get(), &self.dono, caixa, pagina, window, cx)
     }
 
     /// A lista de passos do agente dono da aba, à direita da página: o que ele fez nela, o mais
@@ -577,6 +641,7 @@ impl Render for TelaDoNavegador {
             move |_: &ClickEvent, _: &mut Window, _: &mut App| navegador.pedir(&dono, pedido())
         };
         let (_, bot) = quem_e(self.motor.read(cx), &self.dono);
+        let com_voce = !self.dono.is_empty() && self.motor.read(cx).pagina_com_voce(&self.dono);
         // Em cima, como no OpenBot: as abas e o "Voltar ao chat".
         let topo = h_flex()
             .flex_none()
@@ -584,6 +649,10 @@ impl Render for TelaDoNavegador {
             .px(esp::E8)
             .gap(esp::E8)
             .child(h_flex().id("abas-do-navegador").flex_1().min_w_0().gap(esp::E4).overflow_x_scroll().children(self.abas(window, cx)))
+            .child(
+                botao_icone("flutuar-pagina", Lucide::PictureInPicture2, tr!("Deixar flutuando"), TamanhoBotao::Controle, window, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.flutuar(window, cx))),
+            )
             .child(
                 botao_fantasma("voltar-ao-chat", Some(Lucide::ArrowLeft.into()), tr!("Voltar ao chat"), TamanhoBotao::Controle, window, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.voltar_ao_chat(window, cx))),
@@ -610,7 +679,15 @@ impl Render for TelaDoNavegador {
                     .child(div().flex_none().text_color(Cores::tenue()).child(super::componentes::icone(if estado.url.starts_with("https://") { Lucide::LockKeyholeOpen } else { Lucide::Compass }, 13., window)))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.endereco).small().appearance(false))),
             )
-            .children(estado.carregando.then(|| div().flex_none().px(esp::E8).metadado().text_color(Cores::tenue()).child(tr!("Abrindo…"))));
+            .children(estado.carregando.then(|| div().flex_none().px(esp::E8).metadado().text_color(Cores::tenue()).child(tr!("Abrindo…"))))
+            // Assumir: você mexe na página, e o agente espera (some com ela já assumida).
+            .when(!self.dono.is_empty() && !com_voce, |barra| {
+                let (motor, dono) = (self.motor.clone(), self.dono.clone());
+                barra.child(
+                    botao_fantasma("assumir-pagina", Some(Lucide::HandGrab.into()), tr!("Assumir"), TamanhoBotao::Linha, window, cx)
+                        .on_click(move |_, _, cx| motor.update(cx, |m, cx| m.assumir_pagina(&dono, true, cx))),
+                )
+            });
         let aviso = |texto: SharedString, erro: bool| {
             v_flex().absolute().inset_0().items_center().justify_center().p(esp::E24).child(div().max_w(r(460.)).text_center().text_size(r(13.)).line_height(r(20.)).text_color(if erro { Cores::vermelho() } else { Cores::tenue() }).child(texto))
         };
@@ -684,9 +761,49 @@ impl Render for TelaDoNavegador {
             .on_key_down(cx.listener(|this, evento: &KeyDownEvent, _, cx| this.tecla(evento, cx)))
             .child(pintura)
             .children(aviso_no_meio);
-        // A caixa de falar com o agente dono da aba, flutuando embaixo da página (a doca do OpenBot).
+        // A caixa de falar com o agente dono da aba, flutuando embaixo da página (a doca do OpenBot),
+        // com a última resposta dele em cima (fecha no X) e o rosto trabalhando enquanto ele roda.
+        let rodando = !self.dono.is_empty() && self.motor.read(cx).execucao(&self.dono).rodando();
+        let resposta = ultima_resposta(self.motor.read(cx), &self.dono).filter(|(em, _)| *em != self.resposta_fechada && crate::modelo::agora().saturating_sub(*em) < 30 * 60);
+        let cartao_da_resposta = resposta.map(|(em, texto)| {
+            let (quem, _) = quem_e(self.motor.read(cx), &self.dono);
+            h_flex()
+                .id("resposta-na-doca")
+                .occlude()
+                .w_full()
+                .max_w(r(560.))
+                .mx(esp::E16)
+                .mb(esp::E8)
+                .pl(esp::E12)
+                .pr(esp::E4)
+                .py(esp::E8)
+                .gap(esp::E8)
+                .items_start()
+                .rounded(raio::cartao())
+                .bg(Cores::flutuante())
+                .border_1()
+                .border_color(Cores::linha())
+                .shadow_lg()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(esp::E2)
+                        .child(div().metadado().text_color(Cores::tenue()).child(tr!("{quem} respondeu", quem = quem)))
+                        .child(div().text_size(r(13.)).line_height(r(19.)).text_color(Cores::texto()).line_clamp(4).child(crate::bots::uma_linha(&texto, 600))),
+                )
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .child(botao_icone("fechar-resposta-na-doca", Lucide::X, tr!("Fechar"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, _, cx| {
+                            this.resposta_fechada = em;
+                            cx.notify();
+                        })))
+                        .child(botao_icone("resposta-no-chat", Lucide::MessageCircle, tr!("Ver no chat"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.voltar_ao_chat(window, cx)))),
+                )
+        });
         let caixa = (!self.dono.is_empty()).then(|| {
-            div().absolute().bottom(esp::E16).left_0().right_0().flex().justify_center().child(
+            v_flex().absolute().bottom(esp::E16).left_0().right_0().items_center().children(cartao_da_resposta).child(
                 h_flex()
                     .id("doca-do-navegador")
                     .occlude()
@@ -702,8 +819,9 @@ impl Render for TelaDoNavegador {
                     .border_1()
                     .border_color(Cores::linha())
                     .shadow_lg()
-                    .children(bot.as_ref().map(|b| rosto(b, 22., Olhar::Parado)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.mensagem).appearance(false))),
+                    .children(bot.as_ref().map(|b| rosto(b, 22., if rodando { Olhar::Trabalhando } else { Olhar::Parado })))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.mensagem).appearance(false)))
+                    .when(rodando, |d| d.child(div().flex_none().pr(esp::E8).metadado().text_color(Cores::destaque_texto()).child(tr!("trabalhando…")))),
             )
         });
         let acao = estado.acao.as_ref().and_then(|a| self.pilula_da_acao(a, cx));
@@ -714,13 +832,27 @@ impl Render for TelaDoNavegador {
             .child(topo)
             .child(barra)
             .children(self.faixa_da_ajuda(window, cx))
+            .children(self.faixa_do_controle(window, cx))
             .children(linha_de_erro)
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(div().relative().flex_1().min_w_0().h_full().bg(Cores::preto()).child(pagina).children(cursor).children(acao).children(caixa))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(Cores::preto())
+                            .child(pagina)
+                            .children(cursor)
+                            // Com a página assumida, uma moldura diz que o controle é seu.
+                            .when(com_voce, |d| d.child(div().absolute().inset_0().border_2().border_color(Cores::destaque())))
+                            .children(acao)
+                            .children(caixa),
+                    )
                     .children(passos),
             )
     }
@@ -776,15 +908,23 @@ impl Janela {
         cx.notify();
     }
 
-    /// O "Voltar ao chat": o navegador sai da janela inteira e a conversa volta.
+    /// O "Voltar ao chat": o navegador sai da janela inteira e a conversa volta. A página que
+    /// você tinha assumido volta para o agente.
     pub(super) fn fechar_navegador_cheio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.navegador = None;
+        if let (Some(tela), Some(motor)) = (self.navegador.take(), self.motor.clone()) {
+            let dono = tela.read(cx).dono.clone();
+            motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx));
+        }
         self.focar_composer(window, cx);
         cx.notify();
     }
 
     /// Fecha o navegador: a aba dele sai da direita, que volta para "Este chat".
     pub(super) fn fechar_navegador(&mut self, cx: &mut Context<Self>) {
+        if let (Some(tela), Some(motor)) = (self.navegador.as_ref(), self.motor.clone()) {
+            let dono = tela.read(cx).dono.clone();
+            motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx));
+        }
         (self.navegador, self.navegador_no_painel) = (None, false);
         if self.aba_direita == super::abas_direita::AbaDireita::Navegador {
             self.aba_direita = super::abas_direita::AbaDireita::Chat;
@@ -805,8 +945,12 @@ impl Janela {
             && self.navegador_no_painel
             && self.aba_visivel(motor.read(cx)) == super::abas_direita::AbaDireita::Navegador
             && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita));
-        let donos: Vec<String> = if visivel { navegador.donos() } else { Vec::new() };
-        let marca = donos.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add);
+        let mut donos: Vec<String> = if visivel { navegador.donos() } else { Vec::new() };
+        // A aba da janela flutuante também manda vídeo (o painel não se refaz por ela).
+        let flutuante = self.aba_flutuante(cx);
+        let marca_dela = flutuante.as_ref().map_or(0, |d| navegador.versao_da_foto(d));
+        donos.extend(flutuante.filter(|d| !donos.contains(d)));
+        let marca = donos.iter().map(|d| navegador.versao_da_foto(d)).fold(0u64, u64::wrapping_add).wrapping_sub(marca_dela);
         navegador.miniaturas(donos);
         if marca != self.marca_das_miniaturas {
             self.marca_das_miniaturas = marca;
@@ -840,6 +984,7 @@ impl Janela {
             .map(|n| n.donos().into_iter().map(|d| { let e = n.estado(&d); (d, e) }).filter(|(_, e)| tem_pagina(e)).collect())
             .unwrap_or_default();
         paginas.sort_by_key(|(d, _)| Some(d) != ao_lado.as_ref());
+        let primeira = paginas.first().map(|(d, _)| d.clone());
         let cartoes: Vec<AnyElement> = paginas
             .into_iter()
             .enumerate()
@@ -887,12 +1032,16 @@ impl Janela {
             })
             .collect();
         let dono_novo = ao_lado.clone().unwrap_or_default();
+        let para_flutuar = primeira.clone();
         let acoes = h_flex()
             .flex_none()
             .px(esp::E16)
             .pt(esp::E8)
             .gap(esp::E4)
             .child(div().flex_1().rotulo().text_color(Cores::tenue()).child(tr!("Páginas abertas")))
+            .when_some(para_flutuar, |linha, dono| {
+                linha.child(botao_icone("flutuar-do-painel", Lucide::PictureInPicture2, tr!("Deixar flutuando"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_flutuante(dono.clone(), window, cx))))
+            })
             .child(botao_icone("abrir-navegador-cheio", Lucide::Maximize, tr!("Abrir o navegador (Ctrl+Shift+B)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_navegador_cheio(dono_novo.clone(), window, cx))))
             .child(botao_icone("fechar-navegador", Lucide::X, tr!("Fechar o navegador"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, _, cx| this.fechar_navegador(cx))));
         let corpo = if cartoes.is_empty() {
@@ -954,7 +1103,7 @@ impl Janela {
             .h(r(30.))
             .rounded(raio::de(12.))
         });
-        let (para_ver, para_fechar) = (chat.to_string(), chave);
+        let (para_ver, para_flutuar, para_fechar) = (chat.to_string(), chat.to_string(), chave);
         Some(
             h_flex()
                 .flex_none()
@@ -975,6 +1124,7 @@ impl Janela {
                         .children(agora.map(|a| div().min_w_0().truncate().text_size(r(12.)).text_color(Cores::destaque_texto()).child(a))),
                 )
                 .child(botao_fantasma("ver-pagina-do-chat", Some(Lucide::Compass.into()), tr!("Ver"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.ver_pagina_do_chat(&para_ver.clone(), window, cx))))
+                .child(botao_icone("flutuar-pagina-do-chat", Lucide::PictureInPicture2, tr!("Deixar flutuando"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_flutuante(para_flutuar.clone(), window, cx))))
                 .child(botao_icone("fechar-faixa-do-navegador", Lucide::X, tr!("Ocultar"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, _, cx| {
                     this.faixas_do_navegador_fechadas.insert(para_fechar.clone());
                     cx.notify();

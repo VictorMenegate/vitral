@@ -642,5 +642,14 @@
  "há {n} min": "{n} min ago",
  "há {n} h": "{n} h ago",
  "Passos": "Steps",
- "Esconder os passos": "Hide the steps"
+ "Esconder os passos": "Hide the steps",
+ "Você está mexendo nesta página. {quem} espera você devolver.": "You are using this page. {quem} waits for you to hand it back.",
+ "Devolver": "Hand back",
+ "Assumir": "Take over",
+ "Deixar flutuando": "Keep floating",
+ "Abrir no Vitral": "Open in Vitral",
+ "Fechar": "Close",
+ "{quem} não tem página aberta": "{quem} has no page open",
+ "{quem} respondeu": "{quem} replied",
+ "Ver no chat": "See in the chat"
 }

@@ -2920,6 +2920,28 @@ seguem sem ele.
   mudança da página, no tamanho pedido e com o tamanho da página, e a caixa do alvo. O aceite
   tira a foto do agente clicando com `FOTO_DO_CURSOR=<arquivo.png>`.
 
+**Assumir, flutuar e falar com o agente** (02/12/2026, mesmo pedido):
+
+- **Assumir e devolver.** Na tela cheia da aba de um chat, **Assumir** põe a aba com você
+  (`Motor::paginas_com_voce`, `assumir_pagina`): a faixa diz que o agente espera, uma moldura
+  contorna a página, e toda ferramenta do navegador desse chat é recusada na hora com
+  `licenca::RECUSA_COM_VOCE` (como no OpenBot, recusada e não guardada para depois: guardada, ela
+  rodaria em cima do que você deixou). **Devolver**, trocar de aba ou sair da tela cheia
+  devolvem a página. O pedido de ajuda do agente (`navegador_pedir_ajuda`) segue com a faixa
+  dele, Pronto e Não vou fazer.
+- **A janela flutuante** (`src/ui/navegador_flutuante.rs`): o botão de flutuar da tela cheia,
+  da faixa da conversa e do painel abre a página de um chat numa janela pequena do sistema, ao
+  vivo, com o cursor e o contorno do agente e o que ele faz agora; um clique na página abre a
+  aba na tela cheia do Vitral. Uma por vez. Ficar por cima de tudo não tem protocolo no Wayland:
+  a janela abre com o título "Picture-in-Picture · Vitral", o das janelas de vídeo flutuante dos
+  navegadores, que os compositores costumam tratar à parte (no Hyprland do dono, as regras de
+  `rules.lua` para esse título já a fazem flutuar, ficar por cima, ir para o canto e manter a
+  proporção). No Windows ela é `WindowKind::PopUp` (`WS_EX_TOPMOST`). A aba dela manda o vídeo
+  de miniatura (`Janela::acompanhar_miniaturas` a soma às do painel). Na bancada,
+  `VITRAL_TELA=flutuante:<endereço>`.
+- **A doca da tela cheia** mostra a última resposta do chat ao que você mandou por último (até
+  30 min, fecha no X, com Ver no chat) e o rosto trabalhando enquanto ele roda.
+
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
 que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):
 
