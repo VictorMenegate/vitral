@@ -876,10 +876,13 @@ const FONTES: [&[u8]; 8] = [
     include_bytes!("../assets/fontes/JetBrainsMono-Bold.ttf"),
 ];
 
-/// As fontes do símbolo e do emoji que faltam nas duas, do sistema. O Noto Color Emoji (COLRv1)
-/// sai em branco no Linux, então lá vai o monocromático; no Windows, as da Segoe.
-pub const FONTES_DE_RESERVA: [&str; 2] =
-    if cfg!(windows) { ["Segoe UI Emoji", "Segoe UI Symbol"] } else { ["Noto Emoji", "Noto Sans Symbols 2"] };
+/// As fontes do símbolo e do emoji que faltam nas duas, do sistema. No Linux, a Twemoji colorida
+/// (bitmap, que o renderizador desenha) e, sem ela, a Noto Emoji monocromática; o Noto Color Emoji
+/// de hoje (COLRv1) sai em branco. A Noto Emoji não tem a letra "m", e o GPUI jogava fora como
+/// reserva toda fonte sem "m": o emoji saía em branco mesmo com ela instalada (dono, 02/12/2026:
+/// "não mostra emoji"; ver `vendor/gpui-pre-wgpu`). No Windows, as da Segoe.
+pub const FONTES_DE_RESERVA: [&str; 3] =
+    if cfg!(windows) { ["Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI Symbol"] } else { ["Twemoji", "Noto Emoji", "Noto Sans Symbols 2"] };
 
 /// O JSON do tema com as superficies, bordas e realces da superfície no lugar dos de
 /// hoje (a variante 1 devolve o TEMA sem mudanca).

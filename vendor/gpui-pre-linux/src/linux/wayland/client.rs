@@ -44,6 +44,7 @@ use wayland_client::{
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
 };
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::{
     self, ZwpPrimarySelectionOfferV1,
 };
@@ -269,6 +270,7 @@ pub struct Globals {
     pub gesture_manager: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
+    pub presentation: Option<wp_presentation::WpPresentation>,
     pub executor: ForegroundExecutor,
     pub frame_ping: Ping,
 }
@@ -322,6 +324,7 @@ impl Globals {
             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
             system_bell: globals.bind(&qh, 1..=1, ()).ok(),
+            presentation: globals.bind(&qh, 1..=2, ()).ok(),
             executor,
             qh,
             frame_ping,
@@ -648,25 +651,51 @@ impl WaylandClientStatePtr {
     /// retry would spin against the frame-rate throttle that deferred the draw in the
     /// first place.
     pub fn schedule_frame_retry(&self, surface_id: &ObjectId) {
+        if let Err(err) = self.insert_window_timer(
+            surface_id,
+            Timer::from_duration(FRAME_RETRY_INTERVAL),
+            WaylandWindowStatePtr::retry_timer_fired,
+        ) {
+            log::error!("Failed to schedule frame retry: {err}");
+        }
+    }
+
+    /// Queue a refresh tick for `surface_id` at `deadline`, just in case the frame
+    /// callback is taking its time.
+    pub fn schedule_refresh_tick(&self, surface_id: &ObjectId, deadline: Instant) {
+        if let Err(err) = self.insert_window_timer(
+            surface_id,
+            Timer::from_deadline(deadline),
+            WaylandWindowStatePtr::refresh_timer_fired,
+        ) {
+            log::error!("Failed to schedule refresh tick: {err}");
+        }
+    }
+
+    fn insert_window_timer(
+        &self,
+        surface_id: &ObjectId,
+        timer: Timer,
+        fired: impl Fn(&WaylandWindowStatePtr, Instant) + 'static,
+    ) -> calloop::Result<()> {
         let client = self.get_client();
         let state = client.borrow();
         let surface_id = surface_id.clone();
         let this = self.clone();
-        if let Err(err) = state.loop_handle.insert_source(
-            Timer::from_duration(FRAME_RETRY_INTERVAL),
-            move |deadline, _, _| {
+        state
+            .loop_handle
+            .insert_source(timer, move |deadline, _, _| {
                 let Some(client) = this.0.upgrade() else {
                     return TimeoutAction::Drop;
                 };
                 let window = get_window(&mut client.borrow_mut(), &surface_id);
                 if let Some(window) = window {
-                    window.retry_timer_fired(deadline);
+                    fired(&window, deadline);
                 }
                 TimeoutAction::Drop
-            },
-        ) {
-            log::error!("Failed to schedule frame retry: {err}");
-        }
+            })
+            .map(|_| ())
+            .map_err(|err| err.error)
     }
 
     pub fn get_serial(&self, kind: SerialKind) -> Serial {
@@ -1731,6 +1760,7 @@ impl Dispatch<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1, ()
 
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
+delegate_noop!(WaylandClientStatePtr: ignore wp_presentation::WpPresentation);
 
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
@@ -1787,6 +1817,32 @@ fn frame_callback_instant(
     received_at
         .checked_sub(Duration::from_millis(u64::from(age_millis)))
         .unwrap_or(received_at)
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ObjectId>
+    for WaylandClientStatePtr
+{
+    fn event(
+        this: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        surface_id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let wp_presentation_feedback::Event::Presented { refresh, .. } = event else {
+            return;
+        };
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let Some(window) = get_window(&mut state, surface_id) else {
+            return;
+        };
+        drop(state);
+
+        // Zero when the compositor has no refresh rate to report.
+        window.frame_presented((refresh != 0).then(|| Duration::from_nanos(refresh.into())));
+    }
 }
 
 pub(crate) fn get_window(
@@ -2787,9 +2843,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
 }
 
 /// Vitral (26/11/2026, "a rolagem das coisas tem que ser uma rolagem fluida igual é em navegador"):
-/// um dente da roda não pula as 3 linhas de uma vez. Ele entra no que falta andar, e um timer de
-/// `PASSO_SUAVE` entrega a cada batida a fração `1 - e^(-passo/τ)` do que falta, com τ de 40 ms:
-/// 95% em uns 120 ms, desacelerando no fim, como o smooth scrolling dos navegadores. Dentes
+/// um dente da roda não pula as 3 linhas de uma vez. Ele entra no que falta andar, e cada entrega
+/// leva a fração `1 - e^(-t/τ)` do que falta, com t o tempo desde a anterior e τ de 40 ms: 95% em
+/// uns 120 ms, desacelerando no fim, como o smooth scrolling dos navegadores. Entregam o começo de
+/// cada quadro (02/12/2026) e um timer de `PASSO_SUAVE`, que acorda o laço e anda quando não há
+/// quadro. Dentes
 /// seguidos somam (girar rápido anda mais rápido); o sentido trocado zera o que faltava. Com
 /// Ctrl, Alt ou Super (o zoom e os atalhos da roda), o dente vai inteiro, como antes. O touchpad
 /// (rolagem contínua, em pixels) não passa por aqui.
@@ -2797,6 +2855,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
 struct RolagemSuave {
     falta: Point<f32>,
     modifiers: Modifiers,
+    /// Vitral (02/12/2026): até quando a curva já foi entregue. O passo é o que ela andou desde
+    /// então, e não uma fração fixa por batida.
+    ultimo: Instant,
 }
 
 /// A batida da rolagem suave.
@@ -2809,7 +2870,9 @@ const RESTO_SUAVE: f32 = 0.02;
 fn rolar_suave(this: &WaylandClientStatePtr, state: &mut WaylandClientState, dente: Point<f32>) {
     let andando = state.rolagem_suave.is_some();
     let modifiers = state.modifiers;
-    let rolagem = state.rolagem_suave.get_or_insert(RolagemSuave { falta: point(0., 0.), modifiers });
+    // A primeira entrega, logo abaixo, já leva uma batida da curva.
+    let ultimo = Instant::now() - PASSO_SUAVE;
+    let rolagem = state.rolagem_suave.get_or_insert(RolagemSuave { falta: point(0., 0.), modifiers, ultimo });
     rolagem.modifiers = modifiers;
     if rolagem.falta.y * dente.y < 0. {
         rolagem.falta.y = 0.;
@@ -2822,41 +2885,90 @@ fn rolar_suave(this: &WaylandClientStatePtr, state: &mut WaylandClientState, den
     if andando {
         return;
     }
-    let fator = 1. - (-PASSO_SUAVE.as_secs_f32() / TAU_SUAVE).exp();
     let this = this.clone();
-    let _ = state.loop_handle.insert_source(Timer::from_duration(Duration::ZERO), move |quando, _, _| {
+    let _ = state.loop_handle.insert_source(Timer::from_duration(Duration::ZERO), move |_, _, _| {
         let Some(client) = this.0.upgrade() else {
             return TimeoutAction::Drop;
         };
         let mut state = client.borrow_mut();
-        let (Some(window), Some(position)) = (state.mouse_focused_window.clone(), state.mouse_location) else {
+        let Some(window) = state.mouse_focused_window.clone() else {
             state.rolagem_suave = None;
             return TimeoutAction::Drop;
         };
-        let Some(rolagem) = state.rolagem_suave.as_mut() else {
+        if state.rolagem_suave.is_none() {
             return TimeoutAction::Drop;
-        };
-        let mut passo = point(rolagem.falta.x * fator, rolagem.falta.y * fator);
-        let acabou = (rolagem.falta.x - passo.x).abs() < RESTO_SUAVE && (rolagem.falta.y - passo.y).abs() < RESTO_SUAVE;
-        if acabou {
-            passo = rolagem.falta;
         }
-        rolagem.falta.x -= passo.x;
-        rolagem.falta.y -= passo.y;
-        let modifiers = rolagem.modifiers;
-        if acabou {
-            state.rolagem_suave = None;
-        }
+        let evento = passo_da_rolagem(&mut state, Instant::now());
+        let continua = state.rolagem_suave.is_some();
         drop(state);
-        window.handle_input(PlatformInput::Scroll(ScrollEvent {
-            position,
-            delta: ScrollDelta::Lines(passo),
-            modifiers,
-            touch_phase: TouchPhase::Moved,
-            source: ScrollSource::Pointer,
-        }));
-        if acabou { TimeoutAction::Drop } else { TimeoutAction::ToInstant(quando + PASSO_SUAVE) }
+        if let Some(evento) = evento {
+            window.handle_input(evento);
+        }
+        if continua { TimeoutAction::ToDuration(PASSO_SUAVE) } else { TimeoutAction::Drop }
     });
+}
+
+/// Vitral (02/12/2026): tira da rolagem suave o que a curva andou até `agora`. Como o passo é o
+/// que ela andou no tempo decorrido, entregar em vários pedaços dá o mesmo que de uma vez, e cada
+/// quadro pode pegar a posição exata do instante dele (`WaylandClientStatePtr::rolagem_suave_no_quadro`).
+fn passo_da_rolagem(state: &mut WaylandClientState, agora: Instant) -> Option<PlatformInput> {
+    let Some(position) = state.mouse_location else {
+        state.rolagem_suave = None;
+        return None;
+    };
+    let rolagem = state.rolagem_suave.as_mut()?;
+    let decorrido = agora.saturating_duration_since(rolagem.ultimo).as_secs_f32();
+    if decorrido <= 0. {
+        return None;
+    }
+    rolagem.ultimo = agora;
+    let (passo, acabou) = avancar_rolagem(rolagem.falta, decorrido);
+    rolagem.falta.x -= passo.x;
+    rolagem.falta.y -= passo.y;
+    let modifiers = rolagem.modifiers;
+    if acabou {
+        state.rolagem_suave = None;
+    }
+    Some(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(passo),
+        modifiers,
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    }))
+}
+
+/// Vitral: quanto anda, de `falta`, em `decorrido` segundos de desaceleração, e se acabou.
+fn avancar_rolagem(falta: Point<f32>, decorrido: f32) -> (Point<f32>, bool) {
+    let fator = 1. - (-decorrido / TAU_SUAVE).exp();
+    let passo = point(falta.x * fator, falta.y * fator);
+    let acabou = (falta.x - passo.x).abs() < RESTO_SUAVE && (falta.y - passo.y).abs() < RESTO_SUAVE;
+    if acabou { (falta, true) } else { (passo, false) }
+}
+
+impl WaylandClientStatePtr {
+    /// Vitral (02/12/2026): no começo de cada quadro da janela debaixo do mouse, entrega a
+    /// rolagem suave até aquele instante. Só com a batida de 8 ms, numa tela de 60 Hz um quadro
+    /// levava dois passos e outro três (a cada 12 quadros, um salto 50% maior), e a rolagem
+    /// tremia.
+    pub fn rolagem_suave_no_quadro(&self, janela: &WaylandWindowStatePtr) {
+        let Some(client) = self.0.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = client.try_borrow_mut() else {
+            return;
+        };
+        if state.rolagem_suave.is_none()
+            || !state.mouse_focused_window.as_ref().is_some_and(|w| w.mesma_janela(janela))
+        {
+            return;
+        }
+        let evento = passo_da_rolagem(&mut state, Instant::now());
+        drop(state);
+        if let Some(evento) = evento {
+            janela.handle_input(evento);
+        }
+    }
 }
 
 impl Dispatch<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, ()> for WaylandClientStatePtr {
@@ -3331,6 +3443,17 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn rolagem_suave_em_pedacos_anda_o_mesmo_que_de_uma_vez() {
+        let falta = point(0., 3.);
+        let (inteiro, _) = avancar_rolagem(falta, 0.030);
+        let (a, _) = avancar_rolagem(falta, 0.010);
+        let (b, _) = avancar_rolagem(point(0., falta.y - a.y), 0.020);
+        assert!((inteiro.y - (a.y + b.y)).abs() < 1e-4);
+        let (resto, acabou) = avancar_rolagem(point(0., 0.01), 0.008);
+        assert!(acabou && resto.y == 0.01);
+    }
 
     #[test]
     fn rejects_required_globals_below_supported_versions() {

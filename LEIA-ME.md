@@ -567,6 +567,13 @@ componentes do GPUI Kit.
   `Janela::texto_chegando`), no mesmo quadro das animações: no cage, com `[escreve 40]` e a
   transparência Média, de 62% para 51%. E as batidas desceram de 30 para 20 por segundo (dono,
   02/12/2026: "pode deixar em 20"; o 30 era pedido dele de 18/11): o mesmo caso dá 42%.
+- **Emoji (02/12/2026, "não mostra emoji").** O GPUI joga fora, mesmo como reserva, toda fonte sem
+  a letra "m", e a Noto Emoji não tem: o emoji saía em branco com ela instalada. E só reconhecia a
+  fonte de emoji colorido pelo nome "NotoColorEmoji", cujo formato de hoje (COLRv1) o renderizador
+  não desenha. Na cópia `vendor/gpui-pre-wgpu` (`src/cosmic_text_system.rs`), a reserva não passa
+  pelo filtro do "m" e a fonte de emoji é reconhecida pelas tabelas de cor que ele desenha (CBDT,
+  sbix, COLR v0). A reserva do Linux é a Twemoji colorida e, sem ela, a Noto Emoji
+  (`tema::FONTES_DE_RESERVA`).
 - **Fluidez (02/12/2026, "ainda acho meio travado").** A dica (mostrar e esconder) e o clique
   (o estado de clicado e o clique pendente) chamavam `window.refresh()` no GPUI, que joga fora o
   cache de todas as vistas e refaz a janela inteira, conversas incluídas: passar o mouse por
@@ -574,11 +581,28 @@ componentes do GPUI Kit.
   `src/elements/div.rs`) eles passam a redesenhar só a vista dona do elemento
   (`Window::redesenhar_vista`). E se cada IA está instalada fica guardado por 3 s
   (`modelo::instalado_guardado`): o seletor da caixa conferia as nove no disco a cada desenho
-  (0,3 ms cada vez). A rolagem continua refazendo os blocos à vista a cada passo (10 a 17 ms no
-  binário de dev, conversa longa): o GPUI 0.3.10 não reaproveita uma vista em cache que mudou de
-  lugar. Achados da pesquisa (PRs do Zed): #65013 (o laço do Wayland espera um refresh inteiro
-  quando um quadro atrasa, e cai para 30 por segundo) e #67194 (o quadro manda dano da janela
-  inteira) não estão no gpui-pre 0.3.10; o #66451 é o conserto do cache que já está aqui.
+  (0,3 ms cada vez). Achados da pesquisa (PRs do Zed): o #66451 é o conserto do cache que já está
+  aqui; o #67194 (o quadro manda dano da janela inteira) não veio.
+  - **Ritmo dos quadros (02/12/2026, "pode fazer o ritmo dos quadros e a rolagem").** Veio para
+    `vendor/gpui-pre-linux` (`src/linux/wayland/`) o PR #65013 do Zed, ainda aberto: o quadro que
+    passava um pouco do tempo de uma atualização da tela fazia o laço do Wayland esperar o
+    callback do compositor, que só vem no refresh seguinte, e a janela caía para 30 por segundo.
+    Agora o laço sabe o ritmo da tela pelo `wp_presentation` e, se o callback não chega, desenha
+    sozinho com um refresh e um quarto (`schedule_refresh_tick`, `FrameLoop::AwaitingCallbackUntil`).
+  - **Rolagem da roda no ritmo do quadro (02/12/2026).** A rolagem suave entregava passos a cada
+    8 ms, fora do ritmo da tela: a 60 Hz, um quadro levava dois passos e outro três, e a cada 12
+    quadros vinha um salto 50% maior. Agora cada entrega leva o que a curva andou desde a anterior,
+    e o começo de cada quadro entrega até o instante dele (`rolagem_suave_no_quadro`, chamado em
+    `WaylandWindowStatePtr::frame`); o timer de 8 ms fica para acordar o laço e andar quando não há
+    quadro. Não dá para testar no cage (o `wtype` não mexe a roda): conferir na tela.
+  - **O que a rolagem ainda custa.** Cada passo refaz os blocos à vista: 10 a 16 ms no cage, conversa
+    longa, com o binário de dev e o de release iguais. O GPUI 0.3.10 não reaproveita uma vista em
+    cache que mudou de lugar, e transladar o cache não é seguro: os ouvintes do mouse guardam a
+    posição absoluta. Medido em 02/12/2026 com uma chave temporária: sem a caixa de mensagem o
+    quadro fica igual dentro do ruído (2 ms para cada lado), e cada linha de ferramenta custa 0,12
+    a 0,16 ms. O peso está no markdown das respostas (0,7 a 1 ms cada, refeito a cada quadro pelo
+    `TextViewState` do gpui-base), espalhado entre montar elementos, o taffy e o texto, sem um
+    ponto quente. Não tem conserto barato.
   - **Só o que está à vista é montado** (`src/ui/mensagens/a_vista.rs`). A conversa continua uma
     coluna só dentro de uma área que rola (a âncora de leitura, a mensagem presa no alto, a busca
     e o sumário contam em pixels), mas o bloco longe da vista entra como um espaço da altura que
