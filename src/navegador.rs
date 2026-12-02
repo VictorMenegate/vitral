@@ -654,6 +654,64 @@ const ACHAR_NA_PAGINA: &str = r#"(alvo) => {
   return JSON.stringify({ x, y, l: r.left, t: r.top, w: r.width, h: r.height });
 }"#;
 
+/// A inspeção como a página a devolveu (o JSON de `INSPECIONAR` ou `INSPECIONAR_AREA`).
+fn inspecao_lida(valor: &Value) -> Option<Inspecao> {
+    let dados: Value = serde_json::from_str(valor.as_str()?).ok()?;
+    let texto = |chave: &str| dados[chave].as_str().unwrap_or_default().to_string();
+    let caixa = dados["caixa"].as_array()?;
+    let lado = |i: usize| caixa.get(i).and_then(Value::as_f64).unwrap_or_default() as f32;
+    Some(Inspecao {
+        tag: texto("tag"),
+        seletor: texto("seletor"),
+        texto: texto("texto"),
+        caixa: [lado(0), lado(1), lado(2), lado(3)],
+        estilos: dados["estilos"].as_object().map(|e| e.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default(),
+        dentro: dados["dentro"].as_array().map(|d| d.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+    })
+}
+
+/// O elemento num ponto da página: a tag, um seletor que o acha (o id, ou a cadeia de tags com
+/// as classes e a posição entre os irmãos, até 5 níveis), o texto curto, a caixa e os estilos que
+/// mais dizem dele. O que fica na frente de tudo no ponto é o que você vê, então é ele.
+const INSPECIONAR: &str = r#"(x, y) => {
+  const e = document.elementFromPoint(x, y);
+  if (!e || e === document.documentElement) return JSON.stringify(null);
+  const css = s => (window.CSS && CSS.escape) ? CSS.escape(s) : s;
+  const parte = n => {
+    if (n.id) return '#' + css(n.id);
+    let p = n.tagName.toLowerCase();
+    const classes = [...n.classList].filter(c => !/\d{3,}|^(is|has)-|active|hover|focus/.test(c)).slice(0, 2);
+    if (classes.length) p += '.' + classes.map(css).join('.');
+    const irmaos = n.parentElement ? [...n.parentElement.children].filter(i => i.tagName === n.tagName) : [];
+    if (irmaos.length > 1) p += ':nth-of-type(' + (irmaos.indexOf(n) + 1) + ')';
+    return p;
+  };
+  const partes = []; let n = e;
+  while (n && n.nodeType === 1 && n !== document.body && partes.length < 5) { partes.unshift(parte(n)); if (n.id) break; n = n.parentElement; }
+  const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+  const texto = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('alt') || e.placeholder || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  const estilos = {}; for (const k of ['font-size', 'font-weight', 'color', 'background-color', 'padding', 'border-radius']) estilos[k] = s.getPropertyValue(k);
+  return JSON.stringify({ tag: e.tagName.toLowerCase(), seletor: partes.join(' > '), texto, caixa: [r.left, r.top, r.width, r.height], estilos });
+}"#;
+
+/// O que há numa área da página: os elementos de texto, imagem ou controle que cabem inteiros
+/// nela (até 8, sem repetir o que está dentro de outro já listado).
+const INSPECIONAR_AREA: &str = r#"(x, y, l, a) => {
+  const dentro = []; const vistos = [];
+  for (const e of document.querySelectorAll('body *')) {
+    if (dentro.length >= 8) break;
+    const r = e.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4 || r.left < x || r.top < y || r.right > x + l || r.bottom > y + a) continue;
+    if (vistos.some(v => v.contains(e))) continue;
+    const proprio = [...e.childNodes].some(c => c.nodeType === 3 && c.textContent.trim()) || ['IMG', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SVG', 'VIDEO'].includes(e.tagName.toUpperCase());
+    if (!proprio) continue;
+    vistos.push(e);
+    const texto = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('alt') || e.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    dentro.push(e.tagName.toLowerCase() + (texto ? ' "' + texto + '"' : ''));
+  }
+  return JSON.stringify({ tag: '', seletor: '', texto: '', caixa: [x, y, l, a], estilos: {}, dentro });
+}"#;
+
 /// Escolhe a opção de uma lista (`<select>`) pelo texto dela: digitar numa lista não escreve
 /// nada. Devolve se o elemento com o foco era uma lista e a opção existia.
 const ESCOLHER_NA_LISTA: &str = r#"(texto) => {
@@ -1000,6 +1058,32 @@ pub enum Pedido {
     /// Uma ferramenta `navegador_*` de um chat. `liberados` são os sites que o dono liberou para
     /// esse chat (`None`: o chat roda sem perguntar): fora deles, o conteúdo não volta.
     Ferramenta { nome: String, argumentos: Value, liberados: Option<Vec<String>>, responder: AoResponder },
+    /// O elemento num ponto da página (em px de CSS), para você marcar o que o agente deve mudar.
+    Inspecionar { x: f32, y: f32, responder: AoInspecionar },
+    /// O que há numa área da página (x, y, largura e altura, em px de CSS).
+    InspecionarArea { caixa: [f32; 4], responder: AoInspecionar },
+}
+
+/// A resposta de uma inspeção da página (`None`: nada ali, ou a página não respondeu).
+pub type AoInspecionar = Box<dyn FnOnce(Option<Inspecao>) + Send>;
+
+/// Um elemento (ou uma área) da página que você marcou para o agente mudar (02/12/2026, "marcar
+/// algo na tela pra elas alterarem"): o bastante para ele achar o elemento na página e, sendo a
+/// página do projeto dele, no código.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inspecao {
+    /// A tag ("button"), vazia numa área.
+    pub tag: String,
+    /// Um seletor CSS que acha o elemento.
+    pub seletor: String,
+    /// O texto dele (ou o rótulo), curto.
+    pub texto: String,
+    /// Onde está, em px de CSS da página (x, y, largura e altura).
+    pub caixa: [f32; 4],
+    /// Os estilos que mais dizem dele (tamanho da letra, cor, fundo...).
+    pub estilos: Vec<(String, String)>,
+    /// Numa área, os elementos de dentro (a tag e o texto de cada um).
+    pub dentro: Vec<String>,
 }
 
 /// A foto da página, pronta para a tela: BGRA de `largura` por `altura`. A `versao` só muda
@@ -1161,6 +1245,11 @@ impl Navegador {
     /// O que a aba do dono mostra agora (vazio, se ele não tem aba).
     pub fn estado(&self, dono: &str) -> Estado {
         travar(&self.centro.abas).get(dono).map(|aba| travar(&aba.estado).clone()).unwrap_or_default()
+    }
+
+    /// A pasta das capturas (as dos agentes e as das marcas que você manda).
+    pub fn pasta_das_capturas(&self) -> PathBuf {
+        self.centro.capturas.clone()
     }
 
     /// A versão da foto da aba do dono (0 sem foto ou sem aba), sem copiar o estado.
@@ -1404,6 +1493,14 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
             cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); else document.execCommand('selectAll'); })()")?;
         }
         Pedido::Tecla { nome, codigo, modificadores } => cdp.tecla(nome, codigo, modificadores)?,
+        Pedido::Inspecionar { x, y, responder } => {
+            let codigo = format!("({INSPECIONAR})({x}, {y})");
+            responder(cdp.avaliar(&codigo).ok().as_ref().and_then(inspecao_lida));
+        }
+        Pedido::InspecionarArea { caixa: [x, y, largura, altura], responder } => {
+            let codigo = format!("({INSPECIONAR_AREA})({x}, {y}, {largura}, {altura})");
+            responder(cdp.avaliar(&codigo).ok().as_ref().and_then(inspecao_lida));
+        }
         Pedido::Ferramenta { nome, argumentos, liberados, responder } => {
             cdp.avisos.clear();
             if let Some(tipo) = TipoDeAcao::da_ferramenta(&nome) {
@@ -1740,6 +1837,12 @@ mod testes {
             cdp.navegar("data:text/html,<button style='position:absolute;left:100px;top:50px;width:80px;height:30px'>Ok</button>", Duration::from_secs(5)).unwrap();
             let alvo = cdp.achar("Ok").unwrap();
             assert_eq!(alvo.caixa, [100., 50., 80., 30.]);
+            // O que há num ponto e numa área, para marcar o que o agente deve mudar.
+            let info = inspecao_lida(&cdp.avaliar(&format!("({INSPECIONAR})(140, 65)")).unwrap()).expect("o botão");
+            assert_eq!((info.tag.as_str(), info.texto.as_str(), info.seletor.as_str(), info.caixa), ("button", "Ok", "button", [100., 50., 80., 30.]));
+            assert!(info.estilos.iter().any(|(k, _)| k == "font-size"), "{:?}", info.estilos);
+            let area = inspecao_lida(&cdp.avaliar(&format!("({INSPECIONAR_AREA})(90, 40, 120, 60)")).unwrap()).expect("a área");
+            assert_eq!(area.dentro, ["button \"Ok\""]);
         }
         // Duas abas (a sua e a de um chat) não se misturam.
         navegador.olhar(Some(""));

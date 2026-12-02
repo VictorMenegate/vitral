@@ -20,12 +20,12 @@ use std::{
     cell::{Cell, RefCell},
     hash::{Hash as _, Hasher as _},
     rc::Rc,
-    sync::Arc,
-    time::Duration,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use gpui_kit::component::{
-    Sizable as _, h_flex,
+    Disableable as _, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -42,7 +42,7 @@ use super::{
 };
 use crate::{
     motor::Motor,
-    navegador::{Acao, Estado, Foto, Navegador, Pedido, TipoDeAcao},
+    navegador::{Acao, Estado, Foto, Inspecao, Navegador, Pedido, TipoDeAcao},
     tema::{Cores, Lucide, Tipo as _, esp, r, raio},
 };
 
@@ -75,6 +75,40 @@ struct Vista {
     resposta: u64,
 }
 
+/// Para que uma inspeção da página foi pedida.
+#[derive(Clone, Copy, PartialEq)]
+enum Proposito {
+    /// O que está debaixo do mouse (o contorno que acompanha).
+    Mouse,
+    /// O elemento clicado vira uma marca.
+    Marcar,
+    /// A área arrastada vira uma marca.
+    Area,
+}
+
+/// Marcar na página o que o agente deve mudar (02/12/2026, "marcar algo na tela pra elas
+/// alterarem"): a página fica parada na foto de quando começou, o mouse contorna o elemento, o
+/// clique marca o elemento e o arrasto marca uma área; cada marca leva um comentário seu.
+struct Marcacao {
+    foto: Foto,
+    marcas: Vec<MarcaFeita>,
+    sob_o_mouse: Option<Inspecao>,
+    /// O arrasto em curso: onde começou e onde está (na janela).
+    arrasto: Option<(Point<Pixels>, Point<Pixels>)>,
+    /// Quando o contorno do mouse foi pedido por último (no máximo um a cada 80 ms).
+    pedido_em: Instant,
+    /// As respostas da página, que chegam pela thread da aba.
+    chegadas: Arc<Mutex<Vec<(Proposito, Option<Inspecao>)>>>,
+    /// A página já estava com você antes de marcar (ao sair, ela continua com você).
+    ja_era_sua: bool,
+}
+
+struct MarcaFeita {
+    info: Inspecao,
+    area: bool,
+    comentario: Entity<InputState>,
+}
+
 pub(super) struct TelaDoNavegador {
     motor: Entity<Motor>,
     janela: WeakEntity<Janela>,
@@ -96,6 +130,8 @@ pub(super) struct TelaDoNavegador {
     passos_abertos: bool,
     /// A resposta do agente que você fechou na doca (a hora dela).
     resposta_fechada: u64,
+    /// Marcando na página o que o agente deve mudar.
+    marcacao: Option<Marcacao>,
     /// O tamanho pedido por último para a aba (o dono, a largura e a altura): o pedido sai uma
     /// vez por tamanho novo, não a cada quadro.
     tamanho_pedido: Rc<RefCell<(String, u32, u32)>>,
@@ -320,6 +356,7 @@ impl TelaDoNavegador {
             base: Rc::new(Cell::new(Point::default())),
             passos_abertos: true,
             resposta_fechada: 0,
+            marcacao: None,
             tamanho_pedido: Rc::new(RefCell::new((String::new(), 0, 0))),
             _assinaturas: vec![ao_enter, ao_mandar],
             _relogio: relogio,
@@ -331,6 +368,9 @@ impl TelaDoNavegador {
     /// Há foto nova, a página mudou de endereço ou uma aba abriu ou fechou: a tela redesenha, e o
     /// campo do endereço acompanha (menos com você escrevendo nele).
     fn conferir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.receber_inspecoes(window, cx) {
+            cx.notify();
+        }
         let estado = self.navegador.estado(&self.dono);
         let agora = Vista {
             foto: estado.foto.as_ref().map_or(0, |f| f.versao),
@@ -387,10 +427,263 @@ impl TelaDoNavegador {
         )
     }
 
+    /// Começa a marcar: a página para na foto de agora e fica com você (o agente não mexe nela
+    /// enquanto você marca).
+    fn marcar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(foto) = self.navegador.estado(&self.dono).foto else {
+            return;
+        };
+        let dono = self.dono.clone();
+        let ja_era_sua = self.motor.read(cx).pagina_com_voce(&dono);
+        self.motor.update(cx, |m, cx| m.assumir_pagina(&dono, true, cx));
+        self.marcacao = Some(Marcacao { foto, marcas: Vec::new(), sob_o_mouse: None, arrasto: None, pedido_em: Instant::now(), chegadas: Arc::default(), ja_era_sua });
+        window.focus(&self.foco, cx);
+        cx.notify();
+    }
+
+    /// A bancada (`VITRAL_TELA=marcar:<endereço>`): começa a marcar com uma marca no meio da
+    /// página, assim que ela tem foto. Diz se já começou.
+    pub(super) fn marcar_para_a_bancada(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(foto) = self.navegador.estado(&self.dono).foto.filter(|_| self.marcacao.is_none()) else {
+            return self.marcacao.is_some();
+        };
+        self.marcar(window, cx);
+        let (x, y) = (foto.pagina.0 as f32 / 2., foto.pagina.1 as f32 / 3.);
+        self.inspecionar(Proposito::Marcar, [x, y, 0., 0.]);
+        true
+    }
+
+    /// Sai de marcar sem mandar nada (Cancelar ou Esc).
+    fn parar_de_marcar(&mut self, cx: &mut Context<Self>) {
+        if let Some(marcacao) = self.marcacao.take()
+            && !marcacao.ja_era_sua
+        {
+            let dono = self.dono.clone();
+            self.motor.update(cx, |m, cx| m.assumir_pagina(&dono, false, cx));
+        }
+        cx.notify();
+    }
+
+    /// Pede à página o que há num ponto (ou numa área) dela, em px de CSS.
+    fn inspecionar(&self, proposito: Proposito, caixa: [f32; 4]) {
+        let Some(marcacao) = &self.marcacao else {
+            return;
+        };
+        let chegadas = marcacao.chegadas.clone();
+        let responder: crate::navegador::AoInspecionar = Box::new(move |achado| chegadas.lock().unwrap_or_else(|e| e.into_inner()).push((proposito, achado)));
+        let [x, y, largura, altura] = caixa;
+        let pedido = if proposito == Proposito::Area { Pedido::InspecionarArea { caixa, responder } } else { Pedido::Inspecionar { x: x + largura / 2., y: y + altura / 2., responder } };
+        self.navegador.pedir(&self.dono, pedido);
+    }
+
+    /// As respostas da página que chegaram: o contorno do mouse e as marcas novas. Diz se mudou algo.
+    fn receber_inspecoes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(marcacao) = self.marcacao.as_mut() else {
+            return false;
+        };
+        let chegadas = std::mem::take(&mut *marcacao.chegadas.lock().unwrap_or_else(|e| e.into_inner()));
+        let mudou = !chegadas.is_empty();
+        for (proposito, achado) in chegadas {
+            match (proposito, achado) {
+                (Proposito::Mouse, achado) => marcacao.sob_o_mouse = achado,
+                (Proposito::Marcar | Proposito::Area, Some(info)) => {
+                    let comentario = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("O que mudar aqui?")));
+                    let foco = comentario.read(cx).focus_handle(cx);
+                    marcacao.marcas.push(MarcaFeita { info, area: proposito == Proposito::Area, comentario });
+                    window.focus(&foco, cx);
+                }
+                _ => {}
+            }
+        }
+        mudou
+    }
+
+    /// O ponto da página debaixo de `posicao`, na foto parada da marcação.
+    fn ponto_marcado(&self, posicao: Point<Pixels>) -> Option<(f32, f32)> {
+        let marcacao = self.marcacao.as_ref()?;
+        ponto_da_pagina(self.area.get(), posicao, marcacao.foto.pagina)
+    }
+
+    fn mouse_ao_marcar(&mut self, posicao: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(marcacao) = self.marcacao.as_mut() else {
+            return;
+        };
+        if let Some((inicio, _)) = marcacao.arrasto {
+            marcacao.arrasto = Some((inicio, posicao));
+            cx.notify();
+            return;
+        }
+        if marcacao.pedido_em.elapsed() < Duration::from_millis(80) {
+            return;
+        }
+        marcacao.pedido_em = Instant::now();
+        if let Some((x, y)) = self.ponto_marcado(posicao) {
+            self.inspecionar(Proposito::Mouse, [x, y, 0., 0.]);
+        }
+    }
+
+    fn soltar_ao_marcar(&mut self, posicao: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((inicio, _)) = self.marcacao.as_mut().and_then(|m| m.arrasto.take()) else {
+            return;
+        };
+        let (a, b) = (self.ponto_marcado(inicio), self.ponto_marcado(posicao));
+        let longe = (posicao.x - inicio.x).abs().as_f32().max((posicao.y - inicio.y).abs().as_f32()) > 8.;
+        match (a, b) {
+            (Some((x0, y0)), Some((x1, y1))) if longe => self.inspecionar(Proposito::Area, [x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()]),
+            (_, Some((x, y))) => self.inspecionar(Proposito::Marcar, [x, y, 0., 0.]),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Manda as marcas ao chat dono da aba: a mensagem com cada uma e a imagem marcada.
+    fn enviar_marcas(&mut self, cx: &mut Context<Self>) {
+        let Some(marcacao) = self.marcacao.as_ref().filter(|m| !m.marcas.is_empty()) else {
+            return;
+        };
+        let estado = self.navegador.estado(&self.dono);
+        let comentarios: Vec<String> = marcacao.marcas.iter().map(|m| m.comentario.read(cx).value().to_string()).collect();
+        let marcas: Vec<crate::marcas_na_pagina::Marca> =
+            marcacao.marcas.iter().zip(&comentarios).map(|(m, c)| crate::marcas_na_pagina::Marca { info: &m.info, area: m.area, comentario: c }).collect();
+        let texto = crate::marcas_na_pagina::mensagem(&titulo_da_pagina(&estado), &estado.url, &marcas);
+        let caixas: Vec<[f32; 4]> = marcacao.marcas.iter().map(|m| m.info.caixa).collect();
+        let pasta = self.navegador.pasta_das_capturas();
+        let arquivo = pasta.join(format!("marcas-{}.png", crate::modelo::agora()));
+        let anexos = crate::marcas_na_pagina::imagem_marcada(&marcacao.foto, &caixas)
+            .filter(|png| std::fs::create_dir_all(&pasta).is_ok() && std::fs::write(&arquivo, png).is_ok())
+            .map(|_| vec![arquivo])
+            .unwrap_or_default();
+        let chat = self.dono.clone();
+        self.motor.update(cx, |m, cx| m.enviar_do_usuario(&chat, texto, anexos, crate::modelo::Reforco::default(), cx));
+        self.parar_de_marcar(cx);
+    }
+
+    /// As marcas por cima da página parada: o contorno do que está debaixo do mouse, as marcas
+    /// numeradas e a área sendo arrastada.
+    fn camada_das_marcas(&self, marcacao: &Marcacao) -> Option<AnyElement> {
+        let (area, base) = (self.area.get(), self.base.get());
+        if area.size.width.as_f32() <= 1. {
+            return None;
+        }
+        let escala = area.size.width.as_f32() / marcacao.foto.pagina.0.max(1) as f32;
+        let (ox, oy) = ((area.origin.x - base.x).as_f32(), (area.origin.y - base.y).as_f32());
+        let cor = Cores::destaque();
+        let retangulo = |[x, y, l, a]: [f32; 4], forte: bool| {
+            div()
+                .absolute()
+                .left(px(ox + x * escala - 2.))
+                .top(px(oy + y * escala - 2.))
+                .w(px(l * escala + 4.))
+                .h(px(a * escala + 4.))
+                .rounded(raio::de(4.))
+                .border_2()
+                .border_color(if forte { cor } else { cor.opacity(0.6) })
+                .bg(cor.opacity(if forte { 0.12 } else { 0.06 }))
+        };
+        let mut camada = div().absolute().inset_0();
+        if let Some(info) = marcacao.sob_o_mouse.as_ref().filter(|_| marcacao.arrasto.is_none()) {
+            camada = camada.child(retangulo(info.caixa, false));
+        }
+        for (n, marca) in marcacao.marcas.iter().enumerate() {
+            let [x, y, ..] = marca.info.caixa;
+            camada = camada.child(retangulo(marca.info.caixa, true)).child(
+                div()
+                    .absolute()
+                    .left(px(ox + x * escala - 10.))
+                    .top(px(oy + y * escala - 10.))
+                    .size(r(20.))
+                    .rounded_full()
+                    .bg(cor)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(r(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui_kit::white())
+                    .child(format!("{}", n + 1)),
+            );
+        }
+        if let Some((inicio, fim)) = marcacao.arrasto {
+            let (x0, y0) = ((inicio.x.min(fim.x) - base.x).as_f32(), (inicio.y.min(fim.y) - base.y).as_f32());
+            let (l, a) = ((fim.x - inicio.x).abs().as_f32(), (fim.y - inicio.y).abs().as_f32());
+            camada = camada.child(div().absolute().left(px(x0)).top(px(y0)).w(px(l)).h(px(a)).rounded(raio::de(4.)).border_2().border_color(cor).bg(cor.opacity(0.1)));
+        }
+        Some(camada.into_any_element())
+    }
+
+    /// A coluna das marcas, no lugar da dos passos enquanto você marca: o número, o que é, o seu
+    /// comentário e tirar; embaixo, Cancelar e Enviar.
+    fn coluna_das_marcas(&self, marcacao: &Marcacao, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let (quem, _) = quem_e(self.motor.read(cx), &self.dono);
+        let itens: Vec<AnyElement> = marcacao
+            .marcas
+            .iter()
+            .enumerate()
+            .map(|(n, marca)| {
+                let descricao: SharedString = if marca.area {
+                    tr!("Área")
+                } else if marca.info.texto.is_empty() {
+                    format!("<{}>", marca.info.tag).into()
+                } else {
+                    format!("<{}> {}", marca.info.tag, crate::bots::uma_linha(&marca.info.texto, 40)).into()
+                };
+                v_flex()
+                    .gap(esp::E4)
+                    .py(esp::E8)
+                    .child(
+                        h_flex()
+                            .gap(esp::E8)
+                            .child(div().flex_none().size(r(18.)).rounded_full().bg(Cores::destaque()).flex().items_center().justify_center().text_size(r(10.5)).font_weight(FontWeight::BOLD).text_color(gpui_kit::white()).child(format!("{}", n + 1)))
+                            .child(div().flex_1().min_w_0().truncate().text_size(r(12.5)).text_color(Cores::texto()).child(descricao))
+                            .child(botao_icone(("tirar-marca", n), Lucide::X, tr!("Tirar a marca"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(m) = this.marcacao.as_mut()
+                                    && n < m.marcas.len()
+                                {
+                                    m.marcas.remove(n);
+                                }
+                                cx.notify();
+                            }))),
+                    )
+                    .child(div().rounded(raio::controle()).bg(Cores::caixa_preta()).px(esp::E8).child(Input::new(&marca.comentario).small().appearance(false)))
+                    .into_any_element()
+            })
+            .collect();
+        let vazio = marcacao.marcas.is_empty();
+        v_flex()
+            .flex_none()
+            .w(r(280.))
+            .h_full()
+            .border_l_1()
+            .border_color(Cores::linha())
+            .child(h_flex().flex_none().h(r(36.)).px(esp::E12).child(div().flex_1().min_w_0().truncate().rotulo().text_color(Cores::tenue()).child(tr!("Marcas para {quem}", quem = quem))))
+            .child(
+                div()
+                    .id("marcas-na-pagina")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(esp::E12)
+                    .when(vazio, |d| d.child(div().pt(esp::E8).text_size(r(12.5)).line_height(r(19.)).text_color(Cores::tenue()).child(tr!("Clique num elemento da página para marcá-lo, ou arraste para marcar uma área. Esc sai."))))
+                    .child(v_flex().children(itens)),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .p(esp::E12)
+                    .gap(esp::E8)
+                    .justify_end()
+                    .border_t_1()
+                    .border_color(Cores::linha())
+                    .child(botao_fantasma("cancelar-marcas", None, tr!("Cancelar"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, _, cx| this.parar_de_marcar(cx))))
+                    .child(botao_primario("enviar-marcas", Some(Lucide::Send.into()), tr!("Enviar"), TamanhoBotao::Linha, window, cx).disabled(vazio).on_click(cx.listener(|this, _, _, cx| this.enviar_marcas(cx)))),
+            )
+            .into_any_element()
+    }
+
     /// A faixa de quando você assumiu a página: o agente espera, e o Devolver a solta.
     fn faixa_do_controle(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let motor = self.motor.read(cx);
-        if self.dono.is_empty() || !motor.pagina_com_voce(&self.dono) || motor.ajuda_no_navegador(&self.dono).is_some() {
+        if self.dono.is_empty() || self.marcacao.is_some() || !motor.pagina_com_voce(&self.dono) || motor.ajuda_no_navegador(&self.dono).is_some() {
             return None;
         }
         let (quem, _) = quem_e(motor, &self.dono);
@@ -456,6 +749,14 @@ impl TelaDoNavegador {
 
     fn tecla(&mut self, evento: &KeyDownEvent, cx: &mut Context<Self>) {
         let tecla = &evento.keystroke;
+        // Marcando, o teclado não vai para a página; o Esc sai.
+        if self.marcacao.is_some() {
+            if tecla.key == "escape" {
+                self.parar_de_marcar(cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let pedir = |pedido: Pedido| self.navegador.pedir(&self.dono, pedido);
         // Ctrl+A e Ctrl+V valem na página; o resto com Ctrl, Alt ou a tecla do sistema é atalho
         // do Vitral e passa adiante.
@@ -680,6 +981,13 @@ impl Render for TelaDoNavegador {
                     .child(div().flex_1().min_w_0().child(Input::new(&self.endereco).small().appearance(false))),
             )
             .children(estado.carregando.then(|| div().flex_none().px(esp::E8).metadado().text_color(Cores::tenue()).child(tr!("Abrindo…"))))
+            // Marcar: o que o agente deve mudar na página (some enquanto você marca).
+            .when(!self.dono.is_empty() && self.marcacao.is_none() && estado.foto.is_some(), |barra| {
+                barra.child(
+                    botao_fantasma("marcar-na-pagina", Some(Lucide::SquareDashedMousePointer.into()), tr!("Marcar"), TamanhoBotao::Linha, window, cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.marcar(window, cx))),
+                )
+            })
             // Assumir: você mexe na página, e o agente espera (some com ela já assumida).
             .when(!self.dono.is_empty() && !com_voce, |barra| {
                 let (motor, dono) = (self.motor.clone(), self.dono.clone());
@@ -706,13 +1014,18 @@ impl Render for TelaDoNavegador {
         // A página no espaço todo: a aba passa a ter o tamanho dele (uma vez por tamanho novo) e,
         // até a foto nova chegar, a de antes aparece inteira, sem deformar.
         let pintura = {
-            let (area, base, foto, navegador, dono, pedido) = (self.area.clone(), self.base.clone(), estado.foto.clone(), self.navegador.clone(), self.dono.clone(), self.tamanho_pedido.clone());
+            // Marcando, a página fica parada na foto de quando começou.
+            // E o tamanho dela não muda (a coluna das marcas estreita o espaço): o que a página diz
+            // estar debaixo do mouse tem de bater com a foto parada.
+            let marcando = self.marcacao.is_some();
+            let foto = self.marcacao.as_ref().map(|m| m.foto.clone()).or_else(|| estado.foto.clone());
+            let (area, base, navegador, dono, pedido) = (self.area.clone(), self.base.clone(), self.navegador.clone(), self.dono.clone(), self.tamanho_pedido.clone());
             canvas(
                 |_, _, _| {},
                 move |limites, _, window, cx| {
                     base.set(limites.origin);
                     let (largura, altura) = (limites.size.width.as_f32().round() as u32, limites.size.height.as_f32().round() as u32);
-                    if largura >= 320 && altura >= 240 && foto.as_ref().map(|f| f.pagina) != Some((largura, altura)) {
+                    if !marcando && largura >= 320 && altura >= 240 && foto.as_ref().map(|f| f.pagina) != Some((largura, altura)) {
                         let mut ultimo = pedido.borrow_mut();
                         if *ultimo != (dono.clone(), largura, altura) {
                             navegador.pedir(&dono, Pedido::Tamanho { largura, altura });
@@ -745,13 +1058,22 @@ impl Render for TelaDoNavegador {
                 MouseButton::Left,
                 cx.listener(|this, evento: &MouseDownEvent, window, cx| {
                     window.focus(&this.foco, cx);
+                    if let Some(marcacao) = this.marcacao.as_mut() {
+                        marcacao.arrasto = Some((evento.position, evento.position));
+                        return;
+                    }
                     let tamanho = this.navegador.estado(&this.dono).foto.map(|f| f.pagina);
                     if let Some((x, y)) = tamanho.and_then(|t| ponto_da_pagina(this.area.get(), evento.position, t)) {
                         this.navegador.pedir(&this.dono, Pedido::Clique { x, y });
                     }
                 }),
             )
+            .on_mouse_move(cx.listener(|this, evento: &MouseMoveEvent, _, cx| this.mouse_ao_marcar(evento.position, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, evento: &MouseUpEvent, _, cx| this.soltar_ao_marcar(evento.position, cx)))
             .on_scroll(cx.listener(|this, evento: &ScrollEvent, window, _| {
+                if this.marcacao.is_some() {
+                    return;
+                }
                 let dy = -evento.delta.pixel_delta(window.line_height()).y.as_f32();
                 let tamanho = this.navegador.estado(&this.dono).foto.map(|f| f.pagina);
                 if let Some((x, y)) = tamanho.and_then(|t| ponto_da_pagina(this.area.get(), evento.position, t)) {
@@ -825,8 +1147,16 @@ impl Render for TelaDoNavegador {
             )
         });
         let acao = estado.acao.as_ref().and_then(|a| self.pilula_da_acao(a, cx));
-        let cursor = estado.acao.as_ref().and_then(alvo_a_mostrar).zip(estado.foto.as_ref()).and_then(|(caixa, foto)| self.cursor_do_agente(caixa, foto.pagina, window, cx));
-        let passos = self.coluna_de_passos(&estado, window, cx);
+        let marcando = self.marcacao.is_some();
+        let cursor = match &self.marcacao {
+            Some(marcacao) => self.camada_das_marcas(marcacao),
+            None => estado.acao.as_ref().and_then(alvo_a_mostrar).zip(estado.foto.as_ref()).and_then(|(caixa, foto)| self.cursor_do_agente(caixa, foto.pagina, window, cx)),
+        };
+        let passos = match &self.marcacao {
+            Some(marcacao) => Some(self.coluna_das_marcas(marcacao, window, cx)),
+            None => self.coluna_de_passos(&estado, window, cx),
+        };
+        let (acao, caixa) = if marcando { (None, None) } else { (acao, caixa) };
         v_flex()
             .size_full()
             .child(topo)

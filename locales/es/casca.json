@@ -651,5 +651,13 @@
  "Fechar": "Cerrar",
  "{quem} não tem página aberta": "{quem} no tiene ninguna página abierta",
  "{quem} respondeu": "{quem} respondió",
- "Ver no chat": "Ver en el chat"
+ "Ver no chat": "Ver en el chat",
+ "O que mudar aqui?": "¿Qué cambiar aquí?",
+ "Área": "Área",
+ "Tirar a marca": "Quitar la marca",
+ "Marcas para {quem}": "Marcas para {quem}",
+ "Clique num elemento da página para marcá-lo, ou arraste para marcar uma área. Esc sai.": "Haz clic en un elemento de la página para marcarlo, o arrastra para marcar un área. Esc sale.",
+ "Cancelar": "Cancelar",
+ "Enviar": "Enviar",
+ "Marcar": "Marcar"
 }

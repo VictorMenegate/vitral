@@ -19,6 +19,7 @@ mod diagnostico;
 mod git;
 mod bots;
 mod ideias;
+mod marcas_na_pagina;
 mod navegador;
 mod imagens_recebidas;
 mod importar;

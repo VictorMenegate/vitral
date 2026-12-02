@@ -1892,6 +1892,29 @@ impl Janela {
                 navegador.update(cx, |n, _| n.abrir(endereco));
             }
         }
+        // `VITRAL_TELA=marcar:<endereço>`: a página abre na tela cheia, na aba do chat à vista, e
+        // a marcação começa com uma marca no meio dela.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(endereco) = tela.strip_prefix("marcar:")
+        {
+            let dono = self.chat_ao_lado_do_navegador().unwrap_or_default();
+            if let Some(motor) = self.motor.clone() {
+                motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, endereco, cx));
+            }
+            self.abrir_navegador_cheio(dono, window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                for _ in 0..80 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let comecou = this
+                        .update_in(cx, |janela, window, cx| janela.navegador.clone().is_some_and(|tela| tela.update(cx, |t, cx| t.marcar_para_a_bancada(window, cx))))
+                        .unwrap_or(true);
+                    if comecou {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         // `VITRAL_TELA=flutuante:<endereço>`: a página abre na aba do chat à vista e vai para a
         // janela flutuante.
         if let Ok(tela) = std::env::var("VITRAL_TELA")

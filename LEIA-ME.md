@@ -2941,6 +2941,17 @@ seguem sem ele.
   `VITRAL_TELA=flutuante:<endereço>`.
 - **A doca da tela cheia** mostra a última resposta do chat ao que você mandou por último (até
   30 min, fecha no X, com Ver no chat) e o rosto trabalhando enquanto ele roda.
+- **Marcar para o agente mudar** (como o Design Mode do Cursor e as anotações do Codex): o
+  **Marcar** da tela cheia para a página na foto de agora e a deixa com você (o agente não mexe
+  enquanto você marca). O mouse contorna o elemento debaixo dele (`Pedido::Inspecionar`, no
+  máximo um pedido a cada 80 ms), o clique marca o elemento e o arrasto marca uma área
+  (`Pedido::InspecionarArea`); cada marca ganha um número e um campo de comentário na coluna da
+  direita, e Esc ou Cancelar saem. O **Enviar** manda ao chat a mensagem de
+  `marcas_na_pagina::mensagem` (de cada marca: o seu comentário, a tag, o texto, um seletor CSS,
+  a posição e os estilos principais; de uma área, o que cabe nela) com a foto marcada em anexo
+  (`imagem_marcada`: contornos e números desenhados na foto, gravada na pasta das capturas).
+  Enquanto marca, a página não muda de tamanho: o que ela diz estar debaixo do mouse tem de bater
+  com a foto parada. Na bancada, `VITRAL_TELA=marcar:<endereço>` abre já marcando, com uma marca.
 
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
 que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):
