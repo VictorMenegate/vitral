@@ -44,6 +44,19 @@ impl Global for Compasso {}
 /// Vitral: inscreve a view que está desenhando na próxima batida da janela (agendando a batida se
 /// ainda não houver) e devolve o tempo do compasso, para todos ficarem na mesma fase.
 pub fn compasso(window: &mut Window, cx: &mut App) -> Duration {
+    let view = window.current_view();
+    inscrever(window, [view], true, cx)
+}
+
+/// Vitral (02/12/2026): avisa estas views na próxima batida da janela, no mesmo quadro dos
+/// spinners (agendando a batida se não houver). É como o texto chegando entra na conversa: num
+/// quadro à parte, cada pedaço refazia o cartão do painel fora da grade, uns 16 quadros por
+/// segundo a mais.
+pub fn na_proxima_batida(window: &mut Window, views: impl IntoIterator<Item = EntityId>, cx: &mut App) {
+    inscrever(window, views, false, cx);
+}
+
+fn inscrever(window: &mut Window, views: impl IntoIterator<Item = EntityId>, de_spinner: bool, cx: &mut App) -> Duration {
     let agora = cx.background_executor().now();
     if !cx.has_global::<Compasso>() {
         cx.set_global(Compasso {
@@ -53,21 +66,28 @@ pub fn compasso(window: &mut Window, cx: &mut App) -> Duration {
         });
     }
     let janela = window.window_handle().window_id();
-    let view = window.current_view();
     // Vitral (26/11/2026): o compasso bate também com a janela sem foco; parado, o anel girando
     // congelava enquanto o dono mexia em outra janela.
     let estado = cx.global_mut::<Compasso>();
-    estado.ultimo_pedido = Some(agora);
+    if de_spinner {
+        estado.ultimo_pedido = Some(agora);
+    }
     let decorrido = agora.saturating_duration_since(estado.inicio);
+    let mut views = views.into_iter().peekable();
+    if views.peek().is_none() {
+        return decorrido;
+    }
     let agendar = match estado.pendentes.entry(janela) {
-        Entry::Occupied(mut views) => {
-            if !views.get().contains(&view) {
-                views.get_mut().push(view);
+        Entry::Occupied(mut lista) => {
+            for view in views {
+                if !lista.get().contains(&view) {
+                    lista.get_mut().push(view);
+                }
             }
             false
         }
         Entry::Vacant(vaga) => {
-            vaga.insert(vec![view]);
+            vaga.insert(views.collect());
             true
         }
     };

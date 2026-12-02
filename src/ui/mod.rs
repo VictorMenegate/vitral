@@ -1731,10 +1731,14 @@ impl Janela {
     /// as mensagens dos painéis que os mostram são redesenhadas. A Janela não é avisada, e por
     /// isso a lista e os outros painéis saem do cache (eram os três painéis e a lista refeitos a
     /// cada pedaço de texto, uns 20 por segundo).
-    fn texto_chegando(&mut self, chats: &[String], cx: &mut Context<Self>) {
+    /// As mensagens entram na próxima batida do compasso dos spinners, no mesmo quadro das
+    /// animações (dono, 02/12/2026: com o texto chegando o Vitral gastava 73% de um núcleo): eram
+    /// uns 16 quadros por segundo a mais, fora da grade, cada um refazendo o cartão do painel.
+    fn texto_chegando(&mut self, chats: &[String], window: &mut Window, cx: &mut Context<Self>) {
         // Uma rolagem pela barra ainda não desenhada não pode ser desfeita pelo fim abaixo.
         self.acompanhar_rolagem(cx);
         let motor = self.motor.clone();
+        let mut vistas = Vec::new();
         for painel in &self.paineis {
             let Some(id) = painel.chat.as_ref().filter(|id| chats.contains(id)) else {
                 continue;
@@ -1746,14 +1750,15 @@ impl Janela {
                     motor.update(cx, |m, _| m.marcar_lido(id));
                 }
             }
-            painel.vista.update(cx, |_, cx| cx.notify());
+            vistas.push(painel.vista.entity_id());
         }
+        gpui_kit::component::spinner::na_proxima_batida(window, vistas, cx);
     }
 
     /// Liga a janela ao motor (uma vez, ao abrir) e abre na conversa mais recente.
     fn ligar_motor(&mut self, motor: Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) {
-        self._assinatura_texto = Some(cx.subscribe(&motor, |this, _, evento: &crate::motor::TextoChegando, cx| {
-            this.texto_chegando(&evento.chats, cx);
+        self._assinatura_texto = Some(cx.subscribe_in(&motor, window, |this, _, evento: &crate::motor::TextoChegando, window, cx| {
+            this.texto_chegando(&evento.chats, window, cx);
         }));
         self._assinatura_motor = Some(cx.observe_in(&motor, window, |this, motor, window, cx| {
             // O clique numa notificação: a conversa abre como no sino, e a janela vem para a frente

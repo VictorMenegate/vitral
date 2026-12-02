@@ -561,6 +561,12 @@ componentes do GPUI Kit.
   à vista, de 85% para 41% com foco e 16% sem; com ele numa aba de fundo, de 39% para 21% com
   foco. O fundo animado custa pouco (o campo leva 5 a 6 ms, fora da linha principal). O que sobra
   por batida é o cartão do painel refeito (o GPUI refaz os pais de quem mudou), uns 5 a 10 ms.
+  No uso de verdade (02/12/2026, 0.15.2, medido pelo dono: 73% com um chat escrevendo) pesa também
+  o texto chegando: uns 16 quadros por segundo fora da grade das batidas, cada um refazendo o
+  cartão. Agora as mensagens entram na próxima batida (`spinner::na_proxima_batida`, chamado no
+  `Janela::texto_chegando`), no mesmo quadro das animações: no cage, com `[escreve 40]` e a
+  transparência Média, de 62% para 51%. Com 20 batidas por segundo em vez de 30 o mesmo caso dá
+  42% (o anel girando fica a 20; ficou em 30, que foi pedido do dono em 18/11).
   - **Só o que está à vista é montado** (`src/ui/mensagens/a_vista.rs`). A conversa continua uma
     coluna só dentro de uma área que rola (a âncora de leitura, a mensagem presa no alto, a busca
     e o sumário contam em pixels), mas o bloco longe da vista entra como um espaço da altura que
