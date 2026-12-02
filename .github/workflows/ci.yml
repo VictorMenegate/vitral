@@ -54,6 +54,17 @@ jobs:
           shared-key: dev-linux-x86_64
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows' }}
 
+      # O sherpa-onnx (a voz) baixa a biblioteca dele para target/sherpa-onnx-prebuilt no script de
+      # compilação, e o rust-cache guarda o script como já rodado mas não essa pasta: o link falhava
+      # com "could not find native static library sherpa-onnx-c-api" (02/12/2026). Sem a pasta, o
+      # script roda de novo e baixa.
+      - name: Biblioteca da voz
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
+
       - name: Testes
         run: cargo test --locked
 
@@ -80,6 +91,17 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows' }}
           # Enquanto não reprova, um teste falhando não joga fora a compilação.
           cache-on-failure: ${{ vars.WINDOWS_OBRIGATORIO != 'true' }}
+
+      # O sherpa-onnx (a voz) baixa a biblioteca dele para target/sherpa-onnx-prebuilt no script de
+      # compilação, e o rust-cache guarda o script como já rodado mas não essa pasta: o link falhava
+      # com "could not find native static library sherpa-onnx-c-api" (02/12/2026). Sem a pasta, o
+      # script roda de novo e baixa.
+      - name: Biblioteca da voz
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
 
       - name: Testes
         shell: bash
@@ -114,6 +136,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-linux-x86_64
+
+      # O sherpa-onnx (a voz) baixa a biblioteca dele para target/sherpa-onnx-prebuilt no script de
+      # compilação, e o rust-cache guarda o script como já rodado mas não essa pasta: o link falhava
+      # com "could not find native static library sherpa-onnx-c-api" (02/12/2026). Sem a pasta, o
+      # script roda de novo e baixa.
+      - name: Biblioteca da voz
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
 
       # O mesmo que o release faz (testes em release e o binário), para o cache servir aos dois.
       - name: Compilar como no release
