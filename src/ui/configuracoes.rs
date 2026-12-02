@@ -813,6 +813,7 @@ impl Configuracoes {
             ("Modelo do Claude".to_string(), if c.modelo_chats.is_empty() { "padrão".to_string() } else { c.modelo_chats.clone() }),
             ("Modo de permissão".to_string(), c.permissao.clone()),
             ("Servidores MCP do Claude Code".to_string(), ligado(c.mcp_trabalhadores)),
+            ("Páginas pelo navegador do Vitral".to_string(), ligado(c.paginas_pelo_navegador)),
             ("Memória da equipe".to_string(), if c.memoria_da_equipe.is_empty() { "desligada" } else { "ligada" }.to_string()),
             ("Rever ao terminar".to_string(), ligado(c.memoria_ao_terminar)),
             ("Revisão automática pelo outro agente".to_string(), ligado(c.revisar_edicoes)),
@@ -1533,6 +1534,7 @@ impl Render for Configuracoes {
             })
             .collect();
         let (mcp, alternar_mcp) = (config.mcp_trabalhadores, m());
+        let (pelo_navegador, alternar_navegador) = (config.paginas_pelo_navegador, m());
         let (memoria, alternar_memoria) = (config.memoria_ao_terminar, m());
         let (sugerir, alternar_sugerir) = (config.sugerir_resposta, m());
         let (uso_no_canto, alternar_uso) = (config.uso_no_canto, m());
@@ -1762,7 +1764,18 @@ impl Render for Configuracoes {
                     cx,
                 ),
             ))
-            ;
+            .linha(
+                LinhaDeOpcao::new("cfg-paginas-navegador", tr!("Páginas pelo navegador"))
+                    .info(tr!("O navegador do Vitral abre num perfil próprio, sem os seus logins. O que pede login a IA pede para você fazer na página."))
+                    .descricao(if pelo_navegador {
+                        tr!("Ligado, as IAs abrem as páginas no navegador do Vitral, e você acompanha.")
+                    } else {
+                        tr!("Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.")
+                    })
+                    .interruptor(pelo_navegador, move |ligado, _, cx| {
+                        alternar_navegador.update(cx, |m, cx| m.mudar_config(|c| c.paginas_pelo_navegador = ligado, cx))
+                    }),
+            );
         let instrucoes_grupo = GrupoDeOpcoes::new(Some(tr!("Instruções").into())).linha({
             let abrir = m();
             let vazio = config.instrucoes.trim().is_empty();

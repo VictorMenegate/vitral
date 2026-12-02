@@ -167,6 +167,16 @@ pub fn argumentos(opcoes: &Opcoes, imagens: &[PathBuf]) -> Vec<String> {
     if !opcoes.prompt_sistema.is_empty() {
         args.extend(["-c".into(), format!("developer_instructions={}", json!(opcoes.prompt_sistema))]);
     }
+    // As ferramentas do Vitral (o navegador, os outros chats, o time), como no Claude (02/12/2026:
+    // antes o Codex não as tinha, e um bot no Codex não navegava nem passava tarefa). Aprovadas
+    // sem perguntar: o Vitral já cuida da licença do navegador por site, e o app-server não tem
+    // cartão para a aprovação de ferramenta MCP.
+    if !opcoes.url_mcp.is_empty() {
+        args.extend([
+            "-c".into(),
+            format!("mcp_servers.vitral={{url={},default_tools_approval_mode=\"approve\"}}", json!(opcoes.url_mcp)),
+        ]);
+    }
     if let Some((endereco, _)) = opcoes.mcp_da_equipe.as_deref().and_then(crate::memoria_equipe::conexao_do_arquivo) {
         // A chave vai pelo ambiente, nunca pela linha de comando nem pelo config.toml da pessoa.
         args.extend([
@@ -511,6 +521,17 @@ mod testes {
             eventos_de_hook: false,
             raciocinio_resumido: false,
         }
+    }
+
+    #[test]
+    fn o_codex_recebe_as_ferramentas_do_vitral() {
+        let sem = argumentos(&opcoes(false, "manual"), &[]);
+        assert!(!sem.iter().any(|a| a.starts_with("mcp_servers.vitral")), "sem endereço, sem servidor");
+        let com = Opcoes { url_mcp: "http://127.0.0.1:9/mcp/c1/t".into(), ..opcoes(false, "manual") };
+        let esperado = "mcp_servers.vitral={url=\"http://127.0.0.1:9/mcp/c1/t\",default_tools_approval_mode=\"approve\"}";
+        assert!(argumentos(&com, &[]).iter().any(|a| a == esperado));
+        // O app-server do turno recebe o mesmo `-c`.
+        assert!(argumentos_servidor(&com).iter().any(|a| a == esperado));
     }
 
     #[test]

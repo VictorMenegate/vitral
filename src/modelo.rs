@@ -847,6 +847,10 @@ pub struct Config {
     /// Os chats também carregam os servidores MCP do Claude Code do usuário (o nome vem de quando
     /// isso valia só para os trabalhadores).
     pub mcp_trabalhadores: bool,
+    /// As IAs abrem as páginas da web no navegador do Vitral, à vista de quem usa (dono,
+    /// 02/12/2026: "as IAs usarem o navegador embutido por padrão pra coisas que não precisem de
+    /// login"): o prompt pede isso e o WebFetch do Claude fica desligado. Desligado, o WebFetch volta.
+    pub paginas_pelo_navegador: bool,
     /// Arquiva sozinho as conversas paradas há tantos dias (0 = nunca).
     pub arquivar_apos_dias: u32,
     /// Os anéis de uso do plano flutuando no canto de baixo, à direita, da janela. Desligado,
@@ -1042,6 +1046,7 @@ impl Default for Config {
             modelo_chats: String::new(),
             conta: String::new(),
             mcp_trabalhadores: false,
+            paginas_pelo_navegador: true,
             arquivar_apos_dias: 0,
             uso_no_canto: true,
             lingua: String::new(),

@@ -2874,6 +2874,28 @@ tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem
 (`src/navegador.rs` e `src/ui/navegador.rs`; dono, 27/11/2026: "usa o navegador embutido").
 
+**O navegador padrão das IAs** (dono, 02/12/2026: "queria que as IAs usassem o navegador embutido
+por padrão pra coisas que não precise de login e que desse pra mim ver o que estão fazendo").
+Com **Páginas pelo navegador** ligado (Configurações > Agentes, de fábrica ligado,
+`Config::paginas_pelo_navegador`):
+
+- o prompt do Claude e do Codex leva `prompts::NAVEGADOR`: página sem login pelo navegador do
+  Vitral, busca pela busca da web, API e download pelo terminal, login pelo `navegador_pedir_ajuda`;
+- o Claude roda sem o WebFetch (`--disallowedTools`), que lia a página sem você ver; a busca na
+  web continua;
+- as instruções do MCP do Vitral começam pelo navegador (com a busca de ferramentas do Claude
+  Code, só elas e os nomes chegam no começo), e `navegador_abrir` e `navegador_ler` vêm inteiras
+  desde o começo (`_meta` `anthropic/alwaysLoad`, `mcp::SEMPRE_CARREGADAS`).
+
+O Codex passou a receber o MCP do Vitral (`-c mcp_servers.vitral={url=…,
+default_tools_approval_mode="approve"}`, em `agente_codex::argumentos`): antes ele não tinha o
+navegador nem as ferramentas do time, e um bot no Codex não navegava nem passava tarefa. As
+ferramentas são aprovadas sem perguntar porque o app-server não tem cartão para a aprovação de
+ferramenta MCP (o valor `approve` foi conferido no `codex mcp list` do 0.169.0, que recusa um
+valor fora de `auto`, `prompt`, `writes`, `approve`). Os ACP (Gemini e os outros) recebem o MCP
+do Vitral no `session/new` quando o `initialize` diz `mcpCapabilities.http`; os que não dizem
+seguem sem ele.
+
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
 que ser igual no openbot"; era a página encolhida na largura do painel, com um vazio embaixo):
 

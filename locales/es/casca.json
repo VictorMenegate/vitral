@@ -624,5 +624,9 @@
  "Ver o código aqui": "Ver el código aquí",
  "Ver aqui": "Verlo aquí",
  "Abrir no aplicativo": "Abrir en la aplicación",
- "Ver o texto aqui": "Ver el texto aquí"
+ "Ver o texto aqui": "Ver el texto aquí",
+ "Páginas pelo navegador": "Páginas en el navegador",
+ "O navegador do Vitral abre num perfil próprio, sem os seus logins. O que pede login a IA pede para você fazer na página.": "El navegador de Vitral abre en un perfil propio, sin tus inicios de sesión. Lo que pide iniciar sesión, la IA te pide que lo hagas en la página.",
+ "Ligado, as IAs abrem as páginas no navegador do Vitral, e você acompanha.": "Activado, las IA abren las páginas en el navegador de Vitral, y tú lo sigues.",
+ "Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.": "Desactivado, Claude también lee páginas con WebFetch, sin que lo veas."
 }

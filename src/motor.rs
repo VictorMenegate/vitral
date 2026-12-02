@@ -2835,6 +2835,14 @@ impl Motor {
             prompt_sistema.push_str("\n\n");
             prompt_sistema.push_str(pedido_da_lingua);
         }
+        // O navegador do Vitral vai a quem recebe as ferramentas dele por certo: o Claude e o Codex
+        // (os ACP só as têm se o agente aceitar MCP por HTTP, e veem o pedido nas instruções do
+        // servidor).
+        let navegador = self.config.paginas_pelo_navegador && matches!(chat.agente, Agente::Claude | Agente::Codex);
+        if navegador {
+            prompt_sistema.push_str("\n\n");
+            prompt_sistema.push_str(prompts::NAVEGADOR);
+        }
         let economia = chat.economia && chat.agente == Agente::Claude;
         if economia {
             prompt_sistema.push_str("\n\n");
@@ -2873,7 +2881,12 @@ impl Motor {
             prompt_arquivo,
             ferramentas: None,
             url_mcp,
-            bloqueadas: SEM_TROCAR_DE_PASTA.map(String::from).to_vec(),
+            // Com as páginas pelo navegador, sem o WebFetch: ele lia a página sem o usuário ver.
+            bloqueadas: SEM_TROCAR_DE_PASTA
+                .iter()
+                .chain(self.config.paginas_pelo_navegador.then_some(&"WebFetch"))
+                .map(|nome| nome.to_string())
+                .collect(),
             // O MCP do usuário pode ter centenas de ferramentas: fora por padrão (no Haiku, que não
             // adia a carga delas, o pedido estoura o contexto).
             so_mcp_vitral: !self.config.mcp_trabalhadores,

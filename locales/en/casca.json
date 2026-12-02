@@ -624,5 +624,9 @@
  "Ver o código aqui": "See the code here",
  "Ver aqui": "See it here",
  "Abrir no aplicativo": "Open in the app",
- "Ver o texto aqui": "See the text here"
+ "Ver o texto aqui": "See the text here",
+ "Páginas pelo navegador": "Pages in the browser",
+ "O navegador do Vitral abre num perfil próprio, sem os seus logins. O que pede login a IA pede para você fazer na página.": "Vitral's browser opens in its own profile, without your logins. For anything that needs a login, the AI asks you to do it on the page.",
+ "Ligado, as IAs abrem as páginas no navegador do Vitral, e você acompanha.": "On, the AIs open pages in Vitral's browser, and you can follow along.",
+ "Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.": "Off, Claude also reads pages through WebFetch, without you seeing them."
 }

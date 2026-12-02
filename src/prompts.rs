@@ -40,6 +40,14 @@ português do Brasil, sem emojis.",
     texto
 }
 
+/// O que o chat que tem as ferramentas do navegador recebe no prompt (dono, 02/12/2026: as IAs usam
+/// o navegador embutido por padrão no que não precisa de login, e ele acompanha o que elas fazem).
+pub const NAVEGADOR: &str = "Páginas da web: para abrir ou ler uma página que não pede login, use o navegador do \
+Vitral (navegador_abrir, navegador_ler, navegador_clicar, navegador_digitar), e não WebFetch, curl, wget ou outro \
+navegador: o usuário acompanha a página. Para achar páginas, use a sua busca na web e abra o resultado no navegador. \
+Chamar uma API ou baixar um arquivo segue pelo terminal. Se a página pedir login, senha, código ou CAPTCHA, use \
+navegador_pedir_ajuda.";
+
 /// Até quanto as instruções de quem usa podem ter (o diálogo não salva acima disso): elas vão em
 /// todo turno de todo chat.
 pub const LIMITE_DAS_INSTRUCOES: usize = 4000;

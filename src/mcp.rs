@@ -216,7 +216,10 @@ pub fn cortar_resposta(texto: String) -> String {
     cortado
 }
 
-const INSTRUCOES: &str = "Ferramentas do Vitral para um chat: as conversas com os outros chats e com o time de bots do usuário, e o navegador embutido.";
+const INSTRUCOES: &str = "O navegador embutido (navegador_*) é o navegador padrão: use-o para abrir e ler páginas da web \
+que não pedem login, no lugar de WebFetch, curl ou outro navegador; o usuário acompanha a página. Para login, senha, \
+código ou CAPTCHA, navegador_pedir_ajuda. As outras ferramentas do Vitral são as conversas com os outros chats e com o \
+time de bots do usuário.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
@@ -359,7 +362,8 @@ fn definicao(nome: &str) -> Option<Value> {
         "navegador_abrir" => ferramenta(
             "navegador_abrir",
             "Abre um endereço da web no navegador embutido do Vitral (à vista do usuário, num perfil sem os logins \
-             dele) e devolve o título, o texto da página e, numerado, o que dá para clicar ou preencher.",
+             dele) e devolve o título, o texto da página e, numerado, o que dá para clicar ou preencher. É o jeito \
+             padrão de abrir uma página que não pede login, no lugar de WebFetch ou curl.",
             json!({ "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" } }),
             &["url"],
         ),
@@ -410,8 +414,22 @@ fn definicao(nome: &str) -> Option<Value> {
 }
 
 fn ferramentas() -> Vec<Value> {
-    FERRAMENTAS.iter().filter_map(|nome| definicao(nome)).collect()
+    FERRAMENTAS
+        .iter()
+        .filter_map(|nome| {
+            let mut ferramenta = definicao(nome)?;
+            // No Claude Code com a busca de ferramentas, as do MCP chegam só pelo nome; estas duas
+            // vêm inteiras desde o começo, para o navegador ser a primeira escolha (02/12/2026).
+            if SEMPRE_CARREGADAS.contains(nome) {
+                ferramenta["_meta"] = json!({ "anthropic/alwaysLoad": true });
+            }
+            Some(ferramenta)
+        })
+        .collect()
 }
+
+/// As ferramentas que o Claude Code carrega inteiras desde o começo do turno.
+const SEMPRE_CARREGADAS: [&str; 2] = ["navegador_abrir", "navegador_ler"];
 
 #[cfg(test)]
 mod testes {
@@ -436,6 +454,17 @@ mod testes {
         }
         let abrir = ferramentas().into_iter().find(|f| f["name"] == "abrir_chat").unwrap();
         assert_eq!(abrir["inputSchema"]["required"], json!(["titulo", "pedido"]));
+    }
+
+    #[test]
+    fn o_navegador_vem_inteiro_desde_o_comeco() {
+        let sempre: Vec<String> = ferramentas()
+            .into_iter()
+            .filter(|f| f["_meta"]["anthropic/alwaysLoad"] == json!(true))
+            .filter_map(|f| f["name"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(sempre, ["navegador_abrir", "navegador_ler"]);
+        assert!(INSTRUCOES.starts_with("O navegador embutido"), "o começo é o que pesa na busca de ferramentas");
     }
 
     #[test]

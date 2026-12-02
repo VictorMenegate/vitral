@@ -385,6 +385,11 @@ pub struct Protocolo {
     /// (`agentCapabilities.loadSession`) uma conversa guardada.
     pode_resume: bool,
     pode_load: bool,
+    /// O `initialize` disse que o agente aceita servidor MCP por HTTP
+    /// (`agentCapabilities.mcpCapabilities.http`): aí a sessão recebe o do Vitral.
+    mcp_http: bool,
+    /// O endereço do MCP do Vitral para este chat (vazio: nenhum).
+    url_mcp: String,
     /// No Sem perguntar de um agente sem a opção própria para isso, o Vitral aprova cada pedido
     /// sozinho (o mesmo que a opção faria).
     aprova_sozinho: bool,
@@ -424,6 +429,8 @@ impl Protocolo {
             agente: opcoes.agente,
             pode_resume: opcoes.agente == Agente::Gemini,
             pode_load: false,
+            mcp_http: false,
+            url_mcp: opcoes.url_mcp.clone(),
             aprova_sozinho: opcoes.permissao == "bypassPermissions"
                 && crate::agente_acp::perfil(opcoes.agente).is_some_and(|p| p.sem_perguntar.is_empty()),
             autenticacao: None,
@@ -522,6 +529,7 @@ impl Protocolo {
                 if let Some(erro) = erro {
                     return Err(io::Error::other(format!("O {nome} não abriu: {erro}")));
                 }
+                self.mcp_http = v["result"]["agentCapabilities"]["mcpCapabilities"]["http"].as_bool().unwrap_or(false);
                 // Os ACP novos dizem no `initialize` se retomam a conversa guardada.
                 if self.agente != Agente::Gemini {
                     let capacidades = &v["result"]["agentCapabilities"];
@@ -648,7 +656,13 @@ impl Protocolo {
     /// prompt de sistema. Só o agy aceita o prompt de sistema pelo `_meta`; os outros o recebem
     /// na frente do primeiro pedido da conversa nova.
     fn abrir_sessao(&mut self, canal: &mut Canal) -> io::Result<()> {
-        let mut parametros = json!({"cwd": self.cwd, "mcpServers": []});
+        // O MCP do Vitral (o navegador, os outros chats, o time), se o agente aceita MCP por HTTP.
+        let servidores = if self.mcp_http && !self.url_mcp.is_empty() {
+            json!([{"type": "http", "name": "vitral", "url": self.url_mcp, "headers": []}])
+        } else {
+            json!([])
+        };
+        let mut parametros = json!({"cwd": self.cwd, "mcpServers": servidores});
         let por_meta = self.agente == Agente::Gemini;
         if !self.sistema.is_empty() && por_meta {
             parametros["_meta"] = json!({"antigravity": {"systemPrompt": {"append": self.sistema}}});
@@ -1077,6 +1091,27 @@ mod testes {
     /// primeiro pedido; a conversa guardada volta pelo `session/load` quando o `initialize` diz
     /// que dá; as ferramentas sem nome viram as do Claude Code pelo `kind`; e no Sem perguntar o
     /// Vitral aprova o pedido sozinho, sem cartão (26/11/2026).
+    #[test]
+    fn o_acp_que_aceita_mcp_por_http_recebe_o_do_vitral() {
+        use crate::modelo::Agente;
+        let url = "http://127.0.0.1:9/mcp/c1/t";
+        for (http, esperado) in [(true, 1), (false, 0)] {
+            let g = Gravador(Arc::default());
+            let canal = Arc::new(Mutex::new(Canal::novo(Box::new(g.clone()))));
+            let opcoes_kimi = Opcoes { agente: Agente::Kimi, url_mcp: url.into(), ..opcoes(false) };
+            let mut p = Protocolo::novo(canal, &opcoes_kimi, "pedido", &[]);
+            p.iniciar().unwrap();
+            p.linha(&json!({"jsonrpc": "2.0", "id": "vitral-init", "result": {"protocolVersion": 1,
+                "agentCapabilities": {"mcpCapabilities": {"http": http}}}}));
+            let sessao = pedidos(&g).into_iter().find(|v| v["method"] == "session/new").expect("sessão");
+            let servidores = sessao["params"]["mcpServers"].as_array().unwrap();
+            assert_eq!(servidores.len(), esperado);
+            if http {
+                assert_eq!(servidores[0], json!({"type": "http", "name": "vitral", "url": url, "headers": []}));
+            }
+        }
+    }
+
     #[test]
     fn agente_acp_novo_usa_o_padrao_do_acp() {
         use crate::modelo::Agente;
