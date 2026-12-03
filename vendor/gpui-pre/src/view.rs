@@ -327,6 +327,8 @@ struct ViewElementState {
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
     accessed_entities: FxHashSet<EntityId>,
+    /// Vitral: as vistas desenhadas dentro desta (ver `Window::vitral_presentes`).
+    de_dentro: Vec<EntityId>,
 }
 
 struct ViewElementCacheKey {
@@ -535,7 +537,10 @@ fn prepaint_view(
     window.set_view_id(entity_id);
     window.with_rendered_view(entity_id, |window| {
         if let Some(mut element) = element.take() {
+            window.vitral_pilha.push(Vec::new());
             element.prepaint(window, cx);
+            let de_dentro = window.vitral_pilha.pop().unwrap_or_default();
+            window.vitral_anotar_vistas(entity_id, &de_dentro, true);
             return Some(element);
         }
 
@@ -564,6 +569,7 @@ fn prepaint_view(
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
                     element_state.quadro = window.quadro_vitral;
+                    window.vitral_anotar_vistas(entity_id, &element_state.de_dentro, false);
 
                     return (None, element_state);
                 }
@@ -575,12 +581,15 @@ fn prepaint_view(
                 // refeito com filhos reaproveitados é o que a raiz da janela já faz a cada quadro.
                 let refreshing = window.refreshing;
                 let prepaint_start = window.prepaint_index();
+                window.vitral_pilha.push(Vec::new());
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
                     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
                     element.prepaint_at(bounds.origin, window, cx);
                     element
                 });
+                let de_dentro = window.vitral_pilha.pop().unwrap_or_default();
+                window.vitral_anotar_vistas(entity_id, &de_dentro, true);
 
                 let prepaint_end = window.prepaint_index();
                 window.refreshing = refreshing;
@@ -590,6 +599,7 @@ fn prepaint_view(
                     ViewElementState {
                         quadro: window.quadro_vitral,
                         accessed_entities,
+                        de_dentro,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {

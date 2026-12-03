@@ -10,10 +10,12 @@ use instant::{Duration, Instant};
 /// Vitral: batidas por segundo do compasso que move spinners e brilhos (e, de carona, os laços
 /// do app: o metal e o anel girando). Eram 12; subiu para 30 (dono, 18/11/2026: "sobe o anel pra
 /// 30 quadros") depois que as mensagens e a lista viraram vistas em cache e a batida deixou de
-/// redesenhar a janela inteira. Desceu para 20 (dono, 02/12/2026: "pode deixar em 20"): cada
-/// batida ainda refaz o cartão do painel, e com um chat escrevendo eram 51% de um núcleo a 30 e
-/// 42% a 20, medidos no cage.
-pub const BATIDAS_POR_SEGUNDO: u32 = 20;
+/// redesenhar a janela inteira. Desceu para 20 (dono, 02/12/2026: "pode deixar em 20"), porque
+/// cada batida refazia a lista e o cartão do painel. Voltou a 30 (dono, 03/12/2026: "mantém 30 e
+/// quer o passo maior") com as animações numa camada própria da janela
+/// (`vitral::ui::componentes::vista_viva::CamadaViva`): a batida não refaz mais nem a lista nem o
+/// painel.
+pub const BATIDAS_POR_SEGUNDO: u32 = 30;
 
 /// Vitral (01/12/2026): as batidas com a janela sem foco. Cada batida refaz o cartão do painel
 /// em que o spinner está (o GPUI refaz os pais de quem mudou), e com um chat trabalhando a 30 por

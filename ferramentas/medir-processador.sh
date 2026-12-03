@@ -9,7 +9,8 @@
 #   '{"paleta":{"fundo_vivo":"desligado"}}'), EXTRA (arquivo com as marcas do agente de mentira:
 #   com "[ttft 200]" o turno fica 200 s rodando), DEMO_CHAT (o chat aberto), TELA (VITRAL_TELA),
 #   ALONGAR (repete os itens do chat aberto N vezes: uma conversa longa, como as de verdade),
-#   DURANTE (teclas mandadas enquanto mede, uma a cada 0,25 s, separadas por espaço: "k:Page_Up k:Page_Up").
+#   DURANTE (teclas mandadas enquanto mede, uma a cada 0,25 s, separadas por espaço: "k:Page_Up k:Page_Up"),
+#   FOTO (arquivo PNG: a tela de quando a medida começa).
 # Exemplo (um chat trabalhando à vista):
 #   printf '[ttft 200]' > /tmp/ttft; EXTRA=/tmp/ttft ferramentas/medir-processador.sh <bin> "trabalhando" 10 "Oi" k:Return p:2
 set -u
@@ -55,6 +56,8 @@ for tecla in "$@"; do
   sleep 0.5
 done
 sleep 3
+# FOTO=<arquivo.png>: a tela de quando a medida começa, com o grim.
+[ -n "${FOTO:-}" ] && command -v grim >/dev/null && WAYLAND_DISPLAY=$w grim "$FOTO"
 PID=$(pgrep -n -f "^$BIN")
 le() { for t in /proc/$PID/task/*; do echo "$(cat $t/comm 2>/dev/null) $(awk '{print $14+$15}' $t/stat 2>/dev/null)"; done; }
 le > "$T/a"; L0=$(wc -l < "$T/app.log")

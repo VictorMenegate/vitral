@@ -2375,6 +2375,12 @@ impl Janela {
         // Numa vista própria: a batida do metal (12 por segundo com um chat trabalhando) redesenha
         // só ela, e não avisa a Janela (que avisaria as mensagens; ver `vista_mensagens`).
         componentes::vista_viva::novo_quadro(cx);
+        // A camada das animações (`vista_viva::CamadaViva`) fica desligada com a gaveta aberta: ela
+        // desenharia as animações de baixo por cima da gaveta. Trocou: a janela se refaz inteira,
+        // para os lugares das animações virarem vistas no lugar (ou o contrário).
+        if componentes::vista_viva::ligar_camada(self.gaveta.is_none(), cx) {
+            window.refresh();
+        }
         let vivo = trabalhando || boas_vindas;
         // O fundo animado da Aparência (Smoke ou Mesh drift) cobre a chapa, nas cores do tema ou
         // nas da receita. Anda junto com ela: só com um chat à vista trabalhando (a política do
@@ -2813,6 +2819,9 @@ impl Janela {
                     // a Revisão, as Arquivadas e os Avisos. Some junto com a lista (Ctrl+B).
                     .children(barra_de_baixo),
             )
+            // As animações (o anel girando, os anéis da conversa, o contorno que respira na aba), por
+            // cima da fileira, da lista e da barra, e embaixo do que flutua por cima delas.
+            .child(componentes::vista_viva::CamadaViva)
             .children(self.faixa_de_gravacao(&motor, cx))
             // O navegador na janela inteira, como no OpenBot: por cima de tudo, até o "Voltar ao chat".
             .children(self.navegador_por_cima())

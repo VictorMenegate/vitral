@@ -399,7 +399,7 @@ impl RenderOnce for AnelGirando {
         if let Some(chave) = self.vivo.filter(|_| !cx.reduce_motion()) {
             let versao = u64::from(lado.to_bits()) << 32 ^ u64::from(Rgba::from(cor).r.to_bits() ^ Rgba::from(cor).b.to_bits().rotate_left(8));
             let estilo = StyleRefinement::default().flex_none().size(r(lado));
-            return div().flex_none().size(r(lado)).child(super::vista_viva::em_vista_propria(chave, estilo, versao, cx, move |window, cx| {
+            return div().flex_none().size(r(lado)).child(super::vista_viva::em_camada(chave, estilo, versao, cx, move |window, cx| {
                 RenderOnce::render(AnelGirando { lado, cor, vivo: None }, window, cx).into_any_element()
             }));
         }
@@ -884,7 +884,7 @@ pub struct AneisDaConversa {
 impl RenderOnce for AneisDaConversa {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (painel, ativo) = (self.painel, self.ativo);
-        super::vista_viva::em_vista_propria(self.chave, StyleRefinement::default().size_full(), u64::from(ativo), cx, move |window, cx| {
+        super::vista_viva::em_camada(self.chave, StyleRefinement::default().size_full(), u64::from(ativo), cx, move |window, cx| {
             let parado = std::f32::consts::PI + TAU * 0.14;
             let giro = if ativo && !cx.reduce_motion() {
                 let fase = movimento::laco_a(window, cx, movimento::QPS_DO_LACO);

@@ -541,7 +541,7 @@ impl RenderOnce for ContornoDeEstado {
         // A cor inteira e o raio: a vista própria só se refaz quando eles mudam (ou na batida).
         let rgba = Rgba::from(cor);
         let versao = [rgba.r, rgba.g, rgba.b, rgba.a, raio.as_f32()].iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3));
-        lugar.child(super::vista_viva::em_vista_propria(self.chave, StyleRefinement::default().size_full(), versao, cx, move |window, cx| {
+        lugar.child(super::vista_viva::em_camada(self.chave, StyleRefinement::default().size_full(), versao, cx, move |window, cx| {
             let fase = crate::ui::movimento::laco_a(window, cx, crate::ui::movimento::QPS_DO_LACO);
             let t = (fase / 2.4).fract() as f32;
             let alfa = 0.5 + 0.5 * (0.5 + 0.5 * (t * std::f32::consts::TAU).cos());

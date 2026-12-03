@@ -573,6 +573,24 @@ componentes do GPUI Kit.
   `Janela::texto_chegando`), no mesmo quadro das animações: no cage, com `[escreve 40]` e a
   transparência Média, de 62% para 51%. E as batidas desceram de 30 para 20 por segundo (dono,
   02/12/2026: "pode deixar em 20"; o 30 era pedido dele de 18/11): o mesmo caso dá 42%.
+  **A camada das animações (03/12/2026, dono: "mantém 30 e quer o passo maior", tirar as
+  animações de dentro do painel).** O GPUI refaz os pais de uma vista avisada: com um chat
+  trabalhando, cada batida refazia a lista de conversas inteira (uns 5 ms, pelo anel girando na
+  linha do chat) e o cartão do painel (uns 3 ms, com o cabeçalho), medido com um contador
+  temporário de vistas refeitas por segundo. O anel girando (`AnelGirando`), os anéis da conversa
+  (`AneisDaConversa`) e o contorno que respira na aba (`ContornoDeEstado`) passaram a
+  `vista_viva::em_camada`: no lugar fica só o espaço deles (`Lugar`, que anota onde parou e o
+  recorte em volta), e a `CamadaViva`, filha da raiz da janela, por cima da fileira, da lista e
+  da barra de baixo e embaixo do que flutua por cima (o navegador na janela inteira, os
+  diálogos), desenha cada uma ali. A batida avisa só a vista da animação, que agora é filha da
+  camada: refaz a raiz (0,2 ms), que reaproveita a lista e o painel do cache. O lugar vale
+  enquanto foi desenhado no quadro, ou enquanto a vista dele foi reaproveitada (o GPUI do vendor
+  anota as vistas presentes e as refeitas em cada quadro: `Window::vitral_vista_presente` e
+  `vitral_vista_fresca`); o dono refeito sem ele tira a animação. Com a gaveta aberta a camada se
+  desliga (desenharia as animações de baixo por cima dela) e as animações voltam a ser vistas no
+  lugar. No cage, com um chat esperando a primeira palavra: de 29 a 36% de um núcleo a 20
+  batidas para 14 a 15% a 30, e cada quadro de 11 a 13 ms para 3 ms. As batidas voltaram a 30.
+  Com o texto chegando, o que pesa é a conversa, que se refaz porque mudou (41% no cage).
 - **Emoji (02/12/2026, "não mostra emoji").** O GPUI joga fora, mesmo como reserva, toda fonte sem
   a letra "m", e a Noto Emoji não tem: o emoji saía em branco com ela instalada. E só reconhecia a
   fonte de emoji colorido pelo nome "NotoColorEmoji", cujo formato de hoje (COLRv1) o renderizador

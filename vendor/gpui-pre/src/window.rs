@@ -1295,6 +1295,13 @@ pub struct Window {
     /// Vitral: o número do desenho de agora. Uma vista em cache só reaproveita o que gravou no
     /// desenho anterior (`view::prepaint_view`): os índices guardados apontam para ele.
     pub(crate) quadro_vitral: u64,
+    /// Vitral (03/12/2026): as vistas desenhadas neste quadro (refeitas ou reaproveitadas, com as
+    /// de dentro de uma reaproveitada) e, delas, as refeitas. A camada das animações do Vitral se
+    /// guia por isto para saber se o lugar de uma animação ainda existe sem refazer o pai dela.
+    pub(crate) vitral_presentes: FxHashSet<EntityId>,
+    pub(crate) vitral_frescas: FxHashSet<EntityId>,
+    /// As vistas desenhadas dentro de cada vista sendo refeita agora (uma pilha, de fora para dentro).
+    pub(crate) vitral_pilha: Vec<Vec<EntityId>>,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2201,6 +2208,9 @@ impl Window {
             long_press_capture: None,
             refreshing: false,
             quadro_vitral: 0,
+            vitral_presentes: FxHashSet::default(),
+            vitral_frescas: FxHashSet::default(),
+            vitral_pilha: Vec::new(),
             activation_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3453,6 +3463,9 @@ impl Window {
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
         self.quadro_vitral += 1;
+        self.vitral_presentes.clear();
+        self.vitral_frescas.clear();
+        self.vitral_pilha.clear();
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -5380,6 +5393,29 @@ impl Window {
     }
 
     /// Get the entity ID for the currently rendering view
+    /// Vitral: a vista foi desenhada neste quadro (refeita, ou reaproveitada ela ou um pai dela).
+    pub fn vitral_vista_presente(&self, vista: EntityId) -> bool {
+        self.vitral_presentes.contains(&vista)
+    }
+
+    /// Vitral: a vista foi refeita neste quadro (o render dela rodou).
+    pub fn vitral_vista_fresca(&self, vista: EntityId) -> bool {
+        self.vitral_frescas.contains(&vista)
+    }
+
+    /// Vitral: anota uma vista desenhada neste quadro, com as de dentro dela, na vista de fora.
+    pub(crate) fn vitral_anotar_vistas(&mut self, vista: EntityId, de_dentro: &[EntityId], fresca: bool) {
+        self.vitral_presentes.insert(vista);
+        self.vitral_presentes.extend(de_dentro.iter().copied());
+        if fresca {
+            self.vitral_frescas.insert(vista);
+        }
+        if let Some(de_fora) = self.vitral_pilha.last_mut() {
+            de_fora.push(vista);
+            de_fora.extend_from_slice(de_dentro);
+        }
+    }
+
     pub fn current_view(&self) -> EntityId {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.rendered_entity_stack.last().copied().unwrap()
