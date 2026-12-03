@@ -1475,18 +1475,9 @@ impl Janela {
         let _ = nivel;
         let painel = &self.paineis[ix];
         let painel_id = painel.id;
-        // O navegador deste chat (dono, 03/12/2026: "pode pôr um botão no cabeçalho do chat"): abre
-        // a aba dele na tela cheia, mesmo sem página aberta ainda (aí ela pede um endereço).
-        let navegador = painel.chat.clone().map(|chat| {
-            sem_arrastar().child(
-                botao_icone(("navegador-do-chat", painel_id as usize), Lucide::Compass, tr!("Navegador deste chat"), TamanhoBotao::Linha, window, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| this.ver_pagina_do_chat(&chat, window, cx))),
-            )
-        });
         h_flex()
             .flex_none()
             .gap(r(4.))
-            .children(navegador)
             // O "+": novo chat neste painel ou um do histórico. O menu do painel, sem o "⋯" (dono,
             // 16/11/2026), abre no botão direito; pelo teclado (Shift+F10, tecla Menu), ancorado
             // aqui, num gatilho sem tamanho.

@@ -2979,9 +2979,11 @@ seguem sem ele.
 - **Nos chats comuns** (dono, 02/12/2026: "é pra funcionar com os chats normais também"): tudo
   acima vale por aba de chat, bot ou não; a lista de conversas diz o que o chat faz na página
   enquanto ele roda e mexeu nela há menos de 30 s (a linha de baixo, com a bússola).
-  O cabeçalho de cada chat tem a bússola, ao lado do "+" (dono, 03/12/2026: "pode pôr um botão
-  no cabeçalho do chat"): abre a aba dele na tela cheia, mesmo sem página aberta ainda; antes, sem
-  página, só o Ctrl+Shift+B chegava lá.
+  A caixa do chat que tem uma página aberta mostra a bússola, ao lado do "…": abre a página dele
+  na tela cheia (`Janela::botao_do_navegador`). Ficou um dia no cabeçalho de todo painel (dono,
+  03/12/2026: "pode pôr um botão no cabeçalho do chat") e saiu de lá no mesmo dia ("tem que ter
+  isso só quando o agente estiver usando o navegador e não ficar aí também"). Na bancada,
+  `VITRAL_TELA=pagina:<endereço>` abre uma página na aba do chat à vista.
 - **Nos Bots.** A tela do time (canal, fluxo, bot) tem em cima a faixa **Navegando agora**
   (`navegador::faixa_dos_bots_navegando`): a página de cada bot ao vivo, com o rosto e o que ele
   faz nela; o clique abre a página na tela cheia, com a caixa de pedir ao bot. A lista dos bots

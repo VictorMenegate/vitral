@@ -1918,6 +1918,21 @@ impl Janela {
             })
             .detach();
         }
+        // `VITRAL_TELA=pagina:<endereço>`: a página abre na aba do chat à vista, e a conversa
+        // fica (a bússola aparece na caixa dele).
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(endereco) = tela.strip_prefix("pagina:")
+            && let Some(motor) = self.motor.clone()
+        {
+            let dono = self.chat_ao_lado_do_navegador(cx).unwrap_or_default();
+            motor.update(cx, |m, cx| m.abrir_na_aba_do_chat(&dono, endereco, cx));
+            // O endereço chega na aba depois: a conversa se refaz quando ele chegar.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(8)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         // `VITRAL_TELA=flutuante:<endereço>`: a página abre na aba do chat à vista e vai para a
         // janela flutuante.
         if let Ok(tela) = std::env::var("VITRAL_TELA")

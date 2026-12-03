@@ -1173,6 +1173,7 @@ impl Janela {
                     // contexto do chat aberto já está lá, e clicável (dono, 27/11/2026: "tira a
                     // porcentagem do contexto da caixa ... porque tem lá embaixo").
                     .children(self.anel_do_contexto(chat, b, cx).filter(|_| !self.lista))
+                    .children(self.botao_do_navegador(motor, chat, b, window, cx))
                     // O clipe mora no "…" (protótipo Linear, 25/11/2026).
                     .child(em_repouso("repouso-mais", self.botao_mais(motor, chat, b, window, cx).into_any_element()))
                     .child({
@@ -1254,6 +1255,21 @@ impl Janela {
                 enviar(dica_dirigir),
             ],
         }
+    }
+
+    /// A bússola do navegador, só no chat que tem uma página aberta nele (dono, 03/12/2026: "tem
+    /// que ter isso só quando o agente estiver usando o navegador e não ficar aí também, deixar em
+    /// algum lugar do chat específico que tá usando"; era um botão fixo no cabeçalho de todo
+    /// painel). Abre a página dele na tela cheia.
+    fn botao_do_navegador(&self, motor: &Motor, chat: &Chat, b: &Barra, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let estado = motor.navegador_aberto()?.estado(&chat.id);
+        if !super::navegador::tem_pagina(&estado) {
+            return None;
+        }
+        let id = chat.id.clone();
+        let botao = super::componentes::botao_icone(("navegador-do-chat", b.painel as usize), Lucide::Compass, tr!("Ver a página que este chat abriu"), TamanhoBotao::Barra, window, cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.ver_pagina_do_chat(&id, window, cx)));
+        Some(botao.into_any_element())
     }
 
     /// O microfone da caixa: abre a entrada para uma mensagem por voz (a esfera aparece no meio
