@@ -5649,16 +5649,21 @@ impl Janela {
         let vistos = self.paineis.iter().find(|p| p.chat.as_deref() == Some(chat.id.as_str())).map(|p| &p.ja_vistos);
         let entra = move |id: &str, cartao: AnyElement| -> AnyElement {
             let nova = vistos.is_some_and(|v| v.borrow_mut().novo(format!("pedido:{id}")));
-            movimento::entrada_subindo(SharedString::from(format!("entra-pedido-{id}")), nova, De::Baixo, div().child(cartao)).into_any_element()
+            // Em coluna e podendo encolher: um pedido só encolhe até o mínimo dele, e quem rola é o
+            // miolo dele (as perguntas), com o cabeçalho e os botões à vista.
+            movimento::entrada_subindo(SharedString::from(format!("entra-pedido-{id}")), nova, De::Baixo, div().flex().flex_col().min_h_0().child(cartao)).into_any_element()
         };
-        // Os pedidos encolhem e rolam quando falta altura, para a caixa e as mensagens não saírem
-        // da tela; vários de uma vez (chamadas em paralelo) nunca passam de 400 px.
+        // Os pedidos encolhem quando falta altura, para a caixa e as mensagens não saírem da tela.
+        // Um pedido só não rola por fora: a área de fora rolando com a do cartão dentro dela era
+        // rolagem dentro de rolagem, e os botões da pergunta podiam ficar escondidos embaixo
+        // (dono, 03/12/2026: "melhora essa rolagem esquisita da parte da pergunta"). Vários de uma
+        // vez (chamadas em paralelo), com um só aberto, rolam e nunca passam de 400 px.
         v_flex()
             .id(SharedString::from(format!("permissoes-{}", chat.id)))
             .map(|s| coluna(s, faixa == FaixaCaixa::Estreita))
             .gap(r(8.))
             .min_h_0()
-            .overflow_y_scroll()
+            .when(quantos > 1, |s| s.overflow_y_scroll())
             .when(quantos > 0, |s| s.pb(r(2.)))
             .when(quantos > 1, |s| {
                 s.max_h(r(400.)).child(
