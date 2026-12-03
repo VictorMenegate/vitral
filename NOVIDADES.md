@@ -3,6 +3,29 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.5
+
+O navegador das IAs, ao vivo, e menos processador.
+
+- **As IAs usam o navegador do Vitral.** Para abrir uma página que não pede login, as IAs usam o
+  navegador do Vitral, e você acompanha. O Codex também passou a ter o navegador e as
+  ferramentas do time. Dá para desligar em Configurações > Agentes, em Páginas pelo navegador.
+- **Ver ao vivo.** A página aparece em vídeo, com o cursor da IA indo até o que ela vai clicar e
+  o contorno do alvo. Ao lado ficam os passos que ela deu.
+- **Assumir, marcar e flutuar.** Assumir deixa a página com você, e a IA espera você devolver.
+  Marcar congela a página: clique num elemento ou arraste uma área, escreva o que mudar, e a IA
+  recebe tudo com a imagem marcada. A página também pode flutuar numa janela pequena, por cima
+  das outras.
+- **No chat e nos bots.** A bússola no cabeçalho do chat abre o navegador dele. A tela cheia
+  mostra a última resposta da IA. A lista diz o que cada chat ou bot faz na página, e a tela
+  dos bots mostra quem está navegando.
+- **Conversa mais limpa.** Quando a resposta final chega, as mensagens do meio do trabalho
+  entram no "Trabalhou…". A pergunta com opções tem uma rolagem só, com os botões sempre à
+  vista.
+- **Menos processador.** As animações ficam numa camada própria da janela, e cada batida não
+  refaz mais a lista nem a conversa. Com um chat trabalhando, o gasto caiu para menos da
+  metade, mesmo voltando a 30 quadros por segundo.
+
 ## 0.15.4
 
 Mais fluidez, e os emoji de volta.
