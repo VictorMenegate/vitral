@@ -3,6 +3,11 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.6
+
+- **Navegador.** A bússola do navegador saiu do cabeçalho do chat. Agora ela só aparece na caixa
+  do chat que abriu uma página, ao lado do "…", e abre essa página na tela cheia.
+
 ## 0.15.5
 
 O navegador das IAs, ao vivo, e menos processador.
