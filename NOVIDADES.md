@@ -3,6 +3,20 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.7
+
+O navegador das IAs mais útil, e consertos.
+
+- **Leitura da página.** A IA lê só o que está à vista: sem pop-up escondido e sem as cópias
+  dos carrosséis. Pode ler só uma parte da página e, depois de clicar ou escrever, recebe só o
+  que mudou. Botões e links sem texto ganham nome, e as listas mostram as opções.
+- **Celular.** A IA pode abrir uma página como celular e voltar para computador.
+- **Mais ferramentas.** Esperar o que a página monta depois, rolar, voltar, avançar, recarregar
+  sem cache, medir um elemento ou o carregamento da página (CLS e LCP) e fotografar a página
+  inteira ou um elemento só.
+- **Consertos.** O anel girando da lista não fica mais por cima do "…" com o mouse em cima, e a
+  bússola da caixa some quando a página do chat fecha.
+
 ## 0.15.6
 
 - **Navegador.** A bússola do navegador saiu do cabeçalho do chat. Agora ela só aparece na caixa
