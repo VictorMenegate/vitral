@@ -2923,6 +2923,38 @@ valor fora de `auto`, `prompt`, `writes`, `approve`). Os ACP (Gemini e os outros
 do Vitral no `session/new` quando o `initialize` diz `mcpCapabilities.http`; os que não dizem
 seguem sem ele.
 
+**O que o chat da loja pediu** (04/12/2026: o chat do tema da loja testou o navegador a pedido
+do dono, em home, busca e produto, e passou o que faltava):
+
+- **A leitura é o que está à vista** (`LER_A_PAGINA`): anda pelo DOM e pula o escondido
+  (`display: none`, `visibility: hidden`, opacidade 0, `hidden`, `aria-hidden`, `inert`, tamanho
+  zero com o resto cortado) e as cópias dos carrosséis (`.cloned`, `.slick-cloned`,
+  `.swiper-slide-duplicate`); linhas iguais seguidas, e as compridas repetidas, saem. Era o
+  `innerText` do corpo, com o pop-up da roleta (escondido) e cada carrossel duas vezes.
+  `navegador_ler` com `onde` lê uma região (seletor, número da leitura ou o trecho de até uns 2000
+  caracteres em volta de um texto).
+- **Só o que mudou**: depois de clicar ou escrever, no mesmo endereço da última leitura, vão as
+  linhas novas do texto e o que dá para clicar que é novo ou mudou (`leitura_do_que_mudou`);
+  noutro endereço, a página toda. Para isso os números ficam: a leitura só numera o que ainda não
+  tinha número (`window.__vitralNumero`), e o número de antes vale enquanto o elemento existir.
+- **O que dá para clicar com nome**: o link ou botão sem texto leva o `alt` da imagem, o título
+  do ícone ou o caminho do endereço; a lista leva as opções, com `*` na escolhida; a caixa de
+  marcar diz se está marcada; o campo mostra o que foi escrito só quando foi o agente quem
+  escreveu (`data-vitral-escrito`, nunca numa senha), porque o que você digita não vai a ele.
+- **Esperar**: `esperar` (segundos, até 20) e `esperar_por` (um texto ou seletor, até 15 s) em
+  abrir, ler, clicar, escrever, rolar e navegar, para o que a página monta depois.
+- **Celular**: `navegador_abrir` com `aparelho: "celular"` faz a aba ser um celular (390x844,
+  densidade 3, o navegador do Android com os client hints, toque e o mouse virando toque) até
+  `"computador"`. O tamanho que a tela pede fica guardado para a volta; a tela mostra a página
+  em pé, no meio, e o vídeo vem no dobro do tamanho em CSS.
+- **Ferramentas novas**: `navegador_rolar` (até um elemento ou N pixels), `navegador_navegar`
+  (voltar, avançar, recarregar com ou sem cache), `navegador_medir` (sem alvo: a vista, o
+  documento, a densidade, a rolagem, o CLS e o LCP; com alvo: tamanho, posição e estilos) e
+  `navegador_captura` com `inteira` (a página toda, até 16 000 px de altura) ou `alvo` (um
+  elemento), com no máximo 1600 px de largura na imagem.
+- O `navegador_de_verdade` (ignorado, roda com o Helium) confere tudo isso; o aceite fotografa a
+  página como celular com `FOTO_DO_CELULAR=<arquivo.png>`.
+
 **Ver ao vivo o que a IA faz** (02/12/2026, mesmo pedido):
 
 - **O vídeo da página.** Pelo cano (Linux e macOS), a aba à vista manda `Page.startScreencast`

@@ -377,7 +377,19 @@ struct Cdp {
     caiu: bool,
     /// O que a página fez sozinha e o agente precisa saber (um aviso que ela abriu).
     avisos: Vec<String>,
+    /// A aba finge ser um celular (`navegador_abrir` com `aparelho: "celular"`).
+    celular: bool,
+    /// O tamanho da página como computador (o lugar em que a tela a mostra).
+    tamanho: (u32, u32),
+    /// Como o navegador se apresenta no computador (sem o "HeadlessChrome").
+    agente: Option<String>,
+    /// A última leitura que o agente recebeu: o endereço, as linhas do texto e o que dava para
+    /// clicar. Depois de um clique ou de escrever no mesmo endereço, vai só o que mudou.
+    ultima: Option<(String, HashSet<String>, HashSet<String>)>,
 }
+
+/// O celular que a aba finge ser: o tamanho de um iPhone 14 em px de CSS e a densidade dele.
+const CELULAR: (u32, u32, f64) = (390, 844, 3.);
 
 impl Cdp {
     /// Chama um método do protocolo. O erro pode ser da página (o comando foi recusado: a ligação
@@ -570,9 +582,121 @@ impl Cdp {
 
     /// O título, o endereço, o texto e o que dá para clicar ou preencher (numerado).
     fn ler(&mut self) -> Result<String, String> {
-        let lido = self.avaliar(LER_A_PAGINA)?;
-        let dados: Value = serde_json::from_str(lido.as_str().unwrap_or("{}")).unwrap_or_default();
+        let dados = self.ler_dados(None)?;
+        self.guardar_leitura(&dados);
         Ok(leitura_em_texto(&dados))
+    }
+
+    /// A leitura de uma região só: o elemento de um seletor CSS, de um número da leitura, ou o
+    /// trecho em volta de um texto.
+    fn ler_regiao(&mut self, onde: &str) -> Result<String, String> {
+        let dados = self.ler_dados(Some(onde))?;
+        Ok(leitura_em_texto(&dados))
+    }
+
+    /// Depois de um clique ou de escrever: no mesmo endereço da última leitura, só o que mudou
+    /// (as linhas novas do texto e o que dá para clicar que é novo ou mudou); noutro endereço, a
+    /// página toda (pedido do chat da loja, 04/12/2026: "cada abrir, clicar ou digitar devolve a
+    /// página inteira").
+    fn ler_o_que_mudou(&mut self) -> Result<String, String> {
+        let dados = self.ler_dados(None)?;
+        let antes = self.ultima.take().filter(|(url, ..)| dados["url"].as_str() == Some(url.as_str()));
+        self.guardar_leitura(&dados);
+        Ok(match antes {
+            Some((_, linhas, itens)) => leitura_do_que_mudou(&dados, &linhas, &itens),
+            None => leitura_em_texto(&dados),
+        })
+    }
+
+    fn guardar_leitura(&mut self, dados: &Value) {
+        let texto = dados["texto"].as_str().unwrap_or_default();
+        let itens = dados["itens"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        self.ultima = Some((dados["url"].as_str().unwrap_or_default().to_string(), texto.lines().map(str::to_string).collect(), itens));
+    }
+
+    fn ler_dados(&mut self, onde: Option<&str>) -> Result<Value, String> {
+        let opcoes = json!({ "onde": onde });
+        let lido = self.avaliar(&format!("({LER_A_PAGINA})({opcoes})"))?;
+        let dados: Value = serde_json::from_str(lido.as_str().unwrap_or("{}")).unwrap_or_default();
+        if dados["erro"].as_str() == Some("onde") {
+            return Err(format!("Não achei \"{}\" na página para ler só essa parte. Use um seletor CSS, um número da leitura ou um texto que está à vista.", onde.unwrap_or_default()));
+        }
+        Ok(dados)
+    }
+
+    /// O tamanho da página em px de CSS: o do celular, ou o do computador.
+    fn viewport(&self) -> (u32, u32) {
+        if self.celular { (CELULAR.0, CELULAR.1) } else { self.tamanho }
+    }
+
+    /// Finge ser um celular (o tamanho, a densidade, o navegador do Android e o toque) ou volta a
+    /// ser o computador. Vale para as próximas páginas: `navegador_abrir` troca antes de abrir.
+    fn aparelho(&mut self, celular: bool) -> Result<(), String> {
+        if celular == self.celular {
+            return Ok(());
+        }
+        let agente = self.agente.clone().unwrap_or_default();
+        if celular {
+            let (largura, altura, densidade) = CELULAR;
+            self.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": densidade, "mobile": true, "screenWidth": largura, "screenHeight": altura }))?;
+            let versao = agente.split("Chrome/").nth(1).and_then(|v| v.split('.').next()).filter(|v| !v.is_empty()).unwrap_or("140").to_string();
+            let movel = format!("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{versao}.0.0.0 Mobile Safari/537.36");
+            let marcas = json!([{ "brand": "Chromium", "version": versao }, { "brand": "Google Chrome", "version": versao }, { "brand": "Not.A/Brand", "version": "99" }]);
+            self.chamar(
+                "Emulation.setUserAgentOverride",
+                json!({ "userAgent": movel, "platform": "Linux armv8l", "userAgentMetadata": { "brands": marcas, "platform": "Android", "platformVersion": "14.0.0", "architecture": "", "model": "Pixel 8", "mobile": true } }),
+            )?;
+            self.chamar("Emulation.setTouchEmulationEnabled", json!({ "enabled": true, "maxTouchPoints": 5 }))?;
+            self.chamar("Emulation.setEmitTouchEventsForMouse", json!({ "enabled": true, "configuration": "mobile" }))?;
+        } else {
+            let (largura, altura) = self.tamanho;
+            self.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": 1, "mobile": false }))?;
+            self.chamar("Emulation.setUserAgentOverride", json!({ "userAgent": agente }))?;
+            self.chamar("Emulation.setTouchEmulationEnabled", json!({ "enabled": false }))?;
+            self.chamar("Emulation.setEmitTouchEventsForMouse", json!({ "enabled": false }))?;
+        }
+        self.celular = celular;
+        Ok(())
+    }
+
+    /// Espera o que o agente pediu antes de ler: `esperar` segundos (até 20) e `esperar_por` um
+    /// texto ou seletor aparecer (até 15 s). Devolve o aviso de quando ele não apareceu.
+    fn esperar_o_pedido(&mut self, a: &Value) -> Option<String> {
+        if let Some(segundos) = a["esperar"].as_f64().filter(|s| *s > 0.) {
+            std::thread::sleep(Duration::from_secs_f64(segundos.min(20.)));
+        }
+        let alvo = a["esperar_por"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
+        let codigo = format!("({ESPERAR_POR})({})", serde_json::to_string(&alvo).unwrap_or_default());
+        let comeco = Instant::now();
+        while comeco.elapsed() < Duration::from_secs(15) && !self.caiu {
+            if self.avaliar(&codigo).ok().and_then(|v| v.as_bool()) == Some(true) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        Some(format!("(Esperei 15 s e \"{alvo}\" não apareceu na página.)"))
+    }
+
+    /// Um elemento (número da leitura, seletor CSS ou texto): onde está na vista e no documento,
+    /// o tamanho e os estilos principais. Com `rolar`, traz para o meio da vista antes.
+    fn caixa_do_elemento(&mut self, alvo: &str, rolar: bool) -> Result<Value, String> {
+        let codigo = format!("({CAIXA_DO_ELEMENTO})({}, {rolar})", serde_json::to_string(alvo).unwrap_or_default());
+        let lido = self.avaliar(&codigo)?;
+        let caixa: Value = lido.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        if caixa["erro"].is_string() {
+            return Err(format!("Não achei \"{alvo}\" na página. Use um número da leitura, um seletor CSS ou um texto que está à vista."));
+        }
+        Ok(caixa)
+    }
+
+    /// A foto de uma parte do documento (em px de CSS), mesmo fora da vista, no máximo 1600 px
+    /// de largura na imagem.
+    fn fotografar_area(&mut self, x: f64, y: f64, largura: f64, altura: f64) -> Result<Vec<u8>, String> {
+        let densidade = if self.celular { CELULAR.2 } else { 1. };
+        let escala = (1600. / (largura * densidade).max(1.)).min(1.);
+        let clip = json!({ "x": x.max(0.), "y": y.max(0.), "width": largura.max(1.), "height": altura.clamp(1., 16_000.), "scale": escala });
+        let foto = self.chamar("Page.captureScreenshot", json!({ "format": "png", "captureBeyondViewport": true, "clip": clip }))?;
+        crate::imagens_recebidas::decodificar(foto["data"].as_str().unwrap_or_default()).filter(|b| !b.is_empty()).ok_or_else(|| "a foto da página veio vazia".to_string())
     }
 
     /// O centro do elemento que `alvo` cita (o número da leitura, um seletor CSS ou o texto dele),
@@ -599,27 +723,160 @@ impl Cdp {
     }
 }
 
-/// Numera o que dá para clicar ou preencher (o número fica no elemento, em `data-vitral`) e devolve
-/// o título, o endereço e o texto da página. O nome de um campo é o rótulo dele (a dica, o
-/// `aria-label`, o nome), NUNCA o que está escrito nele: a primeira versão usava o `value`, e a
-/// senha digitada num campo ia para o agente (revisão de 30/11/2026). O corte de um texto não
-/// parte um emoji ao meio (a metade solta fazia a leitura inteira voltar vazia).
-const LER_A_PAGINA: &str = r#"(() => {
-  const visivel = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const corta = (t, n) => { t = t.slice(0, n); const c = t.charCodeAt(t.length - 1); return c >= 0xD800 && c <= 0xDBFF ? t.slice(0, -1) : t; };
-  document.querySelectorAll('[data-vitral]').forEach(e => e.removeAttribute('data-vitral'));
-  const itens = []; let n = 0;
-  for (const e of document.querySelectorAll('a[href], button, input, textarea, select, [role=button], [role=link], [onclick]')) {
-    if (n >= 150 || !visivel(e) || e.type === 'hidden') continue;
-    n += 1; e.setAttribute('data-vitral', n);
-    const tipo = e.tagName.toLowerCase() + (e.type && e.tagName !== 'A' ? ':' + e.type : '');
-    const campo = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) && !['submit', 'button', 'reset'].includes(e.type);
-    const rotulo = e.getAttribute('aria-label') || e.placeholder || e.title || e.name || e.id || '';
-    const nome = (campo ? rotulo : (e.innerText || e.value || rotulo)).trim().replace(/\s+/g, ' ');
-    itens.push('[' + n + '] ' + tipo + ' ' + corta(nome, 80));
+/// Lê a página (ou só uma região dela, `opcoes.onde`) como alguém que a vê: o título, o endereço,
+/// o texto e o que dá para clicar ou preencher, numerado.
+///
+/// - Só o que está à vista: pula o escondido (`display: none`, `visibility: hidden`, opacidade 0,
+///   `hidden`, `aria-hidden`, `inert`, tamanho zero com o resto cortado) e as cópias que os
+///   carrosséis fazem dos itens (`.cloned` do owl, `.slick-cloned`, `.swiper-slide-duplicate`).
+///   Antes era o `innerText` do corpo, com o pop-up escondido e cada carrossel duas vezes (relato
+///   do chat da loja, 04/12/2026). Linhas iguais seguidas, e as compridas repetidas, saem.
+/// - O número fica no elemento (`data-vitral`) e vale enquanto ele existir: a leitura nova dá
+///   número só ao que ainda não tinha (`window.__vitralNumero` guarda o maior). Assim, depois de
+///   um clique, a leitura pode trazer só o que mudou sem invalidar os números de antes.
+/// - O nome de um campo é o rótulo dele (`aria-label`, o `<label>`, a dica, o nome), NUNCA o que
+///   está escrito nele: a primeira versão usava o `value`, e a senha digitada ia para o agente
+///   (revisão de 30/11/2026). A exceção é o que o próprio agente escreveu
+///   (`data-vitral-escrito`, menos senha). Na lista, as opções, com a escolhida marcada com `*`.
+///   Link ou botão sem texto leva o `alt` da imagem, o título do ícone ou o caminho do endereço.
+/// - O corte de um texto não parte um emoji ao meio (a metade solta fazia a leitura inteira
+///   voltar vazia).
+const LER_A_PAGINA: &str = r#"(opcoes) => {
+  const corta = (t, n) => { t = (t || '').slice(0, n); const c = t.charCodeAt(t.length - 1); return c >= 0xD800 && c <= 0xDBFF ? t.slice(0, -1) : t; };
+  const curto = (t, n) => corta((t || '').replace(/\s+/g, ' ').trim(), n);
+  const CLONES = '.cloned, .slick-cloned, .swiper-slide-duplicate';
+  const PULA = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'HEAD', 'LINK', 'META', 'CANVAS', 'VIDEO', 'AUDIO', 'svg', 'SVG']);
+  const BLOCO = new Set(['block', 'flex', 'grid', 'list-item', 'table', 'table-row', 'table-caption', 'flow-root']);
+  const estilos = new Map();
+  const estilo = e => { let s = estilos.get(e); if (!s) { s = getComputedStyle(e); estilos.set(e, s); } return s; };
+  const escondido = e => {
+    if (e.hidden || e.inert || e.getAttribute('aria-hidden') === 'true' || e.matches(CLONES)) return true;
+    const s = estilo(e);
+    if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || parseFloat(s.opacity) === 0) return true;
+    if (s.display !== 'contents' && s.overflow !== 'visible') { const r = e.getBoundingClientRect(); if (r.width === 0 || r.height === 0) return true; }
+    return false;
+  };
+  // A região: um seletor, um número da leitura, ou o trecho (até uns 2000 caracteres) em volta
+  // do menor elemento à vista com o texto.
+  let raiz = document.body;
+  const onde = (opcoes && opcoes.onde || '').trim();
+  if (onde) {
+    let e = null;
+    if (/^\d+$/.test(onde)) e = document.querySelector('[data-vitral="' + onde + '"]');
+    if (!e) { try { e = document.querySelector(onde); } catch (_) {} }
+    if (!e) {
+      const t = onde.toLowerCase();
+      let menor = null;
+      for (const x of document.body.querySelectorAll('*')) {
+        if (PULA.has(x.tagName)) continue;
+        const txt = (x.innerText || '');
+        if (txt.length && txt.toLowerCase().includes(t) && (!menor || txt.length < menor.innerText.length)) menor = x;
+      }
+      e = menor;
+      while (e && e.parentElement && e.parentElement !== document.body && (e.parentElement.innerText || '').length <= 2000) e = e.parentElement;
+    }
+    if (!e) return JSON.stringify({ erro: 'onde' });
+    raiz = e;
   }
-  return JSON.stringify({ titulo: document.title, url: location.href, texto: corta(document.body ? document.body.innerText : '', 40000), itens });
-})()"#;
+  if (!raiz) return JSON.stringify({ titulo: document.title, url: location.href, texto: '', itens: [] });
+  const linhas = []; let atual = '';
+  const quebra = () => { const t = atual.replace(/\s+/g, ' ').trim(); if (t) linhas.push(t); atual = ''; };
+  const CLICA = 'a[href], button, input, textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [onclick]';
+  const clicaveis = [];
+  const andar = no => {
+    if (no.nodeType === 3) { atual += no.data; return; }
+    if (no.nodeType !== 1 || PULA.has(no.tagName) || escondido(no)) return;
+    if (no.matches(CLICA) && no.type !== 'hidden') clicaveis.push(no);
+    // A lista e a caixa de texto vão na lista do que dá para clicar, com as opções e o rótulo.
+    if (no.tagName === 'SELECT' || no.tagName === 'TEXTAREA') return;
+    const bloco = no.tagName === 'BR' || BLOCO.has(estilo(no).display);
+    if (bloco) quebra(); else if (estilo(no).display === 'table-cell') atual += ' ';
+    for (const f of no.childNodes) andar(f);
+    if (no.shadowRoot) for (const f of no.shadowRoot.childNodes) andar(f);
+    if (bloco) quebra();
+  };
+  andar(raiz);
+  quebra();
+  const vistas = new Set(); const texto = [];
+  for (const l of linhas) {
+    if (texto.length && texto[texto.length - 1] === l) continue;
+    if (l.length >= 25) { if (vistas.has(l)) continue; vistas.add(l); }
+    texto.push(l);
+  }
+  if (window.__vitralNumero === undefined) {
+    window.__vitralNumero = 0;
+    for (const e of document.querySelectorAll('[data-vitral]')) window.__vitralNumero = Math.max(window.__vitralNumero, +e.getAttribute('data-vitral') || 0);
+  }
+  const campo = e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) && !['submit', 'button', 'reset', 'image'].includes(e.type);
+  const rotulo = e => e.getAttribute('aria-label') || (e.labels && e.labels[0] ? e.labels[0].innerText : '') || e.placeholder || e.title || e.name || e.id || '';
+  const descreve = e => {
+    const tipo = e.tagName.toLowerCase() + (e.type && e.tagName !== 'A' ? ':' + e.type : '');
+    if (e.tagName === 'SELECT') {
+      const ops = [...e.options].slice(0, 12).map(o => (o.selected ? '*' : '') + curto(o.text, 30));
+      return tipo + ' ' + curto(rotulo(e), 60) + ' [' + ops.join(' | ') + (e.options.length > 12 ? ' | …' : '') + ']';
+    }
+    if (campo(e)) {
+      let t = tipo + ' ' + curto(rotulo(e), 80);
+      if (e.type === 'checkbox' || e.type === 'radio') t += e.checked ? ' (marcado)' : ' (desmarcado)';
+      else if (e.getAttribute('data-vitral-escrito') && e.type !== 'password' && e.value) t += ' (escrito: ' + curto(e.value, 60) + ')';
+      return t;
+    }
+    let nome = e.innerText || e.value || e.getAttribute('aria-label') || e.title || '';
+    if (!nome.trim()) { const img = e.querySelector('img[alt]'); nome = img ? img.alt : ''; }
+    if (!nome.trim()) { const t = e.querySelector('svg title, [aria-label]'); nome = t ? (t.textContent || t.getAttribute('aria-label') || '') : ''; }
+    if (!nome.trim() && e.href) { try { const u = new URL(e.href); nome = u.pathname + u.search; } catch (_) {} }
+    return tipo + ' ' + curto(nome, 80);
+  };
+  const itens = [];
+  for (const e of clicaveis) {
+    if (itens.length >= 200) break;
+    let n = e.getAttribute('data-vitral');
+    if (!n) { window.__vitralNumero += 1; n = String(window.__vitralNumero); e.setAttribute('data-vitral', n); }
+    itens.push('[' + n + '] ' + descreve(e));
+  }
+  return JSON.stringify({ titulo: document.title, url: location.href, regiao: onde || null, texto: corta(texto.join('\n'), 60000), itens });
+}"#;
+
+/// O texto (sem diferença de maiúsculas) ou o seletor já está na página, à vista.
+const ESPERAR_POR: &str = r#"(alvo) => {
+  try { const e = document.querySelector(alvo); if (e && e.getClientRects().length) return true; } catch (_) {}
+  return !!document.body && document.body.innerText.toLowerCase().includes(alvo.toLowerCase());
+}"#;
+
+/// Um elemento pelo número da leitura, por um seletor ou pelo texto de um à vista: onde está (na
+/// vista e no documento), o tamanho, se está à vista e os estilos principais. Com `rolar`, vem
+/// para o meio da vista antes.
+const CAIXA_DO_ELEMENTO: &str = r#"(alvo, rolar) => {
+  const visivel = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  let e = null;
+  const a = alvo.trim();
+  if (/^\d+$/.test(a)) e = document.querySelector('[data-vitral="' + a + '"]');
+  if (!e) { try { e = document.querySelector(a); } catch (_) {} }
+  if (!e) {
+    const t = a.toLowerCase();
+    let menor = null;
+    for (const x of document.body.querySelectorAll('*')) {
+      const txt = x.innerText || '';
+      if (txt && txt.toLowerCase().includes(t) && visivel(x) && (!menor || txt.length < menor.innerText.length)) menor = x;
+    }
+    e = menor;
+  }
+  if (!e) return JSON.stringify({ erro: 'nada' });
+  if (rolar) e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+  const est = {};
+  for (const k of ['display', 'position', 'font-size', 'line-height', 'font-weight', 'color', 'background-color', 'margin', 'padding', 'border-radius', 'z-index']) est[k] = s.getPropertyValue(k);
+  return JSON.stringify({ tag: e.tagName.toLowerCase(), x: r.left, y: r.top, dx: r.left + scrollX, dy: r.top + scrollY, w: r.width, h: r.height, visivel: visivel(e), estilos: est });
+}"#;
+
+/// As medidas da página: a vista, o documento, a densidade, a rolagem e, do carregamento, o
+/// deslocamento de layout acumulado (CLS) e o maior conteúdo pintado (LCP).
+const MEDIR_A_PAGINA: &str = r#"(() => new Promise(fim => {
+  let cls = 0, lcp = null;
+  try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) cls += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch (_) {}
+  try { new PerformanceObserver(l => { const es = l.getEntries(); if (es.length) { const u = es[es.length - 1]; lcp = { ms: Math.round(u.startTime), tag: u.element ? u.element.tagName.toLowerCase() : null }; } }).observe({ type: 'largest-contentful-paint', buffered: true }); } catch (_) {}
+  setTimeout(() => fim(JSON.stringify({ vista: [innerWidth, innerHeight], documento: [document.documentElement.scrollWidth, document.documentElement.scrollHeight], densidade: devicePixelRatio, rolagem: Math.round(scrollY), cls: Math.round(cls * 1000) / 1000, lcp })), 150);
+}))()"#;
 
 /// Acha o elemento e devolve o centro dele, já na vista. Pelo número da leitura (e só por ele:
 /// número que sumiu é erro, não vira busca por texto, que clicava no primeiro "R$ 79,90" ao
@@ -751,8 +1008,9 @@ pub fn leitura_em_texto(dados: &Value) -> String {
     // Uma página não fecha a marca por conta própria.
     let limpo = |texto: &str| texto.replace(FECHA_O_CONTEUDO, "").replace("<conteudo_da_pagina", "");
     let texto: String = limpo(dados["texto"].as_str().unwrap_or_default().trim()).chars().take(TEXTO_DA_PAGINA).collect();
+    let regiao = dados["regiao"].as_str().map(|r| format!("Só a parte de \"{}\"\n", limpo(r))).unwrap_or_default();
     let mut leitura = format!(
-        "{AVISO_DO_CONTEUDO}\n\n{ABRE_O_CONTEUDO}\nTítulo: {}\nEndereço: {}\n\n{texto}",
+        "{AVISO_DO_CONTEUDO}\n\n{ABRE_O_CONTEUDO}\nTítulo: {}\nEndereço: {}\n{regiao}\n{texto}",
         limpo(dados["titulo"].as_str().unwrap_or_default()),
         dados["url"].as_str().unwrap_or_default()
     );
@@ -765,6 +1023,34 @@ pub fn leitura_em_texto(dados: &Value) -> String {
         leitura.push_str(&itens.join("\n"));
     }
     leitura.push('\n');
+    leitura.push_str(FECHA_O_CONTEUDO);
+    leitura
+}
+
+/// A leitura depois de um clique ou de escrever no mesmo endereço: as linhas do texto que não
+/// estavam na leitura de antes e o que dá para clicar que é novo ou mudou (um campo que agora diz
+/// o que foi escrito nele). Os números de antes continuam valendo.
+pub fn leitura_do_que_mudou(dados: &Value, linhas_antes: &HashSet<String>, itens_antes: &HashSet<String>) -> String {
+    let limpo = |texto: &str| texto.replace(FECHA_O_CONTEUDO, "").replace("<conteudo_da_pagina", "");
+    let novas: Vec<&str> = dados["texto"].as_str().unwrap_or_default().lines().filter(|l| !linhas_antes.contains(*l)).collect();
+    let itens: Vec<String> = dados["itens"].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(|i| !itens_antes.contains(*i)).map(limpo).collect()).unwrap_or_default();
+    let mut leitura = format!(
+        "{AVISO_DO_CONTEUDO}\n\n{ABRE_O_CONTEUDO}\nTítulo: {}\nEndereço: {}\n\n",
+        limpo(dados["titulo"].as_str().unwrap_or_default()),
+        dados["url"].as_str().unwrap_or_default()
+    );
+    if novas.is_empty() {
+        leitura.push_str("O texto da página não mudou.");
+    } else {
+        let texto: String = limpo(&novas.join("\n")).chars().take(TEXTO_DA_PAGINA).collect();
+        leitura.push_str("O que apareceu no texto da página:\n");
+        leitura.push_str(&texto);
+    }
+    if !itens.is_empty() {
+        leitura.push_str("\n\nNovo ou mudou no que dá para clicar ou preencher (os números de antes continuam valendo):\n");
+        leitura.push_str(&itens.join("\n"));
+    }
+    leitura.push_str("\n(Só o que mudou desde a última leitura. Para a página toda, chame navegador_ler.)\n");
     leitura.push_str(FECHA_O_CONTEUDO);
     leitura
 }
@@ -1020,13 +1306,14 @@ fn abrir_aba(via: Via) -> Result<(String, Cdp), String> {
             (id, Ligacao::Cano { cano, sessao, chegam })
         }
     };
-    let mut cdp = Cdp { ligacao, proximo: 0, caiu: false, avisos: Vec::new() };
+    let mut cdp = Cdp { ligacao, proximo: 0, caiu: false, avisos: Vec::new(), celular: false, tamanho: (LARGURA, ALTURA), agente: None, ultima: None };
     cdp.chamar("Page.enable", json!({}))?;
     cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": LARGURA, "height": ALTURA, "deviceScaleFactor": 1, "mobile": false }))?;
     // Sem janela, o Chromium se apresenta como "HeadlessChrome", e há loja que responde 401 a
     // isso (a do dono respondeu, em 27/11/2026): ele se apresenta como o navegador que é.
     if let Some(agente) = cdp.chamar("Browser.getVersion", json!({})).ok().and_then(|v| v["userAgent"].as_str().map(|a| a.replace("HeadlessChrome", "Chrome"))) {
         cdp.chamar("Emulation.setUserAgentOverride", json!({ "userAgent": agente }))?;
+        cdp.agente = Some(agente);
     }
     cdp.chamar("Page.addScriptToEvaluateOnNewDocument", json!({ "source": SEM_ABA_NOVA }))?;
     Ok((id, cdp))
@@ -1110,6 +1397,8 @@ pub struct Estado {
     pub acao: Option<Acao>,
     /// As últimas ações do agente na aba, a mais nova por último (a lista de passos da tela).
     pub passos: Vec<Acao>,
+    /// A aba finge ser um celular.
+    pub celular: bool,
 }
 
 /// Quantos passos a aba guarda.
@@ -1139,6 +1428,7 @@ pub enum TipoDeAcao {
     Clicar,
     Digitar,
     Foto,
+    Rolar,
 }
 
 impl TipoDeAcao {
@@ -1149,6 +1439,7 @@ impl TipoDeAcao {
             "navegador_clicar" => TipoDeAcao::Clicar,
             "navegador_digitar" => TipoDeAcao::Digitar,
             "navegador_captura" => TipoDeAcao::Foto,
+            "navegador_rolar" => TipoDeAcao::Rolar,
             _ => return None,
         })
     }
@@ -1407,11 +1698,13 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
         // miniatura, nenhum sem ninguém olhando. Chega como quadros JPEG só quando a página muda
         // (02/12/2026; antes era uma foto PNG a cada meio segundo, só na janela inteira).
         if let Some((_, cdp)) = aberta.as_mut().filter(|(_, c)| c.por_cano()) {
+            // Como celular, o quadro vem no dobro do tamanho em CSS (a densidade é 3).
+            let (vista, nitidez) = if cdp.celular { ((CELULAR.0, CELULAR.1), 2.) } else { (tamanho, 1.) };
             let desejado = if a_vista {
-                Some((tamanho.0, tamanho.1, 2))
+                Some(((vista.0 as f32 * nitidez) as u32, (vista.1 as f32 * nitidez) as u32, 2))
             } else if miniatura {
-                let escala = (LADO_DA_MINIATURA as f32 / tamanho.0.max(tamanho.1) as f32).min(1.);
-                Some(((tamanho.0 as f32 * escala) as u32, (tamanho.1 as f32 * escala) as u32, 6))
+                let escala = (LADO_DA_MINIATURA as f32 / vista.0.max(vista.1) as f32).min(1.);
+                Some(((vista.0 as f32 * escala) as u32, (vista.1 as f32 * escala) as u32, 6))
             } else {
                 None
             };
@@ -1432,6 +1725,9 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
         if let Some((_, cdp)) = aberta.as_mut().filter(|_| a_vista || miniatura || foto_devida) {
             let fotografar = foto_devida || transmitindo.is_none();
             foto_devida = false;
+            // O tamanho da página em px de CSS: a foto do celular tem 3 pontos por px.
+            let pagina = cdp.viewport();
+            travar(&estado).celular = cdp.celular;
             let png = if fotografar { cdp.fotografar().ok() } else { None };
             let onde: Value = cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
             // Só a foto que mudou vira imagem nova (a tela não refaz nada com a página parada).
@@ -1441,7 +1737,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
                 let mut rgba = imagem.to_rgba8();
                 rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
                 let (largura, altura) = (rgba.width(), rgba.height());
-                Some(Foto { versao: nova_versao(), largura, altura, pagina: (largura, altura), bgra: Arc::new(rgba.into_raw()) })
+                Some(Foto { versao: nova_versao(), largura, altura, pagina, bgra: Arc::new(rgba.into_raw()) })
             });
             let mut agora = travar(&estado);
             if let Some(foto) = nova {
@@ -1498,7 +1794,11 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
         }
         Pedido::Tamanho { largura, altura } => {
             let (largura, altura) = (largura.clamp(320, 3840), altura.clamp(240, 2400));
-            cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": 1, "mobile": false }))?;
+            cdp.tamanho = (largura, altura);
+            // Como celular, a página fica no tamanho dele; o do lugar vale quando voltar a computador.
+            if !cdp.celular {
+                cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": 1, "mobile": false }))?;
+            }
         }
         Pedido::Texto(texto) => {
             cdp.chamar("Input.insertText", json!({ "text": texto }))?;
@@ -1598,9 +1898,34 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
     {
         return Ok(recusa);
     }
-    let lida = |cdp: &mut Cdp| match fora_do_liberado(cdp, liberados) {
-        Some(recusa) => Ok(recusa),
-        None => cdp.ler(),
+    // A leitura depois da ação, com o que se pediu para esperar antes. `so_o_que_mudou`: depois de
+    // um clique ou de escrever, no mesmo endereço, vai só o que mudou.
+    let lida = |cdp: &mut Cdp, so_o_que_mudou: bool| {
+        let aviso = cdp.esperar_o_pedido(a);
+        let leitura = match fora_do_liberado(cdp, liberados) {
+            Some(recusa) => Ok(recusa),
+            None => match a["onde"].as_str().map(str::trim).filter(|o| !o.is_empty()) {
+                Some(onde) => cdp.ler_regiao(onde),
+                None if so_o_que_mudou => cdp.ler_o_que_mudou(),
+                None => cdp.ler(),
+            },
+        }?;
+        Ok(match aviso {
+            Some(aviso) => format!("{aviso}\n\n{leitura}"),
+            None => leitura,
+        })
+    };
+    let guardar_foto = |png: Vec<u8>| -> Result<String, String> {
+        std::fs::create_dir_all(&centro.capturas).map_err(|e| format!("{}: {e}", centro.capturas.display()))?;
+        // Dez arquivos que se revezam: as capturas não se acumulam no disco.
+        let n = {
+            let mut feitas = travar(&centro.capturas_feitas);
+            *feitas = *feitas % 10 + 1;
+            *feitas
+        };
+        let arquivo = centro.capturas.join(format!("pagina-{n}.png"));
+        std::fs::write(&arquivo, png).map_err(|e| format!("{}: {e}", arquivo.display()))?;
+        Ok(format!("A foto está em {}. Abra a imagem com a sua ferramenta de ler arquivos.", arquivo.display()))
     };
     match nome {
         "navegador_abrir" => {
@@ -1608,10 +1933,17 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
             if site_do_endereco(&url).is_some_and(|site| so_do_aparelho(&site)) {
                 return Err("Esse endereço é da rede do próprio aparelho: não abro.".into());
             }
+            match texto("aparelho").as_str() {
+                "celular" => cdp.aparelho(true)?,
+                "computador" => cdp.aparelho(false)?,
+                "" => {}
+                outro => return Err(format!("O aparelho é \"celular\" ou \"computador\", não \"{outro}\".")),
+            }
             cdp.navegar(&url, ESPERA_DA_PAGINA)?;
-            lida(cdp)
+            let aparelho = if cdp.celular { "(A página está aberta como num celular, 390x844.)\n\n" } else { "" };
+            lida(cdp, false).map(|l| format!("{aparelho}{l}"))
         }
-        "navegador_ler" => lida(cdp),
+        "navegador_ler" => lida(cdp, false),
         "navegador_clicar" => {
             let alvo = cdp.achar(&texto("alvo"))?;
             mostrar_o_alvo(estado, &alvo, assistido);
@@ -1619,7 +1951,7 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
             cdp.clicar(alvo.x, alvo.y)?;
             // Um segundo e meio para o clique trocar de página; se trocou, até 8 s para carregar.
             cdp.esperar_pagina(antes, Duration::from_millis(1500), Duration::from_secs(8));
-            lida(cdp)
+            lida(cdp, true)
         }
         "navegador_digitar" => {
             let alvo = cdp.achar(&texto("alvo"))?;
@@ -1631,8 +1963,9 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
                 Some("sem") => return Err(format!("A lista não tem a opção \"{escrito}\". Chame navegador_ler para ver a página.")),
                 Some("sim") => {}
                 _ => {
-                    // O que já estava no campo sai: o texto novo entra no lugar.
-                    cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); })()")?;
+                    // O que já estava no campo sai: o texto novo entra no lugar. O campo fica
+                    // marcado como escrito pelo agente: a leitura mostra o que está nele.
+                    cdp.avaliar("(() => { const e = document.activeElement; if (e && e.select) e.select(); if (e && e.setAttribute) e.setAttribute('data-vitral-escrito', '1'); })()")?;
                     cdp.chamar("Input.insertText", json!({ "text": escrito }))?;
                 }
             }
@@ -1641,20 +1974,78 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
                 cdp.tecla("Enter", 13, 0)?;
                 cdp.esperar_pagina(antes, Duration::from_millis(2500), Duration::from_secs(10));
             }
-            lida(cdp)
+            lida(cdp, true)
         }
         "navegador_captura" => {
-            let png = cdp.fotografar()?;
-            std::fs::create_dir_all(&centro.capturas).map_err(|e| format!("{}: {e}", centro.capturas.display()))?;
-            // Dez arquivos que se revezam: as capturas não se acumulam no disco.
-            let n = {
-                let mut feitas = travar(&centro.capturas_feitas);
-                *feitas = *feitas % 10 + 1;
-                *feitas
+            let png = match (texto("alvo"), a["inteira"].as_bool().unwrap_or(false)) {
+                (alvo, _) if !alvo.is_empty() => {
+                    let caixa = cdp.caixa_do_elemento(&alvo, false)?;
+                    let lado = |k: &str| caixa[k].as_f64().unwrap_or_default();
+                    cdp.fotografar_area(lado("dx"), lado("dy"), lado("w"), lado("h"))?
+                }
+                (_, true) => {
+                    let medidas = cdp.chamar("Page.getLayoutMetrics", json!({}))?;
+                    let conteudo = if medidas["cssContentSize"].is_object() { &medidas["cssContentSize"] } else { &medidas["contentSize"] };
+                    let (largura, altura) = (conteudo["width"].as_f64().unwrap_or(f64::from(LARGURA)), conteudo["height"].as_f64().unwrap_or(f64::from(ALTURA)));
+                    cdp.fotografar_area(0., 0., largura, altura)?
+                }
+                _ => cdp.fotografar()?,
             };
-            let arquivo = centro.capturas.join(format!("pagina-{n}.png"));
-            std::fs::write(&arquivo, png).map_err(|e| format!("{}: {e}", arquivo.display()))?;
-            Ok(format!("A foto da página está em {}. Abra a imagem com a sua ferramenta de ler arquivos.", arquivo.display()))
+            guardar_foto(png)
+        }
+        "navegador_rolar" => {
+            let alvo = texto("alvo");
+            if !alvo.is_empty() {
+                cdp.caixa_do_elemento(&alvo, true)?;
+            } else {
+                let pixels = a["pixels"].as_f64().ok_or("Diga até onde rolar: `alvo` (um número da leitura, um seletor ou um texto) ou `pixels` (positivo desce).")?;
+                cdp.avaliar(&format!("window.scrollBy({{ top: {pixels}, behavior: 'instant' }})"))?;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            if let Some(aviso) = cdp.esperar_o_pedido(a) {
+                return Ok(aviso);
+            }
+            let onde: Value = cdp.avaliar("JSON.stringify([Math.round(scrollY), innerHeight, document.documentElement.scrollHeight])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
+            let (y, vista, total) = (onde[0].as_i64().unwrap_or(0), onde[1].as_i64().unwrap_or(0), onde[2].as_i64().unwrap_or(0));
+            Ok(format!("Rolou. A vista mostra de y={y} a y={} de uma página de {total} px de altura. Para ver, navegador_captura; para ler o que está ali, navegador_ler com `onde`.", y + vista))
+        }
+        "navegador_navegar" => {
+            let antes = cdp.documento();
+            match texto("para").as_str() {
+                "voltar" => cdp.avaliar("history.back()").map(|_| ())?,
+                "avancar" | "avançar" => cdp.avaliar("history.forward()").map(|_| ())?,
+                "recarregar" => cdp.chamar("Page.reload", json!({ "ignoreCache": a["sem_cache"].as_bool().unwrap_or(false) })).map(|_| ())?,
+                outro => return Err(format!("`para` é \"voltar\", \"avancar\" ou \"recarregar\", não \"{outro}\".")),
+            }
+            cdp.esperar_pagina(antes, Duration::from_secs(2), Duration::from_secs(10));
+            lida(cdp, false)
+        }
+        "navegador_medir" => {
+            let alvo = texto("alvo");
+            let medida = if alvo.is_empty() {
+                let lido = cdp.avaliar(MEDIR_A_PAGINA)?;
+                let m: Value = lido.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+                let lcp = match m["lcp"].as_object() {
+                    Some(l) => format!("{} ms ({})", l.get("ms").and_then(Value::as_i64).unwrap_or(0), l.get("tag").and_then(Value::as_str).unwrap_or("?")),
+                    None => "sem medida".into(),
+                };
+                format!(
+                    "Vista: {}x{} px (densidade {}); documento: {}x{} px; rolagem em y={}. Do carregamento: CLS {} e LCP {lcp}.{}",
+                    m["vista"][0], m["vista"][1], m["densidade"], m["documento"][0], m["documento"][1], m["rolagem"], m["cls"],
+                    if cdp.celular { " A aba está como celular." } else { "" }
+                )
+            } else {
+                let c = cdp.caixa_do_elemento(&alvo, false)?;
+                let num = |k: &str| c[k].as_f64().map_or("?".to_string(), |v| format!("{}", v.round()));
+                let estilos: Vec<String> = c["estilos"].as_object().map(|e| e.iter().map(|(k, v)| format!("{k}: {}", v.as_str().unwrap_or_default())).collect()).unwrap_or_default();
+                format!(
+                    "<{}> {}x{} px, em x={} y={} na vista e x={} y={} no documento; {}. Estilos: {}.",
+                    c["tag"].as_str().unwrap_or("?"), num("w"), num("h"), num("x"), num("y"), num("dx"), num("dy"),
+                    if c["visivel"].as_bool().unwrap_or(false) { "à vista" } else { "escondido" },
+                    estilos.join("; ")
+                )
+            };
+            Ok(medida)
         }
         outra => Err(format!("O navegador não tem a ferramenta {outra}.")),
     }
@@ -1793,7 +2184,9 @@ mod testes {
         let local = servidor.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || {
             for pedido in servidor.incoming_requests() {
-                let corpo = if pedido.url().starts_with("/segunda") {
+                let corpo = if pedido.url().starts_with("/celular") {
+                    "<meta name='viewport' content='width=device-width'><title>Celular</title><p>oi</p>"
+                } else if pedido.url().starts_with("/segunda") {
                     std::thread::sleep(Duration::from_millis(700));
                     "<title>Segunda</title><p>cheguei</p>"
                 } else {
@@ -1813,9 +2206,13 @@ mod testes {
         assert!(leitura.contains("Título: Teste") && listagem(&leitura).contains("[1] input:text Nome") && listagem(&leitura).contains("[3] button:submit Mandar"), "{leitura}");
         // O campo de senha aparece pelo rótulo, e o que está escrito nele não vai para o agente.
         assert!(listagem(&leitura).contains("[2] input:password Senha") && !listagem(&leitura).contains("segredo123"), "{leitura}");
-        chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "1", "texto": "Victor" })).unwrap();
+        // O que o agente escreveu aparece no campo (a senha, nunca); depois do clique, no mesmo
+        // endereço, vem só o que mudou.
+        let escrito = chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "1", "texto": "Victor" })).unwrap();
+        let mudou = escrito.split_once("Novo ou mudou").map(|(_, l)| l.to_string()).unwrap_or_default();
+        assert!(mudou.contains("[1] input:text Nome (escrito: Victor)") && !mudou.contains("segredo123"), "{escrito}");
         let depois = chamar(&mut cdp, "navegador_clicar", json!({ "alvo": "Mandar" })).unwrap();
-        assert!(depois.contains("Título: Clicado Victor") && !listagem(&depois).contains("Victor"), "{depois}");
+        assert!(depois.contains("Título: Clicado Victor") && depois.contains("O texto da página não mudou") && !depois.contains("[3] button"), "{depois}");
         // A lista escolhe a opção pelo texto; a que não existe é erro.
         chamar(&mut cdp, "navegador_digitar", json!({ "alvo": "Cor", "texto": "verde" })).unwrap();
         assert_eq!(cdp.avaliar("document.querySelector('select').value").unwrap(), json!("Verde claro"));
@@ -1841,6 +2238,45 @@ mod testes {
         let png = std::fs::read(pasta.join("pagina-1.png")).unwrap();
         let imagem = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         assert_eq!((imagem.width(), imagem.height()), (LARGURA, ALTURA));
+        // A leitura só do que está à vista, sem as cópias do carrossel e sem repetir; o rótulo do
+        // link sem texto vem da imagem; a lista mostra as opções; a região; e esperar o que a
+        // página monta depois (pedidos do chat da loja, 04/12/2026).
+        let vitrine = "data:text/html,<title>Vitrine</title><div style='display:none'>Roleta de cupom</div><div aria-hidden='true'>Escondido</div>\
+            <section id='ofertas'><h2>Ofertas</h2><div class='item'>Cozinha de brinquedo grande de madeira</div><div class='item cloned'>Cozinha de brinquedo grande de madeira</div></section>\
+            <p>Cozinha de brinquedo grande de madeira</p><a href='/carrinho'><img alt='Carrinho' src='data:,'></a>\
+            <select aria-label='Tamanho'><option>P</option><option selected>M</option></select><div style='height:3000px'></div><footer>Fim da loja</footer>\
+            <script>setTimeout(() => { const d = document.createElement('div'); d.textContent = 'Combos da semana'; document.body.prepend(d); }, 1500)</script>";
+        cdp.navegar(vitrine, Duration::from_secs(5)).unwrap();
+        // O texto da leitura, sem o endereço (que aqui traz a página inteira).
+        let corpo = |l: &str| l.split_once("Endereço: ").and_then(|(_, r)| r.split_once('\n')).map(|(_, c)| c.to_string()).unwrap_or_default();
+        let lida = chamar(&mut cdp, "navegador_ler", json!({})).unwrap();
+        assert!(!corpo(&lida).contains("Roleta") && !corpo(&lida).contains("Escondido"), "{lida}");
+        assert_eq!(corpo(&lida).matches("Cozinha de brinquedo grande de madeira").count(), 1, "{lida}");
+        assert!(lida.contains("a Carrinho") && lida.contains("select:select-one Tamanho [P | *M]"), "{lida}");
+        let regiao = chamar(&mut cdp, "navegador_ler", json!({ "onde": "#ofertas" })).unwrap();
+        assert!(corpo(&regiao).contains("Ofertas") && !corpo(&regiao).contains("Fim da loja"), "{regiao}");
+        let esperou = chamar(&mut cdp, "navegador_ler", json!({ "esperar_por": "Combos da semana" })).unwrap();
+        assert!(corpo(&esperou).contains("Combos da semana") && !esperou.contains("Esperei"), "{esperou}");
+        // Rolar, medir e fotografar a página inteira e um elemento só.
+        let rolou = chamar(&mut cdp, "navegador_rolar", json!({ "alvo": "Fim da loja" })).unwrap();
+        assert!(rolou.starts_with("Rolou.") && !rolou.contains("y=0 "), "{rolou}");
+        let medida = chamar(&mut cdp, "navegador_medir", json!({ "alvo": "#ofertas" })).unwrap();
+        assert!(medida.starts_with("<section>") && medida.contains("font-size"), "{medida}");
+        assert!(chamar(&mut cdp, "navegador_medir", json!({})).unwrap().contains("CLS"));
+        chamar(&mut cdp, "navegador_captura", json!({ "inteira": true })).unwrap();
+        let inteira = image::open(pasta.join("pagina-2.png")).unwrap();
+        assert!(inteira.height() > 3000, "{}x{}", inteira.width(), inteira.height());
+        chamar(&mut cdp, "navegador_captura", json!({ "alvo": "#ofertas" })).unwrap();
+        let so_ela = image::open(pasta.join("pagina-3.png")).unwrap();
+        assert!(so_ela.height() < 200, "{}x{}", so_ela.width(), so_ela.height());
+        // Como celular: a vista de 390 px, o navegador do Android e o toque; e de volta.
+        let celular = chamar(&mut cdp, "navegador_abrir", json!({ "url": format!("http://localhost:{local}/celular"), "aparelho": "celular" })).unwrap();
+        assert!(celular.contains("como num celular"), "{celular}");
+        let tela: Value = serde_json::from_str(cdp.avaliar("JSON.stringify([innerWidth, navigator.userAgent.includes('Mobile'), navigator.maxTouchPoints])").unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(tela, json!([390, true, 5]));
+        chamar(&mut cdp, "navegador_abrir", json!({ "url": format!("http://localhost:{local}/celular"), "aparelho": "computador" })).unwrap();
+        let tela: Value = serde_json::from_str(cdp.avaliar("JSON.stringify([innerWidth, navigator.userAgent.includes('Mobile')])").unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(tela, json!([LARGURA, false]));
         // O vídeo da página (pelo cano): o quadro vira a foto do estado, no tamanho pedido, com o
         // tamanho da página ao lado; a página mudando manda quadro novo.
         #[cfg(unix)]

@@ -188,6 +188,7 @@ pub(super) fn acao_curta(acao: &Acao) -> SharedString {
         TipoDeAcao::Clicar => tr!("clicando em “{alvo}”…", alvo = crate::bots::uma_linha(&acao.alvo, 40)),
         TipoDeAcao::Digitar => tr!("escrevendo em “{alvo}”…", alvo = crate::bots::uma_linha(&acao.alvo, 40)),
         TipoDeAcao::Foto => tr!("tirando uma foto…"),
+        TipoDeAcao::Rolar => tr!("rolando a página…"),
     }
 }
 
@@ -210,6 +211,8 @@ pub(super) fn texto_do_passo(acao: &Acao) -> SharedString {
         (TipoDeAcao::Digitar, true) => tr!("Escrevendo em “{alvo}”", alvo = alvo),
         (TipoDeAcao::Digitar, false) => tr!("Escreveu em “{alvo}”", alvo = alvo),
         (TipoDeAcao::Foto, _) => tr!("Tirou uma foto da página"),
+        (TipoDeAcao::Rolar, true) => tr!("Rolando a página"),
+        (TipoDeAcao::Rolar, false) => tr!("Rolou a página"),
     }
 }
 
@@ -221,6 +224,7 @@ fn icone_do_passo(tipo: TipoDeAcao) -> Lucide {
         TipoDeAcao::Clicar => Lucide::MousePointerClick,
         TipoDeAcao::Digitar => Lucide::Keyboard,
         TipoDeAcao::Foto => Lucide::Camera,
+        TipoDeAcao::Rolar => Lucide::ChevronDown,
     }
 }
 
@@ -840,6 +844,8 @@ impl TelaDoNavegador {
             (TipoDeAcao::Digitar, true) => tr!("{quem} está escrevendo em “{alvo}”", quem = quem, alvo = alvo),
             (TipoDeAcao::Digitar, false) => tr!("{quem} escreveu em “{alvo}”", quem = quem, alvo = alvo),
             (TipoDeAcao::Foto, _) => tr!("{quem} tirou uma foto da página", quem = quem),
+            (TipoDeAcao::Rolar, true) => tr!("{quem} está rolando a página", quem = quem),
+            (TipoDeAcao::Rolar, false) => tr!("{quem} rolou a página", quem = quem),
         };
         Some(
             div()
@@ -1453,13 +1459,7 @@ impl Janela {
             return None;
         }
         let titulo = if estado.titulo.trim().is_empty() { crate::navegador::site_do_endereco(&estado.url).unwrap_or_else(|| estado.url.clone()) } else { estado.titulo.clone() };
-        let agora: Option<SharedString> = estado.acao.as_ref().filter(|a| a.em_curso).map(|a| match a.tipo {
-            TipoDeAcao::Abrir => tr!("abrindo a página…"),
-            TipoDeAcao::Ler => tr!("lendo a página…"),
-            TipoDeAcao::Clicar => tr!("clicando em “{alvo}”…", alvo = crate::bots::uma_linha(&a.alvo, 40)),
-            TipoDeAcao::Digitar => tr!("escrevendo em “{alvo}”…", alvo = crate::bots::uma_linha(&a.alvo, 40)),
-            TipoDeAcao::Foto => tr!("tirando uma foto…"),
-        });
+        let agora: Option<SharedString> = estado.acao.as_ref().filter(|a| a.em_curso).map(acao_curta);
         let miniatura = estado.foto.clone().map(|foto| {
             canvas(
                 |_, _, _| {},

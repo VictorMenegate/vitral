@@ -19,7 +19,8 @@
 #      o chat fica esperando você e o navegador vem para a frente (pulada sem navegador na
 #      máquina; FOTO_DA_AJUDA=<arquivo.png> guarda a tela desse momento, com o grim, e
 #      FOTO_DO_CURSOR=<arquivo.png>, a do agente clicando, com o cursor e o contorno dele;
-#      FOTO_DOS_BOTS=<arquivo.png>, a da tela do time com a faixa dos bots navegando).
+#      FOTO_DOS_BOTS=<arquivo.png>, a da tela do time com a faixa dos bots navegando;
+#      FOTO_DO_CELULAR=<arquivo.png>, a da página aberta como celular).
 #  12. o fluxo com etapas juntas, campos e condição: as duas juntas rodam ao mesmo tempo, os
 #      campos entregues por responder_etapa são conferidos, a etapa cuja condição não vale é
 #      pulada e a que vale roda; a etapa que pede campos e não os entrega faz o fluxo falhar;
@@ -241,6 +242,12 @@ if abriu and not abriu.get("isError") and "Entrar na loja" in texto(abriu):
     confere("o chat que pede ajuda no navegador fica esperando você", parado and "esperando você" in linha, linha)
     foto = os.environ.get("FOTO_DA_AJUDA")
     if foto and shutil.which("grim"):
+        time.sleep(2)
+        subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
+    # FOTO_DO_CELULAR=<arquivo.png>: a mesma página aberta como celular, na tela cheia (só a foto).
+    foto = os.environ.get("FOTO_DO_CELULAR")
+    if foto and shutil.which("grim"):
+        chamar(solto, "navegador_abrir", {"url": f"http://localhost:{servidor.server_address[1]}/", "aparelho": "celular"}, 60)
         time.sleep(2)
         subprocess.run(["grim", foto], env=dict(os.environ, WAYLAND_DISPLAY=open(t + "/wayland").read().strip()))
     # FOTO_DO_CURSOR=<arquivo.png>: o agente clica no botão com a página à vista, e a foto sai no

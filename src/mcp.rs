@@ -197,7 +197,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -223,6 +223,15 @@ time de bots do usuário.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
+}
+
+/// As propriedades de uma ferramenta do navegador mais as de esperar antes de ler a página.
+fn com_espera(mut propriedades: Value) -> Value {
+    if let Some(mapa) = propriedades.as_object_mut() {
+        mapa.insert("esperar".into(), json!({ "type": "number", "description": "segundos a esperar antes de ler (até 20), para o que a página monta depois" }));
+        mapa.insert("esperar_por".into(), json!({ "type": "string", "description": "esperar até este texto ou seletor CSS aparecer (até 15 s) antes de ler" }));
+    }
+    propriedades
 }
 
 fn definicao(nome: &str) -> Option<Value> {
@@ -362,40 +371,78 @@ fn definicao(nome: &str) -> Option<Value> {
         "navegador_abrir" => ferramenta(
             "navegador_abrir",
             "Abre um endereço da web no navegador embutido do Vitral (à vista do usuário, num perfil sem os logins \
-             dele) e devolve o título, o texto da página e, numerado, o que dá para clicar ou preencher. É o jeito \
-             padrão de abrir uma página que não pede login, no lugar de WebFetch ou curl.",
-            json!({ "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" } }),
+             dele) e devolve o título, o texto à vista da página e, numerado, o que dá para clicar ou preencher. É o \
+             jeito padrão de abrir uma página que não pede login, no lugar de WebFetch ou curl. Com `aparelho` \
+             \"celular\" a aba passa a ser um celular (390x844, densidade 3, navegador do Android e toque) até voltar \
+             com \"computador\".",
+            com_espera(json!({
+                "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" },
+                "aparelho": { "type": "string", "enum": ["celular", "computador"], "description": "abrir como celular ou como computador (vale para as próximas páginas)" },
+            })),
             &["url"],
         ),
         "navegador_ler" => ferramenta(
             "navegador_ler",
-            "Lê de novo a página que está aberta no navegador embutido: título, endereço, texto e os números do que dá \
-             para clicar ou preencher.",
-            json!({}),
+            "Lê de novo a página aberta no navegador embutido: título, endereço, o texto que está à vista e os números do \
+             que dá para clicar ou preencher. Os números valem enquanto o elemento existir. Com `onde`, só uma parte.",
+            com_espera(json!({
+                "onde": { "type": "string", "description": "ler só uma parte: um seletor CSS, um número da leitura ou um texto dela" },
+            })),
             &[],
         ),
         "navegador_clicar" => ferramenta(
             "navegador_clicar",
-            "Clica num elemento da página aberta no navegador embutido e devolve a leitura de como ela ficou.",
-            json!({ "alvo": { "type": "string", "description": "o número da leitura (\"12\"), o texto do botão ou link, ou um seletor CSS" } }),
+            "Clica num elemento da página aberta no navegador embutido. Se a página não trocou de endereço, devolve só o \
+             que mudou (para a página toda, navegador_ler); se trocou, a leitura dela.",
+            com_espera(json!({ "alvo": { "type": "string", "description": "o número da leitura (\"12\"), o texto do botão ou link, ou um seletor CSS" } })),
             &["alvo"],
         ),
         "navegador_digitar" => ferramenta(
             "navegador_digitar",
-            "Escreve num campo da página aberta no navegador embutido, no lugar do que estava nele, e devolve a leitura \
-             de como ela ficou.",
-            json!({
+            "Escreve num campo da página aberta no navegador embutido, no lugar do que estava nele (numa lista, escolhe a \
+             opção pelo texto), e devolve o que mudou na página.",
+            com_espera(json!({
                 "alvo": { "type": "string", "description": "o número da leitura, o rótulo do campo ou um seletor CSS" },
                 "texto": texto_obrigatorio(),
                 "enter": { "type": "boolean", "description": "apertar Enter depois (mandar a busca ou o formulário)" },
-            }),
+            })),
             &["alvo", "texto"],
+        ),
+        "navegador_rolar" => ferramenta(
+            "navegador_rolar",
+            "Rola a página aberta no navegador embutido até um elemento ou alguns pixels, e diz que parte dela está à vista.",
+            com_espera(json!({
+                "alvo": { "type": "string", "description": "rolar até: um número da leitura, um seletor CSS ou um texto" },
+                "pixels": { "type": "number", "description": "ou rolar tantos pixels (positivo desce, negativo sobe)" },
+            })),
+            &[],
+        ),
+        "navegador_navegar" => ferramenta(
+            "navegador_navegar",
+            "Volta, avança ou recarrega a página aberta no navegador embutido (recarregar pode ignorar o cache) e devolve a \
+             leitura dela.",
+            com_espera(json!({
+                "para": { "type": "string", "enum": ["voltar", "avancar", "recarregar"] },
+                "sem_cache": { "type": "boolean", "description": "ao recarregar, buscar tudo de novo, sem o cache" },
+            })),
+            &["para"],
         ),
         "navegador_captura" => ferramenta(
             "navegador_captura",
-            "Tira uma foto da página aberta no navegador embutido e devolve o caminho do arquivo PNG, para você ver \
-             como ela está desenhada.",
-            json!({}),
+            "Tira uma foto da página aberta no navegador embutido e devolve o caminho do arquivo PNG: a parte à vista, a \
+             página inteira (`inteira`) ou um elemento só (`alvo`).",
+            json!({
+                "inteira": { "type": "boolean", "description": "a página toda, também o que está fora da vista" },
+                "alvo": { "type": "string", "description": "só este elemento: um número da leitura, um seletor CSS ou um texto" },
+            }),
+            &[],
+        ),
+        "navegador_medir" => ferramenta(
+            "navegador_medir",
+            "Mede a página aberta no navegador embutido: sem `alvo`, o tamanho da vista e do documento, a densidade, a \
+             rolagem e, do carregamento, o CLS e o LCP; com `alvo`, o tamanho, a posição e os estilos principais do \
+             elemento.",
+            json!({ "alvo": { "type": "string", "description": "um número da leitura, um seletor CSS ou um texto" } }),
             &[],
         ),
         "navegador_pedir_ajuda" => ferramenta(
@@ -441,7 +488,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_captura", "navegador_pedir_ajuda"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

@@ -662,5 +662,10 @@
  "Marcar": "Marcar",
  "Navegando agora": "Navegando ahora",
  "Navegador deste chat": "Navegador de este chat",
- "Ver a página que este chat abriu": "Ver la página que abrió este chat"
+ "Ver a página que este chat abriu": "Ver la página que abrió este chat",
+ "rolando a página…": "desplazando la página…",
+ "Rolando a página": "Desplazando la página",
+ "Rolou a página": "Desplazó la página",
+ "{quem} está rolando a página": "{quem} está desplazando la página",
+ "{quem} rolou a página": "{quem} desplazó la página"
 }

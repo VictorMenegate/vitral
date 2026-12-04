@@ -662,5 +662,10 @@
  "Marcar": "Mark",
  "Navegando agora": "Browsing now",
  "Navegador deste chat": "This chat's browser",
- "Ver a página que este chat abriu": "See the page this chat opened"
+ "Ver a página que este chat abriu": "See the page this chat opened",
+ "rolando a página…": "scrolling the page…",
+ "Rolando a página": "Scrolling the page",
+ "Rolou a página": "Scrolled the page",
+ "{quem} está rolando a página": "{quem} is scrolling the page",
+ "{quem} rolou a página": "{quem} scrolled the page"
 }
