@@ -82,7 +82,7 @@ pub fn em_camada(
     match camada.lugares.get_mut(&chave) {
         Some(lugar) => (lugar.vista, lugar.estilo) = (vista, estilo.clone()),
         None => {
-            camada.lugares.insert(chave.clone(), NaCamada { vista, estilo: estilo.clone(), limites: Bounds::default(), mascara: ContentMask { bounds: Bounds::default() }, dono: None, visto: 0 });
+            camada.lugares.insert(chave.clone(), NaCamada { vista, estilo: estilo.clone(), limites: Bounds::default(), mascara: ContentMask { bounds: Bounds::default() }, dono: None, visto: 0, opacidade: 0. });
         }
     }
     Lugar { chave, estilo }.into_any_element()
@@ -111,6 +111,11 @@ struct NaCamada {
     dono: Option<EntityId>,
     /// O desenho da camada em que o lugar foi desenhado por último.
     visto: u64,
+    /// A opacidade com que o lugar foi pintado da última vez que o dono se refez: 0 se não foi
+    /// pintado (um pai `invisible`, como o estado da linha da lista com o mouse em cima, que dá
+    /// lugar ao "…"), ou a dos pais (uma linha esmaecida). Revisão do dono (04/12/2026, "isso aqui
+    /// tá bugado"): o anel da camada seguia pintado por cima do "…" da linha.
+    opacidade: f32,
 }
 
 #[derive(Default)]
@@ -159,11 +164,17 @@ impl Element for Lugar {
         let camada = cx.default_global::<Camada>();
         let quadro = camada.quadro + 1;
         if let Some(lugar) = camada.lugares.get_mut(&self.chave) {
-            (lugar.limites, lugar.mascara, lugar.dono, lugar.visto) = (limites, mascara, Some(dono), quadro);
+            // Até a pintura dizer o contrário, o lugar não aparece (o pai escondido não pinta).
+            (lugar.limites, lugar.mascara, lugar.dono, lugar.visto, lugar.opacidade) = (limites, mascara, Some(dono), quadro, 0.);
         }
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), _: &mut Window, _: &mut App) {}
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        let opacidade = window.vitral_opacidade();
+        if let Some(lugar) = cx.default_global::<Camada>().lugares.get_mut(&self.chave) {
+            lugar.opacidade = opacidade;
+        }
+    }
 }
 
 /// A camada das animações (`em_camada`): por cima da fileira, da lista e da barra de baixo, e
@@ -183,7 +194,7 @@ impl IntoElement for CamadaViva {
 
 impl Element for CamadaViva {
     type RequestLayoutState = ();
-    type PrepaintState = Vec<(AnyElement, ContentMask<Pixels>)>;
+    type PrepaintState = Vec<(String, AnyElement, ContentMask<Pixels>)>;
 
     fn id(&self) -> Option<ElementId> {
         Some("camada-viva".into())
@@ -213,25 +224,25 @@ impl Element for CamadaViva {
             return Vec::new();
         };
         let agora = camada.quadro + 1;
-        let valem: Vec<(Entity<VistaViva>, StyleRefinement, Bounds<Pixels>, ContentMask<Pixels>)> = camada
+        let valem: Vec<(String, Entity<VistaViva>, StyleRefinement, Bounds<Pixels>, ContentMask<Pixels>)> = camada
             .lugares
-            .values()
-            .filter(|l| l.visto == agora || l.dono.is_some_and(|d| window.vitral_vista_presente(d) && !window.vitral_vista_fresca(d)))
-            .filter(|l| l.limites.size.width > px(0.) && l.limites.size.height > px(0.))
-            .map(|l| (l.vista.clone(), l.estilo.clone(), l.limites, l.mascara.clone()))
+            .iter()
+            .filter(|(_, l)| l.visto == agora || l.dono.is_some_and(|d| window.vitral_vista_presente(d) && !window.vitral_vista_fresca(d)))
+            .filter(|(_, l)| l.limites.size.width > px(0.) && l.limites.size.height > px(0.))
+            .map(|(chave, l)| (chave.clone(), l.vista.clone(), l.estilo.clone(), l.limites, l.mascara.clone()))
             .collect();
         // O que não vale mais sai: o dono refeito sem o lugar, ou fora da janela.
         let camada = cx.global_mut::<Camada>();
         camada.lugares.retain(|_, l| l.visto == agora || l.dono.is_some_and(|d| window.vitral_vista_presente(d) && !window.vitral_vista_fresca(d)) || l.dono.is_none());
         valem
             .into_iter()
-            .map(|(vista, estilo, limites, mascara)| {
+            .map(|(chave, vista, estilo, limites, mascara)| {
                 let mut elemento = AnyView::from(vista).cached(estilo).into_any_element();
                 window.with_content_mask(Some(mascara.clone()), |window| {
                     elemento.layout_as_root(limites.size.into(), window, cx);
                     elemento.prepaint_at(limites.origin, window, cx);
                 });
-                (elemento, mascara)
+                (chave, elemento, mascara)
             })
             .collect()
     }
@@ -246,8 +257,17 @@ impl Element for CamadaViva {
         window: &mut Window,
         cx: &mut App,
     ) {
-        for (elemento, mascara) in desenhos.iter_mut() {
-            window.with_content_mask(Some(mascara.clone()), |window| elemento.paint(window, cx));
+        // Cada animação na opacidade em que o lugar dela foi pintado: o lugar escondido (o pai
+        // `invisible`) não pinta, e a camada também não. A pintura do lugar já aconteceu: a camada
+        // vem depois da fileira e da lista.
+        for (chave, elemento, mascara) in desenhos.iter_mut() {
+            let opacidade = cx.try_global::<Camada>().and_then(|c| c.lugares.get(chave.as_str())).map_or(0., |l| l.opacidade);
+            if opacidade <= 0.001 {
+                continue;
+            }
+            window.vitral_com_opacidade(opacidade, |window| {
+                window.with_content_mask(Some(mascara.clone()), |window| elemento.paint(window, cx));
+            });
         }
         if cx.has_global::<Camada>() {
             cx.global_mut::<Camada>().quadro += 1;

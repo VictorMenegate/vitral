@@ -1274,6 +1274,17 @@ impl Janela {
         let Some(navegador) = motor.read(cx).navegador_aberto() else {
             return;
         };
+        // A página de um chat abriu ou fechou (a aba parada fecha sozinha em 15 min, sem avisar
+        // ninguém): os cartões dos painéis e a janela se refazem (revisão do Codex, 04/12/2026: a
+        // bússola da caixa ficava à vista depois de a aba fechar, e o clique abria uma vazia).
+        let com_pagina = navegador.donos_com_pagina();
+        if com_pagina != self.paginas_abertas {
+            self.paginas_abertas = com_pagina;
+            for painel in &self.paineis {
+                painel.cartao.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        }
         let visivel = self.navegador.is_none()
             && self.navegador_no_painel
             && self.aba_visivel(motor.read(cx)) == super::abas_direita::AbaDireita::Navegador

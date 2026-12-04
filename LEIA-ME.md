@@ -588,7 +588,10 @@ componentes do GPUI Kit.
   anota as vistas presentes e as refeitas em cada quadro: `Window::vitral_vista_presente` e
   `vitral_vista_fresca`); o dono refeito sem ele tira a animação. Com a gaveta aberta a camada se
   desliga (desenharia as animações de baixo por cima dela) e as animações voltam a ser vistas no
-  lugar. No cage, com um chat esperando a primeira palavra: de 29 a 36% de um núcleo a 20
+  lugar. O lugar guarda também a opacidade com que foi pintado (0 se um pai o escondeu), e a
+  camada pinta a animação assim: a linha da lista esconde o estado com o mouse em cima para dar
+  lugar ao "…", e o anel da camada seguia por cima dele (dono, 04/12/2026: "isso aqui tá
+  bugado"). No cage, com um chat esperando a primeira palavra: de 29 a 36% de um núcleo a 20
   batidas para 14 a 15% a 30, e cada quadro de 11 a 13 ms para 3 ms. As batidas voltaram a 30.
   Com o texto chegando, o que pesa é a conversa, que se refaz porque mudou (41% no cage).
 - **Emoji (02/12/2026, "não mostra emoji").** O GPUI joga fora, mesmo como reserva, toda fonte sem
@@ -2983,7 +2986,10 @@ seguem sem ele.
   na tela cheia (`Janela::botao_do_navegador`). Ficou um dia no cabeçalho de todo painel (dono,
   03/12/2026: "pode pôr um botão no cabeçalho do chat") e saiu de lá no mesmo dia ("tem que ter
   isso só quando o agente estiver usando o navegador e não ficar aí também"). Na bancada,
-  `VITRAL_TELA=pagina:<endereço>` abre uma página na aba do chat à vista.
+  `VITRAL_TELA=pagina:<endereço>` abre uma página na aba do chat à vista. A janela confere 10 vezes
+  por segundo quais chats têm página aberta (`Navegador::donos_com_pagina`) e, quando muda, refaz
+  os cartões: a aba parada fecha sozinha sem avisar ninguém, e a bússola ficava à vista abrindo
+  uma aba vazia (revisão do Codex, 04/12/2026).
 - **Nos Bots.** A tela do time (canal, fluxo, bot) tem em cima a faixa **Navegando agora**
   (`navegador::faixa_dos_bots_navegando`): a página de cada bot ao vivo, com o rosto e o que ele
   faz nela; o clique abre a página na tela cheia, com a caixa de pedir ao bot. A lista dos bots

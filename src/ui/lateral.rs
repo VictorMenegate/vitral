@@ -2018,7 +2018,11 @@ impl Janela {
             .flatten()
             .and_then(|e| e.acao)
             .filter(|a| a.em_curso || crate::modelo::agora().saturating_sub(a.quando) < 30)
-            .map(|a| {
+            .map(|mut a| {
+                // Na linha estreita, o site no lugar do endereço inteiro ("Abriu loja.com").
+                if a.tipo == crate::navegador::TipoDeAcao::Abrir {
+                    a.alvo = crate::navegador::site_do_endereco(&a.alvo).unwrap_or(a.alvo);
+                }
                 h_flex()
                     .gap(esp::E4)
                     .min_w_0()

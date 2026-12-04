@@ -5393,6 +5393,17 @@ impl Window {
     }
 
     /// Get the entity ID for the currently rendering view
+    /// Vitral: a opacidade em que o elemento de agora é pintado (a dos pais multiplicada), para a
+    /// camada das animações pintar uma animação como o lugar dela seria pintado.
+    pub fn vitral_opacidade(&self) -> f32 {
+        self.element_opacity
+    }
+
+    /// Vitral: roda `f` com a opacidade multiplicada por `opacidade`.
+    pub fn vitral_com_opacidade<R>(&mut self, opacidade: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.with_element_opacity(Some(opacidade), f)
+    }
+
     /// Vitral: a vista foi desenhada neste quadro (refeita, ou reaproveitada ela ou um pai dela).
     pub fn vitral_vista_presente(&self, vista: EntityId) -> bool {
         self.vitral_presentes.contains(&vista)

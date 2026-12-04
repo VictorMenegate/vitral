@@ -1262,6 +1262,20 @@ impl Navegador {
         *travar(&self.centro.a_vista) = dono.map(str::to_string);
     }
 
+    /// Os donos das abas com uma página aberta (fora do branco), em ordem, sem copiar o estado.
+    pub fn donos_com_pagina(&self) -> Vec<String> {
+        let mut donos: Vec<String> = travar(&self.centro.abas)
+            .iter()
+            .filter(|(_, aba)| {
+                let estado = travar(&aba.estado);
+                !estado.url.is_empty() && estado.url != "about:blank"
+            })
+            .map(|(dono, _)| dono.clone())
+            .collect();
+        donos.sort();
+        donos
+    }
+
     /// As abas à vista em miniatura (o painel da direita): mandam um vídeo menor.
     pub fn miniaturas(&self, donos: impl IntoIterator<Item = String>) {
         *travar(&self.centro.miniaturas) = donos.into_iter().collect();
@@ -1649,6 +1663,20 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn so_as_abas_com_pagina_contam_como_abertas() {
+        let pasta = std::env::temp_dir().join(format!("vitral-com-pagina-{}", std::process::id()));
+        let navegador = Navegador::novo(pasta.join("perfil"), pasta.clone());
+        for (dono, url) in [("c2", "https://loja.exemplo/"), ("c1", "about:blank"), ("c3", "https://outra.exemplo/a")] {
+            travar(&navegador.aba(dono).estado).url = url.to_string();
+        }
+        assert_eq!(navegador.donos_com_pagina(), ["c2", "c3"]);
+        // A aba que fecha (por ociosidade, fora dos testes) sai da conta.
+        navegador.fechar_aba("c2");
+        assert_eq!(navegador.donos_com_pagina(), ["c3"]);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
 
     #[test]
     fn o_quadro_do_websocket_vai_e_volta() {

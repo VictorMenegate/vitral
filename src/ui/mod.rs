@@ -843,6 +843,10 @@ pub struct Janela {
     marca_das_miniaturas: u64,
     /// O mesmo para a faixa dos bots navegando, na tela do time.
     marca_do_time: u64,
+    /// Os chats com uma página aberta no navegador, da última conferência: quando muda (a página
+    /// abriu, ou a aba fechou sozinha por ociosidade), os cartões se refazem, para a bússola da
+    /// caixa e a faixa da página aparecerem ou saírem sem esperar outro motivo.
+    paginas_abertas: Vec<String>,
     /// A janela flutuante do navegador (uma por vez), com a aba que ela mostra.
     flutuante: Option<(AnyWindowHandle, Entity<navegador_flutuante::NavegadorFlutuante>)>,
     /// Os anexos e as citações de todas as conversas, contados no último quadro: quando mudam (um
@@ -1137,6 +1141,7 @@ impl Janela {
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             marca_das_miniaturas: 0,
             marca_do_time: 0,
+            paginas_abertas: Vec::new(),
             flutuante: None,
             motor: None,
             selecionado: None,
