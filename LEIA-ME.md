@@ -570,7 +570,15 @@ componentes do GPUI Kit.
   em cache de dentro dela a se refazerem. Na cópia do GPUI em `vendor/gpui-pre` (`src/view.rs`),
   a de dentro só se refaz se estiver suja ou se o que ela guardou não for do desenho anterior
   (`Window::quadro_vitral`): sem essa segunda condição, os índices de um desenho mais velho
-  derrubavam o app (`reuse_layouts` fora da faixa, visto ao abrir o navegador por cima). (2) A
+  derrubavam o app (`reuse_layouts` fora da faixa, visto ao abrir o navegador por cima). A
+  terceira condição veio do relato do PC do João (21 quedas de 03 a 11/12/2026, todas no
+  `reuse_paint`, em `cursor_styles` ou `mouse_listeners`, com o início depois do fim do vetor): a
+  vista também precisa ter sido **pintada** naquele desenho (`ViewElementState::pintado`). Uma
+  vista preparada e não pintada (dentro de um pai `invisible`, ou a animação da camada com o lugar
+  escondido, como o anel da linha da lista com o mouse em cima) ficava com o `quadro` novo e o
+  `paint_range` de dois desenhos atrás. E, antes de reaproveitar, `Window::vitral_faixas_valem`
+  confere que todos os intervalos cabem no desenho anterior; fora da faixa, a vista se refaz em
+  vez de derrubar o app. (2) A
   batida vale até meio quadro antes da hora, e a seguinte caía no mesmo ponto da grade: eram 36 a
   45 por segundo em vez de 30. (3) Com a janela sem foco o compasso batia a 30; agora bate a 10
   (`spinner::BATIDAS_SEM_FOCO`), e os laços também, sem parar (parado, o dono via "travado").

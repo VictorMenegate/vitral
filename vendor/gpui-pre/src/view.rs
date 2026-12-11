@@ -323,6 +323,11 @@ impl<V: View> IntoElement for ViewElement<V> {
 struct ViewElementState {
     /// Vitral: o desenho (`Window::quadro_vitral`) em que estes intervalos foram gravados.
     quadro: u64,
+    /// Vitral (11/12/2026): o desenho em que a pintura foi gravada (`paint_range`). Uma vista
+    /// preparada e não pintada (dentro de um pai invisível, ou a animação da camada com o lugar
+    /// escondido) ficava com o `quadro` novo e o `paint_range` de um desenho mais velho; no
+    /// desenho seguinte o `reuse_paint` fatiava além do fim e derrubava o app.
+    pintado: u64,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
@@ -561,6 +566,11 @@ fn prepaint_view(
                     // índices dela ficam apontando para um desenho mais velho; reaproveitá-los
                     // depois de o pai se refazer derrubava o app (o `reuse_layouts` saía da faixa).
                     && element_state.quadro + 1 == window.quadro_vitral
+                    // Vitral (11/12/2026): e pintada naquele mesmo desenho, com os intervalos
+                    // dentro dele. Foram 21 quedas no PC do João (03 a 11/12/2026), todas no
+                    // `reuse_paint` ou no `reuse_layouts` com o início depois do fim do vetor.
+                    && element_state.pintado == element_state.quadro
+                    && window.vitral_faixas_valem(&element_state.prepaint_range, &element_state.paint_range)
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -598,6 +608,7 @@ fn prepaint_view(
                     Some(element),
                     ViewElementState {
                         quadro: window.quadro_vitral,
+                        pintado: 0,
                         accessed_entities,
                         de_dentro,
                         prepaint_range: prepaint_start..prepaint_end,
@@ -655,6 +666,7 @@ fn paint_view(
 
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
+                    element_state.pintado = window.quadro_vitral;
 
                     ((), element_state)
                 },

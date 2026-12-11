@@ -5,7 +5,12 @@ o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seçã
 
 ## 0.15.8
 
-Interfaces na conversa, um chat mais caprichado, e consertos.
+O Vitral não fecha mais sozinho, interfaces na conversa, um chat mais caprichado, e consertos.
+
+- **Não fecha mais sozinho.** O Vitral podia fechar de repente, cortando o turno dos agentes,
+  quando uma animação ficava escondida por um quadro (por exemplo, com o mouse em cima de um
+  chat que roda, na lista) e voltava no seguinte. A conta de reaproveitar o desenho usava
+  números de dois quadros atrás.
 
 - **Interfaces na conversa.** A IA pode mostrar uma interface de verdade no meio do chat: um
   resumo com lista e valores, um formulário com campos, escolhas, caixa de marcar, régua e data,

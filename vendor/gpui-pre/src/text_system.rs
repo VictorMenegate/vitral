@@ -654,6 +654,11 @@ impl WindowTextSystem {
         self.line_layout_cache.layout_index()
     }
 
+    /// Vitral (11/12/2026): ver `LineLayoutCache::vitral_faixa_vale`.
+    pub(crate) fn vitral_faixa_vale(&self, inicio: &LineLayoutIndex, fim: &LineLayoutIndex) -> bool {
+        self.line_layout_cache.vitral_faixa_vale(inicio, fim)
+    }
+
     pub(crate) fn reuse_layouts(&self, index: Range<LineLayoutIndex>) {
         self.line_layout_cache.reuse_layouts(index)
     }

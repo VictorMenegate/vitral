@@ -4038,6 +4038,31 @@ impl Window {
         }
     }
 
+    /// Vitral (11/12/2026): os intervalos que uma vista em cache vai reaproveitar cabem no desenho
+    /// anterior. Fora da faixa, quem chama refaz a vista em vez de reaproveitar (antes, o
+    /// `reuse_paint` fatiava além do fim e o app fechava).
+    pub(crate) fn vitral_faixas_valem(&self, prepaint: &Range<PrepaintStateIndex>, paint: &Range<PaintIndex>) -> bool {
+        fn cabe(inicio: usize, fim: usize, tamanho: usize) -> bool {
+            inicio <= fim && fim <= tamanho
+        }
+        let f = &self.rendered_frame;
+        let (p0, p1) = (&prepaint.start, &prepaint.end);
+        let (q0, q1) = (&paint.start, &paint.end);
+        cabe(p0.hitboxes_index, p1.hitboxes_index, f.hitboxes.len())
+            && cabe(p0.tooltips_index, p1.tooltips_index, f.tooltip_requests.len())
+            && cabe(p0.deferred_draws_index, p1.deferred_draws_index, f.deferred_draws.len())
+            && cabe(p0.dispatch_tree_index, p1.dispatch_tree_index, f.dispatch_tree.len())
+            && cabe(p0.accessed_element_states_index, p1.accessed_element_states_index, f.accessed_element_states.len())
+            && cabe(q0.scene_index, q1.scene_index, f.scene.len())
+            && cabe(q0.mouse_listeners_index, q1.mouse_listeners_index, f.mouse_listeners.len())
+            && cabe(q0.input_handlers_index, q1.input_handlers_index, f.input_handlers.len())
+            && cabe(q0.cursor_styles_index, q1.cursor_styles_index, f.cursor_styles.len())
+            && cabe(q0.accessed_element_states_index, q1.accessed_element_states_index, f.accessed_element_states.len())
+            && cabe(q0.tab_handle_index, q1.tab_handle_index, f.tab_stops.paint_index())
+            && self.text_system.vitral_faixa_vale(&p0.line_layout_index, &p1.line_layout_index)
+            && self.text_system.vitral_faixa_vale(&q0.line_layout_index, &q1.line_layout_index)
+    }
+
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]

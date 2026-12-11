@@ -520,6 +520,19 @@ impl LineLayoutCache {
         }
     }
 
+    /// Vitral (11/12/2026): a faixa cabe nas linhas do desenho anterior, que o `reuse_layouts`
+    /// fatia (uma queda na 0.15.3 foi aqui, com o início depois do fim).
+    pub(crate) fn vitral_faixa_vale(&self, inicio: &LineLayoutIndex, fim: &LineLayoutIndex) -> bool {
+        fn cabe(a: usize, b: usize, tamanho: usize) -> bool {
+            a <= b && b <= tamanho
+        }
+        let anterior = self.previous_frame.lock();
+        cabe(inicio.lines_index, fim.lines_index, anterior.used_lines.len())
+            && cabe(inicio.wrapped_lines_index, fim.wrapped_lines_index, anterior.used_wrapped_lines.len())
+            && cabe(inicio.lines_by_hash_index, fim.lines_by_hash_index, anterior.used_lines_by_hash.len())
+            && cabe(inicio.wrapped_lines_by_hash_index, fim.wrapped_lines_by_hash_index, anterior.used_wrapped_lines_by_hash.len())
+    }
+
     pub fn reuse_layouts(&self, range: Range<LineLayoutIndex>) {
         let font_generation = self.clear_if_font_generation_changed();
         if range.start.font_generation != font_generation
