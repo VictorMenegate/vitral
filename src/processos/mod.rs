@@ -33,6 +33,35 @@ mod windows;
 use windows as plataforma;
 
 pub use entrada::EntradaDeFundo;
+
+/// Encerra sem pressa um processo que já deu o que se queria dele: espera ele sair sozinho (até
+/// `prazo`; a entrada fechada é o que faz o `claude -p` sair), depois pede (SIGTERM, 5 s) e só então
+/// derruba (SIGKILL). Derrubar de cara podia pegar o Claude Code no meio da renovação do login: o
+/// servidor já tinha trocado o refresh token e o novo não chegava ao arquivo, e a conta amanhecia
+/// sem login (dono, 11/12/2026: "tem como não ter que todo dia entrar na conta de novo?").
+pub fn encerrar_com_calma(filho: &mut std::process::Child, escopo: &Escopo, prazo: std::time::Duration) {
+    let saiu = |filho: &mut std::process::Child, prazo: std::time::Duration| {
+        let comeco = std::time::Instant::now();
+        loop {
+            if !matches!(filho.try_wait(), Ok(None)) {
+                return true;
+            }
+            if comeco.elapsed() >= prazo {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    if saiu(filho, prazo) {
+        return;
+    }
+    escopo.parar();
+    if saiu(filho, std::time::Duration::from_secs(5)) {
+        return;
+    }
+    escopo.matar();
+    let _ = filho.wait();
+}
 pub use plataforma::{Escopo, abrir, codigo_de_saida, colher, comando, comando_leve, encerrar_todos, limpar_sobras};
 #[cfg(unix)]
 pub use unix::passar_canos;
@@ -130,5 +159,32 @@ mod testes {
             }
         }
         assert!(erros.is_empty(), "processo aberto fora de processos::novo_comando:\n{}", erros.join("\n"));
+    }
+
+    /// O que sai sozinho ao fechar a entrada sai inteiro, sem sinal nenhum: aqui ele grava um
+    /// arquivo depois de a entrada fechar, como o Claude Code grava o token renovado.
+    #[cfg(unix)]
+    #[test]
+    fn encerrar_com_calma_deixa_terminar_o_que_ja_ia_sair() {
+        use std::io::Write as _;
+        let pasta = std::env::temp_dir().join(format!("vitral-calma-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arquivo = pasta.join("gravado");
+        let mut comando = super::comando("sh", "teste");
+        comando.arg("-c").arg(format!("cat >/dev/null; sleep 0.4; echo ok > {}", arquivo.display())).stdin(std::process::Stdio::piped());
+        let (mut filho, escopo) = super::abrir(comando).unwrap();
+        let mut entrada = filho.stdin.take().unwrap();
+        let _ = writeln!(entrada, "oi");
+        drop(entrada);
+        super::encerrar_com_calma(&mut filho, &escopo, std::time::Duration::from_secs(5));
+        assert_eq!(std::fs::read_to_string(&arquivo).unwrap().trim(), "ok");
+        // O que não sai no prazo é derrubado.
+        let mut comando = super::comando("sh", "teste");
+        comando.arg("-c").arg("sleep 30");
+        let (mut filho, escopo) = super::abrir(comando).unwrap();
+        let comeco = std::time::Instant::now();
+        super::encerrar_com_calma(&mut filho, &escopo, std::time::Duration::from_millis(200));
+        assert!(comeco.elapsed() < std::time::Duration::from_secs(6), "{:?}", comeco.elapsed());
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 }

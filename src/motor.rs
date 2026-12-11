@@ -1490,7 +1490,8 @@ impl Motor {
             .filter(|p| {
                 p.id == id
                     || chat.is_some_and(|c| {
-                        pedidos_de_hook::passa_sem_perguntar(c, &p.ferramenta, &p.entrada, p.motivo_do_hook.is_some())
+                        // Só a regra nova cobre os outros pedidos: o modo não mudou com esta resposta.
+                        pedidos_de_hook::passa_sem_perguntar(c, "", &p.ferramenta, &p.entrada, p.motivo_do_hook.is_some())
                     })
             })
             .map(|p| p.id.clone())
@@ -5054,7 +5055,8 @@ impl Motor {
                 let motivo_do_hook = self.motivos_de_hook.tirar(&chat.id, ferramenta, std::time::Instant::now());
                 // "Permitir sempre" desta conversa: vale já no turno em andamento, menos para o
                 // que um hook mandou perguntar.
-                if pedidos_de_hook::passa_sem_perguntar(&chat, ferramenta, &a["input"], motivo_do_hook.is_some()) {
+                let modo = self.permissao_de(&chat);
+                if pedidos_de_hook::passa_sem_perguntar(&chat, &modo, ferramenta, &a["input"], motivo_do_hook.is_some()) {
                     let resposta = json!({"behavior": "allow", "updatedInput": a["input"]});
                     let _ = chamada.resposta.try_send(Resposta::ok(resposta.to_string()));
                     return;

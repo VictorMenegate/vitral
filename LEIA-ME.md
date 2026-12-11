@@ -341,6 +341,17 @@ componentes do GPUI Kit.
   e o turno é repetido em outra conta com login, com o aviso de qual (`Motor::login_perdido`). Sem
   outra, o aviso diz onde entrar de novo. A conta volta quando um turno nela dá certo ou quando a
   pessoa entra de novo (`adicionar_conta`).
+  **A conta que amanhecia sem login (11/12/2026, dono: "tem como não ter que todo dia entrar na
+  conta de novo?").** O token de acesso do Claude Code dura 8 horas; o primeiro `claude` aberto de
+  manhã numa conta o renova, e o servidor troca o refresh token na hora. As consultas rápidas do
+  Vitral (os modelos, os comandos da pasta, o esforço de uma conta: `claude::pedir_ao_claude`)
+  matavam o processo com SIGKILL logo depois da resposta; quando ele estava renovando, o token
+  novo nunca chegava ao `.credentials.json` e o velho já não valia. A pasta da conta "tecnologia"
+  tinha as sobras disso, às 7h52 de 25/11 e de 08/12: um `.credentials.json.tmp.*` com o token
+  novo que não foi renomeado e uma trava de renovação largada. Agora, com o login vencido ou a
+  menos de 2 minutos de vencer (`login_por_renovar`), a consulta espera o token novo chegar ao
+  arquivo (até 15 s), fecha a entrada e deixa o processo sair sozinho; só o que não sair em 15 s
+  leva SIGTERM e, 5 s depois, SIGKILL (`processos::encerrar_com_calma`).
 - **A mesma pergunta para os dois.** **Perguntar também ao Codex** (ou ao Claude), no "…" da caixa,
   manda a mensagem para o chat e para um chat novo do outro agente, na mesma pasta, aberto num
   painel ao lado (`Janela::enviar_aos_dois`, `Motor::abrir_raia`). O chat novo nasce em Planejar,
@@ -1384,6 +1395,15 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   entrada mais `answers`, um objeto com o **texto inteiro da pergunta** como chave e a resposta
   como valor: o rótulo da opção, os rótulos separados por ", " quando são várias, ou o texto
   livre (`motor::resposta_da_pergunta`, `Motor::responder_pergunta`; `pergunta::respostas_de`).
+  **Pedido de permissão no "Sem perguntar" (11/12/2026, dono: "por que fica pedindo permissão
+  mesmo no sem perguntar?").** Com a ferramenta de permissão em todos os modos, o Claude Code em
+  `bypassPermissions` ainda a chamava em dois casos que não eram de ninguém: o comando que um hook
+  reescreve sem decidir (a fila de checagem pesada do workspace põe `tsc`, `vitest` e `git push`
+  numa fila, e o comando reescrito, que começa com `__fila_pasta=`, vinha pedir permissão) e o
+  `rm -f "$pasta"/*` com variável, que ele confere por conta própria. No "Sem perguntar", esses
+  passam sozinhos (`pedidos_de_hook::passa_sem_perguntar`); o que um hook mandou perguntar (a trava
+  do workspace: deploy do hub e do worker no expediente, descartar alteração local), a pergunta
+  com opções e o plano continuam com você.
   O modelo recebe "Your questions have been answered: "pergunta"="resposta"…". Com o
   `updatedInput` sem `answers` (era o Permitir do cartão genérico) ele recebe "The user did not
   answer the questions."; só com as `answers`, sem as `questions`, o Claude Code recusa o

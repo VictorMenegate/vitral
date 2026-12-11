@@ -65,10 +65,22 @@ impl MotivosDeHook {
     }
 }
 
-/// O pedido passa sem perguntar: só o que uma regra de "Não perguntar de novo" da conversa cobre,
-/// e nunca o que um hook mandou perguntar.
-pub fn passa_sem_perguntar(chat: &Chat, ferramenta: &str, entrada: &Value, do_hook: bool) -> bool {
-    !do_hook && chat.permite(ferramenta, entrada)
+/// O pedido passa sem perguntar: o que uma regra de "Não perguntar de novo" da conversa cobre e,
+/// no modo "Sem perguntar", todo pedido que não é uma pergunta de verdade. Nunca o que um hook
+/// mandou perguntar (a trava do workspace: deploy no expediente, descartar trabalho dos outros).
+///
+/// No "Sem perguntar" o Claude Code ainda pedia permissão em dois casos que não eram de ninguém
+/// (dono, 11/12/2026: "por que fica pedindo permissão mesmo no sem perguntar?"): o comando que um
+/// hook reescreve sem decidir (a fila de checagem pesada do workspace põe o `tsc` e o `git push`
+/// numa fila, e o comando novo vinha pedir permissão) e o `rm -f "$pasta"/*` com variável, que ele
+/// confere por conta própria. A pergunta com opções (`AskUserQuestion`) e o plano continuam: são
+/// para você responder, não permissões.
+pub fn passa_sem_perguntar(chat: &Chat, modo: &str, ferramenta: &str, entrada: &Value, do_hook: bool) -> bool {
+    if do_hook {
+        return false;
+    }
+    let pergunta = matches!(ferramenta, "AskUserQuestion" | "ExitPlanMode");
+    chat.permite(ferramenta, entrada) || (modo == "bypassPermissions" && !pergunta)
 }
 
 #[cfg(test)]
@@ -133,11 +145,26 @@ mod testes {
         let mut chat = Chat::novo("c1".into(), "t", PathBuf::from("/p/loja"));
         chat.permitidas = vec!["bash:easypanel deploy central-worker".into(), "ferramenta:mcp__x__y".into()];
         let deploy = json!({ "command": "easypanel deploy central-worker" });
-        assert!(passa_sem_perguntar(&chat, "Bash", &deploy, false));
-        assert!(!passa_sem_perguntar(&chat, "Bash", &deploy, true));
-        assert!(passa_sem_perguntar(&chat, "mcp__x__y", &json!({}), false));
-        assert!(!passa_sem_perguntar(&chat, "mcp__x__y", &json!({}), true));
+        assert!(passa_sem_perguntar(&chat, "manual", "Bash", &deploy, false));
+        assert!(!passa_sem_perguntar(&chat, "manual", "Bash", &deploy, true));
+        assert!(passa_sem_perguntar(&chat, "manual", "mcp__x__y", &json!({}), false));
+        assert!(!passa_sem_perguntar(&chat, "manual", "mcp__x__y", &json!({}), true));
         // Sem regra, pergunta de qualquer jeito.
-        assert!(!passa_sem_perguntar(&chat, "Bash", &json!({ "command": "ls" }), false));
+        assert!(!passa_sem_perguntar(&chat, "manual", "Bash", &json!({ "command": "ls" }), false));
+    }
+
+    /// No "Sem perguntar", o pedido que não veio de hook passa (o comando reescrito pela fila, o
+    /// `rm` com variável); o do hook, a pergunta com opções e o plano continuam com você.
+    #[test]
+    fn sem_perguntar_so_pergunta_o_que_o_hook_mandou_e_as_perguntas() {
+        let chat = Chat::novo("c1".into(), "t", PathBuf::from("/p/loja"));
+        let fila = json!({ "command": "__fila_pasta=/run/x; npx tsc --noEmit" });
+        assert!(passa_sem_perguntar(&chat, "bypassPermissions", "Bash", &fila, false));
+        assert!(passa_sem_perguntar(&chat, "bypassPermissions", "Bash", &json!({ "command": "rm -f \"$d\"/*" }), false));
+        assert!(!passa_sem_perguntar(&chat, "bypassPermissions", "Bash", &json!({ "command": "easypanel app deploy central/central-worker" }), true));
+        assert!(!passa_sem_perguntar(&chat, "bypassPermissions", "AskUserQuestion", &json!({}), false));
+        assert!(!passa_sem_perguntar(&chat, "bypassPermissions", "ExitPlanMode", &json!({}), false));
+        // Nos outros modos, nada muda.
+        assert!(!passa_sem_perguntar(&chat, "acceptEdits", "Bash", &fila, false));
     }
 }

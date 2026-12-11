@@ -1303,12 +1303,38 @@ fn pedir_ao_claude(pasta: &Path, so_do_usuario: bool, segundo: Option<SegundoPed
         }
     });
     let resposta = if escrito { recebe.recv_timeout(PRAZO_DOS_MODELOS).ok() } else { None };
-    // A entrada fica aberta até aqui: fechada antes, o Claude Code sairia sem responder.
+    // Com o login vencido, este processo renova o token; ele fica aberto até o token novo chegar
+    // ao arquivo (até 15 s), para o fim não o pegar no meio da troca.
+    let conta = segundo.as_ref().and_then(|s| s.pasta_conta.map(Path::to_path_buf)).or_else(crate::importar::pasta_do_claude);
+    if let Some(conta) = conta.filter(|c| login_por_renovar(c, agora_em_ms())) {
+        let comeco = std::time::Instant::now();
+        while comeco.elapsed() < Duration::from_secs(15) && login_por_renovar(&conta, agora_em_ms()) && matches!(filho.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    // A entrada fica aberta até aqui: fechada antes, o Claude Code sairia sem responder. Fechada,
+    // ele sai sozinho; só o que não sair é derrubado (`encerrar_com_calma`).
     drop(entrada);
-    // O grupo inteiro, antes de colher: só o filho deixaria órfão o que ele abriu.
-    escopo.matar();
-    let _ = filho.wait();
+    processos::encerrar_com_calma(&mut filho, &escopo, Duration::from_secs(15));
     resposta
+}
+
+fn agora_em_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// O login guardado em `pasta` (a do Claude Code ou a de uma conta) vence em menos de 2 minutos ou
+/// já venceu: o próximo `claude` que abrir ali renova o token.
+fn login_por_renovar(pasta: &Path, agora_ms: i64) -> bool {
+    let Ok(texto) = std::fs::read_to_string(pasta.join(".credentials.json")) else {
+        return false;
+    };
+    let Ok(valor) = serde_json::from_str::<Value>(&texto) else {
+        return false;
+    };
+    let oauth = &valor["claudeAiOauth"];
+    let vence = oauth["expiresAt"].as_i64().or_else(|| oauth["expiresAt"].as_f64().map(|v| v as i64));
+    oauth["refreshToken"].as_str().is_some_and(|r| !r.is_empty()) && vence.is_some_and(|v| v < agora_ms + 120_000)
 }
 
 /// O que voltar os arquivos a antes de uma mensagem faz (ou fez): os arquivos e as linhas.
@@ -2763,6 +2789,28 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod testes {
+    #[test]
+    fn o_login_por_renovar_e_o_que_vence_em_menos_de_dois_minutos() {
+        let pasta = std::env::temp_dir().join(format!("vitral-login-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let gravar = |vence: i64, refresh: &str| {
+            std::fs::write(pasta.join(".credentials.json"), json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": refresh, "expiresAt": vence } }).to_string()).unwrap();
+        };
+        let agora = 1_800_000_000_000;
+        gravar(agora - 1, "r");
+        assert!(login_por_renovar(&pasta, agora));
+        gravar(agora + 60_000, "r");
+        assert!(login_por_renovar(&pasta, agora));
+        gravar(agora + 3_600_000, "r");
+        assert!(!login_por_renovar(&pasta, agora));
+        // Sem refresh token (a conta que saiu), não há o que renovar.
+        gravar(0, "");
+        assert!(!login_por_renovar(&pasta, agora));
+        std::fs::remove_file(pasta.join(".credentials.json")).unwrap();
+        assert!(!login_por_renovar(&pasta, agora));
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
     #[test]
     fn o_svg_se_ve_como_imagem_mas_nao_vai_como_anexo_de_imagem() {
         use std::path::Path;
