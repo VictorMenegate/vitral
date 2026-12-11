@@ -11,6 +11,14 @@ use serde_json::{Value, json};
 use smol::channel::{Sender, bounded};
 
 
+/// Quanto o agente espera por uma ferramenta do Vitral: 24 horas. Algumas esperam o usuário (a
+/// permissão, a pergunta, o login que o navegador pede), e o Claude Code desistia de qualquer
+/// ferramenta MCP por HTTP com 300 s sem resposta ("sent no response or progress for 300s"): a
+/// pergunta de um atendimento ao vivo morria se ninguém respondesse em 5 minutos (relato do PC do
+/// João, 10/12/2026). Vai no `timeout` do servidor no `--mcp-config` do Claude Code (o prazo
+/// ocioso e o total seguem esse número) e no `tool_timeout_sec` do Codex (o padrão dele é 60 s).
+pub const PRAZO_DAS_FERRAMENTAS_MS: u64 = 24 * 60 * 60 * 1000;
+
 pub struct Chamada {
     pub chat: String,
     pub ferramenta: String,

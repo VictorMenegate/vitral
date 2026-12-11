@@ -15,7 +15,7 @@ use std::{
         process::CommandExt as _,
     },
     process::Child,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, TryLockError, Weak},
     time::Duration,
 };
 
@@ -47,17 +47,23 @@ const DERRUBADO: u32 = 0xC000_013A;
 static JOBS: Mutex<Vec<Weak<Job>>> = Mutex::new(Vec::new());
 
 /// Um Job Object com `KILL_ON_JOB_CLOSE`: fechar o handle (no `Drop`) derruba o que está nele.
-struct Job(OwnedHandle);
+struct Job {
+    handle: OwnedHandle,
+    /// O job de um agente (`comando_de_agente`): numa queda, ver `soltar_na_queda`.
+    agente: bool,
+    /// O processo principal, para a queda derrubar só ele.
+    raiz: OnceLock<OwnedHandle>,
+}
 
 impl Job {
-    fn novo() -> io::Result<Job> {
+    fn novo(agente: bool) -> io::Result<Job> {
         // SAFETY: sem atributos nem nome; devolve um handle novo, ou nulo no erro.
         let bruto = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if bruto.is_null() {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: o handle acabou de ser criado e só está aqui.
-        let job = Job(unsafe { OwnedHandle::from_raw_handle(bruto as RawHandle) });
+        let job = Job { handle: unsafe { OwnedHandle::from_raw_handle(bruto as RawHandle) }, agente, raiz: OnceLock::new() };
         let mut limites = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limites.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         // SAFETY: a struct da classe pedida, com o tamanho dela, viva durante a chamada.
@@ -76,7 +82,7 @@ impl Job {
     }
 
     fn handle(&self) -> HANDLE {
-        self.0.as_raw_handle() as HANDLE
+        self.handle.as_raw_handle() as HANDLE
     }
 
     fn encerrar(&self) {
@@ -90,7 +96,7 @@ impl Job {
 /// Comando que roda `programa` num job novo. Quem chama acrescenta argumentos, ambiente e pastas
 /// normalmente e abre com `abrir`. O `tipo` só dá nome ao escopo no Linux.
 pub fn comando(programa: impl AsRef<OsStr>, _tipo: &str) -> Comando {
-    Comando { comando: novo_comando(programa) }
+    Comando { comando: novo_comando(programa), agente: false }
 }
 
 /// No Windows não há systemd: o leve é o mesmo `comando`, com o job.
@@ -102,9 +108,9 @@ pub fn comando_leve(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
 /// job (um job dentro de outro que não deixa), o processo roda sem ele e parar derruba só ele. O
 /// `Command` sai daqui junto: as pontas de pipe que ele guardava (a saída da verificação) fecham.
 pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
-    let Comando { mut comando } = comando;
+    let Comando { mut comando, agente } = comando;
     comando.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    let job = Job::novo();
+    let job = Job::novo(agente);
     let mut filho = comando.spawn()?;
     let preparado = (|| {
         let processo = filho.as_handle().try_clone_to_owned()?;
@@ -114,7 +120,12 @@ pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
             if entrou { Ok(job) } else { Err(io::Error::last_os_error()) }
         });
         let job = match no_job {
-            Ok(job) => Some(Arc::new(job)),
+            Ok(job) => {
+                if let Ok(raiz) = filho.as_handle().try_clone_to_owned() {
+                    let _ = job.raiz.set(raiz);
+                }
+                Some(Arc::new(job))
+            }
             Err(erro) => {
                 eprintln!("vitral: o processo roda fora de um job ({erro}); parar não derruba o que ele abrir");
                 None
@@ -320,8 +331,42 @@ pub fn encerrar_todos() {
     }
 }
 
-/// Nada a fazer: o job de um Vitral que caiu se encerrou junto com ele.
-pub fn limpar_sobras() {}
+/// Nada a fazer: o job de um Vitral que caiu se encerrou junto com ele (o de um agente, sem o
+/// agente, seguiu com o que ele abriu: ver `soltar_na_queda`).
+pub fn limpar_sobras(_depois_de_queda: bool) {}
+
+/// Numa queda do Vitral (o pânico da thread da janela): o agente de cada job de agente sai, e o
+/// que ele abriu continua. Tira antes o `KILL_ON_JOB_CLOSE`: o Vitral morrendo fecha os handles dos
+/// jobs, e a árvore inteira caía junto (relato do PC do João, 11/12/2026: o Chrome de um
+/// atendimento ao vivo fechou nas duas quedas). O agente sai porque, sem o Vitral, ninguém lê o que
+/// ele escreve, e a próxima abertura retoma o turno dele. Sem esperar o cadeado: quem caiu pode
+/// estar com ele.
+pub fn soltar_na_queda() {
+    let jobs = match JOBS.try_lock() {
+        Ok(jobs) => jobs,
+        Err(TryLockError::Poisoned(envenenado)) => envenenado.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    for job in jobs.iter().filter_map(Weak::upgrade).filter(|job| job.agente) {
+        let limites = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: a struct da classe pedida, zerada (sem limite nenhum), viva durante a chamada; o
+        // handle do job vive enquanto o `Arc` existe.
+        unsafe {
+            SetInformationJobObject(
+                job.handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const limites).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+        }
+        if let Some(raiz) = job.raiz.get() {
+            // SAFETY: o handle do processo principal vive enquanto o job existe.
+            unsafe {
+                TerminateProcess(raiz.as_raw_handle() as HANDLE, DERRUBADO);
+            }
+        }
+    }
+}
 
 /// Nos testes: o processo some em até 6 s.
 #[cfg(test)]

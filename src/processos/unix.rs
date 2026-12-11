@@ -21,6 +21,8 @@ use super::{Comando, novo_comando};
 /// escopos (aí vale o grupo de processos).
 static SYSTEMD: OnceLock<Option<Vec<String>>> = OnceLock::new();
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
+/// Os processos de agente abertos (`comando_de_agente`), para a queda derrubar só eles.
+static AGENTES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 fn systemd() -> Option<&'static Vec<String>> {
     SYSTEMD
@@ -126,7 +128,7 @@ fn montar(programa: impl AsRef<OsStr>, tipo: &str, systemd: Option<&Vec<String>>
             Ok(())
         });
     }
-    Comando { comando, unidade: unidade.map(|(_, nome)| nome) }
+    Comando { comando, unidade: unidade.map(|(_, nome)| nome), agente: false }
 }
 
 /// Passa ao processo dois canos nos descritores 3 (o que ele lê) e 4 (o que ele escreve): é como
@@ -152,8 +154,13 @@ pub fn passar_canos(comando: &mut Comando, leitura: std::os::fd::OwnedFd, escrit
 /// Abre o processo de `comando` e o escopo dele. O `Command` sai daqui junto: as pontas de pipe que
 /// ele guardava (a saída da verificação) fecham.
 pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
-    let Comando { mut comando, unidade } = comando;
+    let Comando { mut comando, unidade, agente } = comando;
     let filho = comando.spawn()?;
+    if agente {
+        let mut agentes = AGENTES.lock().unwrap_or_else(|e| e.into_inner());
+        agentes.retain(|pid| e_filho_meu(*pid));
+        agentes.push(filho.id());
+    }
     let escopo = Escopo::novo(unidade, filho.id());
     Ok((filho, escopo))
 }
@@ -294,7 +301,41 @@ pub fn encerrar_todos() {
 }
 
 /// Para os escopos que um Vitral que caiu deixou rodando. Roda uma vez, ao abrir.
-pub fn limpar_sobras() {
+/// Numa queda do Vitral (o pânico da thread da janela): cada agente aberto sai com SIGKILL, sem
+/// limpar o que abriu, e o que ele abriu fica no escopo dele (o PDEATHSIG daria SIGTERM, e o agente
+/// derrubaria os processos de fundo dele). A próxima abertura não para esses escopos
+/// (`limpar_sobras`) e retoma o turno. Sem esperar o cadeado: quem caiu pode estar com ele.
+pub fn soltar_na_queda() {
+    let agentes = match AGENTES.try_lock() {
+        Ok(agentes) => agentes,
+        Err(std::sync::TryLockError::Poisoned(envenenado)) => envenenado.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    soltar(&agentes);
+}
+
+/// Derruba só os processos `pids` (os que ainda são filhos deste), com SIGKILL: o que eles abriram
+/// fica.
+fn soltar(pids: &[u32]) {
+    for pid in pids.iter().copied().filter(|pid| e_filho_meu(*pid)) {
+        // SAFETY: só sinal para um filho deste processo, ainda não colhido (o número é dele).
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+}
+
+/// O processo `pid` é filho deste (o número não foi reaproveitado por outro).
+fn e_filho_meu(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        // Depois do nome (entre parênteses, pode ter espaço): o estado e o pai.
+        stat.rsplit_once(')').and_then(|(_, resto)| resto.split_whitespace().nth(1)).and_then(|pai| pai.parse::<u32>().ok()) == Some(std::process::id())
+    })
+}
+
+/// O que um Vitral que acabou deixou rodando. `depois_de_queda`: a última abertura caiu, e os
+/// escopos dos agentes dela ficam (o que eles abriram continua; ver `soltar_na_queda`).
+pub fn limpar_sobras(depois_de_queda: bool) {
     if systemd().is_none() {
         return;
     }
@@ -310,6 +351,7 @@ pub fn limpar_sobras() {
         .lines()
         .filter_map(|l| l.split_whitespace().next())
         .filter(|unidade| pid_da_unidade(unidade).is_some_and(|pid| !vitral_vivo(pid)))
+        .filter(|unidade| !(depois_de_queda && tipo_da_unidade(unidade).is_some_and(|tipo| tipo.starts_with(super::PREFIXO_DE_AGENTE))))
         .collect();
     if !sobras.is_empty() {
         parar_unidades(&sobras);
@@ -318,6 +360,15 @@ pub fn limpar_sobras() {
 
 /// O pid do Vitral no nome `vitral-<pid>-<tipo>-<n>.scope`; None para qualquer outro nome.
 fn pid_da_unidade(unidade: &str) -> Option<u32> {
+    partes_da_unidade(unidade).map(|(pid, _)| pid)
+}
+
+/// O tipo no nome `vitral-<pid>-<tipo>-<n>.scope` ("claude", "agenteclaude", "navegador").
+fn tipo_da_unidade(unidade: &str) -> Option<&str> {
+    partes_da_unidade(unidade).map(|(_, tipo)| tipo)
+}
+
+fn partes_da_unidade(unidade: &str) -> Option<(u32, &str)> {
     let resto = unidade.strip_prefix("vitral-")?.strip_suffix(".scope")?;
     let partes: Vec<&str> = resto.split('-').collect();
     let [pid, tipo, numero] = partes[..] else {
@@ -325,7 +376,7 @@ fn pid_da_unidade(unidade: &str) -> Option<u32> {
     };
     numero.parse::<u64>().ok()?;
     (!tipo.is_empty() && tipo.chars().all(|c| c.is_ascii_lowercase())).then_some(())?;
-    pid.parse().ok()
+    Some((pid.parse().ok()?, tipo))
 }
 
 fn vitral_vivo(pid: u32) -> bool {
@@ -380,6 +431,7 @@ mod testes {
         assert_eq!(pid_da_unidade("vitral-1234.slice"), None);
         assert_eq!(pid_da_unidade("vitral-teste-claude-1.scope"), None);
         assert_eq!(pid_da_unidade("vitral-1-a-b-2.scope"), None);
+        assert_eq!(tipo_da_unidade("vitral-1234-agenteclaude-7.scope"), Some("agenteclaude"));
     }
 
     #[test]
@@ -460,6 +512,35 @@ mod testes {
         assert!(status.is_none(), "devia estourar o prazo");
         assert!(inicio.elapsed() < Duration::from_secs(4));
         assert!(morre_logo(neto), "o neto continuou rodando");
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    /// Na queda, o agente sai e o que ele abriu fica: aqui um `sleep` de fundo, como o navegador
+    /// de um atendimento.
+    #[test]
+    fn na_queda_o_agente_sai_e_o_que_ele_abriu_fica() {
+        let pasta = std::env::temp_dir().join(format!("vitral-soltar-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arquivo = pasta.join("neto");
+        let mut comando = super::super::comando_de_agente("sh", "teste");
+        comando.arg("-c").arg(format!("sleep 30 & echo $! > {}; wait", arquivo.display()));
+        let (mut filho, escopo) = abrir(comando).unwrap();
+        let limite = Instant::now() + Duration::from_secs(5);
+        let neto = loop {
+            if let Some(pid) = std::fs::read_to_string(&arquivo).ok().and_then(|t| t.trim().parse::<i32>().ok()) {
+                break pid;
+            }
+            assert!(Instant::now() < limite, "o neto não nasceu");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        soltar(&[filho.id()]);
+        let _ = filho.wait();
+        // SAFETY: sinal 0 só pergunta se o processo existe.
+        assert_eq!(unsafe { libc::kill(neto, 0) }, 0, "o neto morreu junto com o agente");
+        escopo.matar();
+        unsafe {
+            libc::kill(neto, libc::SIGKILL);
+        }
         let _ = std::fs::remove_dir_all(&pasta);
     }
 }

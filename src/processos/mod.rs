@@ -62,7 +62,21 @@ pub fn encerrar_com_calma(filho: &mut std::process::Child, escopo: &Escopo, praz
     escopo.matar();
     let _ = filho.wait();
 }
-pub use plataforma::{Escopo, abrir, codigo_de_saida, colher, comando, comando_leve, encerrar_todos, limpar_sobras};
+pub use plataforma::{Escopo, abrir, codigo_de_saida, colher, comando, comando_leve, encerrar_todos, limpar_sobras, soltar_na_queda};
+
+/// Como [`comando`], para o processo de um agente num turno (o claude, o codex, os ACP). Numa queda
+/// do Vitral ([`soltar_na_queda`]) só ele sai, e o que ele abriu continua: o navegador de um
+/// atendimento ao vivo, um servidor (relato do PC do João, 11/12/2026: o Chrome de um atendimento
+/// com a Amazon fechava junto com o Vitral). No Linux, o escopo dele leva "agente" no nome, e a
+/// abertura depois de uma queda não o derruba (`limpar_sobras`).
+pub fn comando_de_agente(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
+    let mut comando = plataforma::comando(programa, &format!("{PREFIXO_DE_AGENTE}{tipo}"));
+    comando.agente = true;
+    comando
+}
+
+/// O começo do tipo do escopo de um agente (`vitral-<pid>-agenteclaude-<n>.scope`).
+const PREFIXO_DE_AGENTE: &str = "agente";
 #[cfg(unix)]
 pub use unix::passar_canos;
 
@@ -70,6 +84,8 @@ pub use unix::passar_canos;
 /// dentro (pelo `DerefMut`), como num `Command` comum. Só o `abrir` põe para rodar.
 pub struct Comando {
     comando: Command,
+    /// O processo de um agente (`comando_de_agente`): numa queda, só ele sai.
+    agente: bool,
     /// O escopo do systemd onde ele vai rodar (None: o grupo de processos próprio).
     #[cfg(unix)]
     unidade: Option<String>,

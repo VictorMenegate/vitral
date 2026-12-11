@@ -174,7 +174,12 @@ pub fn argumentos(opcoes: &Opcoes, imagens: &[PathBuf]) -> Vec<String> {
     if !opcoes.url_mcp.is_empty() {
         args.extend([
             "-c".into(),
-            format!("mcp_servers.vitral={{url={},default_tools_approval_mode=\"approve\"}}", json!(opcoes.url_mcp)),
+            // O prazo de cada ferramenta (o do Codex é 60 s): ver `mcp::PRAZO_DAS_FERRAMENTAS_MS`.
+            format!(
+                "mcp_servers.vitral={{url={},default_tools_approval_mode=\"approve\",tool_timeout_sec={}.0}}",
+                json!(opcoes.url_mcp),
+                crate::mcp::PRAZO_DAS_FERRAMENTAS_MS / 1000
+            ),
         ]);
     }
     if let Some((endereco, _)) = opcoes.mcp_da_equipe.as_deref().and_then(crate::memoria_equipe::conexao_do_arquivo) {
@@ -528,7 +533,7 @@ mod testes {
         let sem = argumentos(&opcoes(false, "manual"), &[]);
         assert!(!sem.iter().any(|a| a.starts_with("mcp_servers.vitral")), "sem endereço, sem servidor");
         let com = Opcoes { url_mcp: "http://127.0.0.1:9/mcp/c1/t".into(), ..opcoes(false, "manual") };
-        let esperado = "mcp_servers.vitral={url=\"http://127.0.0.1:9/mcp/c1/t\",default_tools_approval_mode=\"approve\"}";
+        let esperado = "mcp_servers.vitral={url=\"http://127.0.0.1:9/mcp/c1/t\",default_tools_approval_mode=\"approve\",tool_timeout_sec=86400.0}";
         assert!(argumentos(&com, &[]).iter().any(|a| a == esperado));
         // O app-server do turno recebe o mesmo `-c`.
         assert!(argumentos_servidor(&com).iter().any(|a| a == esperado));

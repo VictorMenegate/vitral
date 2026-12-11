@@ -138,9 +138,13 @@ jobs:
         shell: bash
         run: cargo test --locked --release
 
+      # No Windows sem o strip: o linker gera o vitral.pdb (só os nomes das funções, sem as linhas),
+      # que vai no pacote ao lado do vitral.exe. Sem ele, o rastro do queda.log saía todo como
+      # "<unknown>" (relato do PC do João, 11/12/2026). O .exe sai do mesmo tamanho.
       - name: Compilar
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CARGO_PROFILE_RELEASE_STRIP=none; fi
           cargo build --locked --release -p vitral
           if [ "$RUNNER_OS" = Windows ]; then cargo build --locked --release -p vitral-lancador; fi
 
@@ -182,6 +186,9 @@ jobs:
           $pasta = "dist\$nome"
           New-Item -ItemType Directory -Force $pasta | Out-Null
           Copy-Item target\release\vitral.exe, target\release\vitral-lancador.exe, LEIA-ME.md, NOVIDADES.md, LICENSE $pasta
+          # Os nomes das funções para o rastro do queda.log (ver o passo Compilar).
+          if (-not (Test-Path target\release\vitral.pdb)) { throw "o vitral.pdb não saiu da compilação" }
+          Copy-Item target\release\vitral.pdb $pasta
           Copy-Item assets\fontes\OFL.txt (Join-Path $pasta 'OFL-fontes.txt')
           # O mesmo teste que o atualizador faz antes de trocar de versão: abre sem janela e responde
           # (o vitral.exe do release é de janela, sem console, e mesmo assim escreve na saída).
@@ -194,6 +201,9 @@ jobs:
             if ($v.$chave -cne $esperado[$chave]) { throw "--versao --json respondeu $json" }
           }
           if (-not ($v.formato_dados -is [long] -or $v.formato_dados -is [int])) { throw "--versao --json respondeu $json" }
+          # O rastro de uma queda sai com os nomes das funções (o vitral.pdb ao lado do .exe).
+          $rastro = (& "$pasta\vitral.exe" --rastro | Out-String)
+          if ($rastro -notmatch '(?m)^\s*\d+: (\S+::)?rastro\s*$') { throw "o rastro saiu sem os nomes das funções: $rastro" }
           # O portátil: os arquivos na raiz do zip, com as barras normais nos nomes.
           Compress-Archive -Path "$pasta\*" -DestinationPath "dist\$nome.zip" -CompressionLevel Optimal
           Add-Type -AssemblyName System.IO.Compression.FileSystem

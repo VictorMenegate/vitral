@@ -63,6 +63,12 @@ fn main() {
     if let Some(codigo) = atualizacao::sem_janela(&argumentos) {
         std::process::exit(codigo);
     }
+    // `vitral --rastro` escreve o rastro de agora, como o queda.log o gravaria: o release do Windows
+    // confere com ele que os nomes das funções saem (o vitral.pdb ao lado do .exe).
+    if argumentos.iter().any(|a| a == "--rastro") {
+        print!("{}", queda::rastro());
+        return;
+    }
     // `vitral --vitrine` mostra os componentes da linguagem visual, sem dados e sem motor.
     if argumentos.iter().any(|a| a == "--vitrine") {
         if let Ok(dados) = dados::Dados::padrao() {
@@ -150,7 +156,9 @@ fn main() {
     }
 
     // O que um Vitral que caiu deixou rodando; de quebra, já descobre se o systemd abre escopos.
-    std::thread::spawn(processos::limpar_sobras);
+    // Depois de uma queda, os escopos dos agentes ficam: o que eles abriram continua.
+    let depois_de_queda = queda_anterior.as_ref().is_some_and(|q| q.derrubou);
+    std::thread::spawn(move || processos::limpar_sobras(depois_de_queda));
 
     gpui_kit::application()
         .with_assets(tema::Icones)
@@ -189,7 +197,11 @@ fn main() {
                 if let Some(relatorio) = &relatorio {
                     m.migracao_concluida(relatorio, cx);
                 }
-                m.avisos_ao_abrir.extend(queda_anterior);
+                m.avisos_ao_abrir.extend(queda_anterior.as_ref().map(|q| q.aviso.clone()));
+                // Os turnos que a queda cortou continuam sozinhos (relato do PC do João, 11/12/2026).
+                if depois_de_queda {
+                    m.retomar_depois_da_queda(cx);
+                }
                 m.importar_na_abertura(primeiro_uso, cx);
                 m.pedir_abertura(abertura, cx);
             });

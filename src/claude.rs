@@ -544,7 +544,7 @@ impl Processo {
         let agente = opcoes.agente;
         let comando = if agente == crate::modelo::Agente::Codex {
             crate::contas_codex::conferir_ligacoes();
-            let mut comando = processos::comando(crate::agente_codex::binario(), "codex");
+            let mut comando = processos::comando_de_agente(crate::agente_codex::binario(), "codex");
             comando.current_dir(&opcoes.cwd).args(crate::agente_codex::argumentos_servidor(opcoes));
             for (chave, valor) in &opcoes.ambiente_codex {
                 comando.env(chave, valor);
@@ -554,17 +554,17 @@ impl Processo {
             }
             comando
         } else if agente == crate::modelo::Agente::Gemini {
-            let mut comando = processos::comando(crate::agente_gemini::binario(), "gemini");
+            let mut comando = processos::comando_de_agente(crate::agente_gemini::binario(), "gemini");
             comando.current_dir(&opcoes.cwd).args(crate::agente_gemini::argumentos(opcoes));
             comando
         } else if let Some(perfil) = crate::agente_acp::perfil(agente) {
             // Os agentes ACP novos (`agente_acp`): o servidor ACP de cada um, pelo perfil.
-            let mut comando = processos::comando(perfil.binario(), perfil.programa);
+            let mut comando = processos::comando_de_agente(perfil.binario(), perfil.programa);
             comando.current_dir(&opcoes.cwd).args(perfil.argumentos(opcoes));
             comando
         } else {
             crate::contas::conferir_ligacoes();
-            let mut comando = processos::comando(binario_claude(), "claude");
+            let mut comando = processos::comando_de_agente(binario_claude(), "claude");
             comando.current_dir(&opcoes.cwd).args(argumentos(opcoes));
             if let Some(pasta) = &opcoes.pasta_conta {
                 comando.env("CLAUDE_CONFIG_DIR", pasta);
@@ -919,7 +919,7 @@ impl Drop for Processo {
 /// Os argumentos do `claude` para um turno (sem o binário).
 fn argumentos(opcoes: &Opcoes) -> Vec<String> {
     let mcp = json!({
-        "mcpServers": { "vitral": { "type": "http", "url": opcoes.url_mcp } }
+        "mcpServers": { "vitral": { "type": "http", "url": opcoes.url_mcp, "timeout": crate::mcp::PRAZO_DAS_FERRAMENTAS_MS } }
     })
     .to_string();
     let mut args: Vec<String> = [
@@ -2970,6 +2970,9 @@ mod testes {
         assert_eq!(valor_de(&args, "--resume"), Some("s1"));
         assert_eq!(valor_de(&args, "--model"), Some("opus"));
         assert_eq!(valor_de(&args, "--permission-prompt-tool"), Some("mcp__vitral__permissao"));
+        // A pergunta espera o usuário: sem o `timeout`, o Claude Code desistia dela em 300 s.
+        let mcp: Value = serde_json::from_str(valor_de(&args, "--mcp-config").unwrap()).unwrap();
+        assert_eq!(mcp["mcpServers"]["vitral"]["timeout"], json!(86_400_000));
         assert_eq!(valor_de(&args, "--disallowedTools"), Some("Edit(//a/**)"));
         assert!(!args.iter().any(|a| a == "--effort" || a == "--strict-mcp-config"));
         // Sem outras bloqueadas, o Workflow vai sozinho.

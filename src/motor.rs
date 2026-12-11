@@ -2414,6 +2414,33 @@ impl Motor {
         let Some(motivo) = self.parada(chat_id) else {
             return;
         };
+        self.continuar(chat_id, format!("O turno anterior parou antes de terminar ({motivo}). Continue de onde parou."), cx);
+        self.salvar();
+        cx.notify();
+    }
+
+    /// Depois de uma queda do Vitral (a thread da janela caiu): os chats que ela cortou no meio do
+    /// turno continuam sozinhos, com o aviso de conferir antes de repetir (relato do PC do João,
+    /// 11/12/2026: o turno cortado esperava alguém clicar em Continuar). O turno cortado que já era
+    /// a continuação de outra queda para e espera você: duas quedas no mesmo turno não viram laço.
+    pub fn retomar_depois_da_queda(&mut self, cx: &mut Context<Self>) {
+        let cortados: Vec<String> = self
+            .chats
+            .iter()
+            .filter(|c| self.parada(&c.id).is_some() && !continuava_da_queda(&c.itens))
+            .map(|c| c.id.clone())
+            .collect();
+        for chat in &cortados {
+            self.continuar(chat, texto_de_continuar_da_queda(), cx);
+        }
+        if !cortados.is_empty() {
+            self.salvar();
+            cx.notify();
+        }
+    }
+
+    /// Entrega a fila (o que esperava ainda não tinha entrado) ou a mensagem `texto` do Vitral.
+    fn continuar(&mut self, chat_id: &str, texto: String, cx: &mut Context<Self>) {
         let Some(chat) = self.chat_gravado(chat_id).cloned() else {
             return;
         };
@@ -2422,13 +2449,8 @@ impl Motor {
             self.entregar_fila(chat_id, cx);
         } else {
             // Vai junto com o que estiver na fila (relatórios, respostas).
-            let texto = format!(
-                "O turno anterior parou antes de terminar ({motivo}). Continue de onde parou."
-            );
             self.entregar(chat_id, Some("Vitral".into()), texto, cx);
         }
-        self.salvar();
-        cx.notify();
     }
 
     /// O último turno para a repetição automática (a conta chegou ao limite e o turno continua na
@@ -5993,6 +6015,28 @@ fn candidata_a_arquivar(c: &Chat, limite: u64) -> bool {
 }
 
 /// O chat já recebeu alguma mensagem (do usuário ou entregue pelo Vitral).
+/// O começo da mensagem com que um chat cortado por uma queda continua sozinho.
+const CONTINUA_DA_QUEDA: &str = "O Vitral fechou por um erro dele no meio do seu turno e abriu de novo.";
+
+fn texto_de_continuar_da_queda() -> String {
+    format!(
+        "{CONTINUA_DA_QUEDA} Continue de onde parou. Antes de repetir uma ação, confira se ela já foi feita: o resultado da última chamada pode não ter chegado a você. O que você abriu (um navegador, um servidor) pode ter continuado aberto."
+    )
+}
+
+/// A última mensagem do chat (sua, ou entregue a ele) é a continuação de uma queda.
+fn continuava_da_queda(itens: &[Item]) -> bool {
+    itens
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            Item::Usuario { .. } => Some(false),
+            Item::Entrega { de, texto, .. } => Some(de == "Vitral" && texto.starts_with(CONTINUA_DA_QUEDA)),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
 fn recebeu_mensagem(chat: &Chat) -> bool {
     chat.itens
         .iter()
@@ -7023,6 +7067,21 @@ impl gpui_kit::EventEmitter<TextoChegando> for Motor {}
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// O chat cortado no meio da continuação de uma queda não continua de novo sozinho.
+    #[test]
+    fn a_continuacao_da_queda_nao_vira_laco() {
+        let entrega = |de: &str, texto: String| Item::Entrega { de: de.into(), texto, em: 0 };
+        let usuario = Item::Usuario { texto: "oi".into(), anexos: Vec::new(), ultrathink: false, ultracode: false, em: 0, marca: None };
+        let resposta = Item::Assistente { texto: "certo".into(), em: 0 };
+        assert!(!continuava_da_queda(&[]));
+        assert!(!continuava_da_queda(&[usuario.clone(), resposta.clone()]));
+        assert!(continuava_da_queda(&[usuario.clone(), entrega("Vitral", texto_de_continuar_da_queda()), resposta.clone()]));
+        // Uma mensagem sua depois dela: o turno cortado é o novo.
+        assert!(!continuava_da_queda(&[entrega("Vitral", texto_de_continuar_da_queda()), usuario, resposta]));
+        assert!(!continuava_da_queda(&[entrega("outro chat", texto_de_continuar_da_queda())]));
+        assert!(!texto_de_continuar_da_queda().contains('—'));
+    }
 
     #[test]
     fn o_titulo_sai_sem_as_marcas_de_markdown() {

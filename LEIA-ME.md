@@ -3496,6 +3496,29 @@ entrada do Claude Code (nos dois sistemas) e o Parar de verdade é o Job Object,
 computador não suspende sozinho com um chat trabalhando (o `SetThreadExecutionState`, no lugar do
 `systemd-inhibit`) e a dica do relógio mostra a memória do chat.
 
+**Quando o Vitral cai** (relato do PC do João, 11/12/2026: 21 quedas, o Chrome de um atendimento
+ao vivo com a Amazon fechando junto, a pergunta expirando em 5 minutos e o `queda.log` sem nomes):
+- **O que os agentes abriram fica.** O pânico da thread da janela (`queda::instalar`) chama
+  `processos::soltar_na_queda`: no Windows, o job de cada agente (`processos::comando_de_agente`)
+  perde o `KILL_ON_JOB_CLOSE` e só o processo do agente sai; no Linux, o agente sai com SIGKILL (o
+  PDEATHSIG daria SIGTERM, e ele derrubaria os processos de fundo dele) e a abertura seguinte não
+  para os escopos `vitral-<pid>-agente…` (`limpar_sobras`). O agente sai porque, sem o Vitral,
+  ninguém lê o que ele escreve. O que ele abriu pelo MCP (o Chrome do chrome-devtools) pode sair
+  com o servidor MCP dele; o que abriu por conta própria (um servidor, um navegador de fundo) fica.
+- **O turno cortado continua sozinho.** A marca da queda (`queda.nova`) diz `janela` quando foi a
+  thread da janela, e a abertura seguinte chama `Motor::retomar_depois_da_queda`: cada chat cortado
+  recebe a mensagem do Vitral ("O Vitral fechou por um erro dele no meio do seu turno…", com o
+  aviso de conferir antes de repetir uma ação). O turno cortado que já era essa continuação para e
+  espera você: duas quedas no mesmo turno não viram laço. A queda de uma thread de fundo não
+  derruba o Vitral e não retoma nada.
+- **A pergunta não expira.** O Claude Code desiste de uma ferramenta MCP por HTTP com 300 s sem
+  resposta, e a pergunta de um atendimento morria se ninguém respondesse. O servidor do Vitral vai
+  com `"timeout": 86400000` no `--mcp-config` (o prazo ocioso e o total seguem esse número) e com
+  `tool_timeout_sec=86400.0` no Codex, cujo padrão é 60 s (`mcp::PRAZO_DAS_FERRAMENTAS_MS`).
+- **O rastro tem nomes.** O release do Windows compila sem o `strip` e leva o `vitral.pdb` (só os
+  nomes das funções) ao lado do `vitral.exe`; o `release.yml` confere com `vitral.exe --rastro`
+  que o rastro sai com o nome de `queda::rastro`.
+
 Para instalar no Windows, o `vitral-<versão>-windows-x86_64-instalador.exe` do release: só para o
 usuário, sem administrador (sem certificado de assinatura, o SmartScreen avisa na primeira vez: Mais
 informações › Executar assim mesmo). Ele põe o Vitral em `%LOCALAPPDATA%\Programs\Vitral` e o atalho
