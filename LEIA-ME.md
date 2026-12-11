@@ -3515,9 +3515,11 @@ ao vivo com a Amazon fechando junto, a pergunta expirando em 5 minutos e o `qued
   resposta, e a pergunta de um atendimento morria se ninguém respondesse. O servidor do Vitral vai
   com `"timeout": 86400000` no `--mcp-config` (o prazo ocioso e o total seguem esse número) e com
   `tool_timeout_sec=86400.0` no Codex, cujo padrão é 60 s (`mcp::PRAZO_DAS_FERRAMENTAS_MS`).
-- **O rastro tem nomes.** O release do Windows compila sem o `strip` e leva o `vitral.pdb` (só os
-  nomes das funções) ao lado do `vitral.exe`; o `release.yml` confere com `vitral.exe --rastro`
-  que o rastro sai com o nome de `queda::rastro`.
+- **O rastro tem nomes.** O release do Windows compila sem o `strip` e leva o `vitral.pdb` (os
+  nomes das funções; as do std vêm até com arquivo e linha) ao lado do `vitral.exe`; o
+  `release.yml` confere com `vitral.exe --rastro` que o rastro sai com o `vitral::main`. Um nome
+  pode sair trocado: o linker junta funções idênticas (no ensaio, o `queda::rastro` saiu como
+  `mcp::responder`). Conferido num ensaio do Release em 11/12/2026.
 
 Para instalar no Windows, o `vitral-<versão>-windows-x86_64-instalador.exe` do release: só para o
 usuário, sem administrador (sem certificado de assinatura, o SmartScreen avisa na primeira vez: Mais

@@ -92,6 +92,12 @@ jobs:
       VERSAO: ${{ needs.versao.outputs.versao }}
       TAG: ${{ needs.versao.outputs.tag }}
       VITRAL_COMMIT: ${{ needs.versao.outputs.commit }}
+      # No Windows sem o strip: o linker gera o vitral.pdb (só os nomes das funções), que vai no
+      # pacote ao lado do vitral.exe. Sem ele, o rastro do queda.log saía todo como "<unknown>"
+      # (relato do PC do João, 11/12/2026). No job inteiro, e não só no Compilar: o strip muda o
+      # perfil, e os testes e a compilação deixariam de dividir o que compilaram (12 minutos a mais
+      # no ensaio de 11/12). No Linux, o mesmo `true` do Cargo.toml.
+      CARGO_PROFILE_RELEASE_STRIP: ${{ matrix.plataforma == 'windows-x86_64' && 'none' || 'symbols' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -138,13 +144,9 @@ jobs:
         shell: bash
         run: cargo test --locked --release
 
-      # No Windows sem o strip: o linker gera o vitral.pdb (só os nomes das funções, sem as linhas),
-      # que vai no pacote ao lado do vitral.exe. Sem ele, o rastro do queda.log saía todo como
-      # "<unknown>" (relato do PC do João, 11/12/2026). O .exe sai do mesmo tamanho.
       - name: Compilar
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then export CARGO_PROFILE_RELEASE_STRIP=none; fi
           cargo build --locked --release -p vitral
           if [ "$RUNNER_OS" = Windows ]; then cargo build --locked --release -p vitral-lancador; fi
 
@@ -201,9 +203,11 @@ jobs:
             if ($v.$chave -cne $esperado[$chave]) { throw "--versao --json respondeu $json" }
           }
           if (-not ($v.formato_dados -is [long] -or $v.formato_dados -is [int])) { throw "--versao --json respondeu $json" }
-          # O rastro de uma queda sai com os nomes das funções (o vitral.pdb ao lado do .exe).
+          # O rastro de uma queda sai com os nomes das funções (o vitral.pdb ao lado do .exe). Procura
+          # o `vitral::main`, e não o `queda::rastro`: o linker junta funções idênticas (no ensaio de
+          # 11/12, o rastro saiu com o nome de `mcp::responder`).
           $rastro = (& "$pasta\vitral.exe" --rastro | Out-String)
-          if ($rastro -notmatch '(?m)^\s*\d+: (\S+::)?rastro\s*$') { throw "o rastro saiu sem os nomes das funções: $rastro" }
+          if ($rastro -notmatch '(?m)^\s*\d+: vitral::main\s*$') { throw "o rastro saiu sem os nomes das funções: $rastro" }
           # O portátil: os arquivos na raiz do zip, com as barras normais nos nomes.
           Compress-Archive -Path "$pasta\*" -DestinationPath "dist\$nome.zip" -CompressionLevel Optimal
           Add-Type -AssemblyName System.IO.Compression.FileSystem

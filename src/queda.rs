@@ -77,8 +77,8 @@ fn registrar(info: &std::panic::PanicHookInfo) {
 /// O conteúdo da marca quando a queda foi da thread da janela.
 const DERRUBOU: &str = "janela";
 
-/// O rastro de agora, como vai no registro. Fora de linha: o release do Windows procura o nome
-/// desta função no que `vitral --rastro` escreve.
+/// O rastro de agora, como vai no registro. O release do Windows confere com `vitral --rastro` que
+/// ele sai com nomes (o `vitral::main`).
 #[inline(never)]
 pub fn rastro() -> String {
     std::backtrace::Backtrace::force_capture().to_string()
