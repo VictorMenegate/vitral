@@ -1015,8 +1015,11 @@ componentes do GPUI Kit.
     dígitos de largura igual (`tema::TABULAR`), a 4 do rótulo (na mono, "8 ,3 s");
   - a pílula de ir ao fim com o fundo elevado e um fio: no preto do flutuante, em cima de um
     bloco de código, só a seta aparecia;
-  - a seta de abrir o balão a partir de 210 letras na coluna larga (eram 170: uma mensagem de 201
-    que cabia em duas linhas ganhava a seta sem esconder nada);
+  - a seta de abrir o balão só quando a mensagem passa de duas linhas na tela, medidas na largura
+    do texto do balão (`linhas_na_tela`, com a largura da coluna do último desenho em
+    `Contexto::largura`). Contar letras errava para os dois lados: 201 letras estreitas cabiam em
+    duas linhas e ganhavam a seta; 180 largas ("WWW ") tomavam três e saíam inteiras (revisão do
+    Codex). Antes do primeiro desenho vale a conta de letras (170 na larga, 100 na estreita);
   - os arquivos editados do turno recolhido na coluna do texto do título;
   - na A2UI, o campo de texto e o de data na altura do botão (32) e no preto da caixa, e os chips
     em 28 (eram 30, 26 e 32, e o campo quase sumia no cartão).

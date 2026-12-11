@@ -118,6 +118,20 @@ fn folga_do_balao(nivel: LarguraPainel) -> f32 {
     if minima(nivel) { 10. } else { 11. }
 }
 
+/// Quantas linhas o texto ocupa na largura dada, na letra do balão (Inter 14): as quebras dele e
+/// as que a largura faz. O GPUI guarda o resultado de um quadro para o outro.
+fn linhas_na_tela(texto: &str, largura: Pixels, window: &Window) -> usize {
+    if largura <= px(0.) {
+        return usize::MAX;
+    }
+    let corrida = TextRun { len: texto.len(), font: font(crate::tema::FONTE_UI), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+    window
+        .text_system()
+        .shape_text(SharedString::from(texto.to_string()), r(14.).to_pixels(window.rem_size()), &[corrida], Some(largura), None)
+        .map(|linhas| linhas.iter().map(|l| l.wrap_boundaries().len() + 1).sum())
+        .unwrap_or(usize::MAX)
+}
+
 /// Fundos da linha que sai e da que entra num trecho de código.
 pub(super) fn fundo_sai() -> Hsla {
     rgba(0xf8717114).into()
@@ -467,6 +481,7 @@ impl Janela {
         let nivel = self.paineis[ix].medida.nivel;
         let mut contexto = Contexto::novo(motor, chat, nivel, painel_id, &self.paineis[ix].busca.indice, &rolagem);
         contexto.entrada = (self.paineis[ix].base_animacao, self.paineis[ix].vistos);
+        contexto.largura = self.paineis[ix].alturas.borrow().largura().map(|l| l - linear::ROLAGEM_LADO.to_pixels(window.rem_size()) * 2.);
         let agora = crate::modelo::agora();
         // Conversas antigas guardaram as buscas de ferramenta; não interessam. No modo foco as
         // ferramentas ficam, recolhidas na linha do turno (`turnos_do_foco`).
@@ -524,6 +539,7 @@ impl Janela {
             busca: &sem_busca,
             rolagem: &rolagem,
             entrada: (usize::MAX, usize::MAX),
+            largura: contexto.largura,
         };
         // Daqui até a montagem, a Janela só é lida: os blocos guardam como se montar.
         let (eu, ctx) = (&*self, &contexto);
@@ -1494,13 +1510,18 @@ impl Janela {
     ) -> AnyElement {
         let grupo = SharedString::from(format!("msg-{chave}"));
         // Fechada em duas linhas, a mensagem abre e fecha com um clique (dono, 17/11/2026: "no
-        // máximo duas linhas e ter que clicar pra aparecer o resto"). Mais de duas linhas no texto
-        // ou mais caracteres do que cabem em duas na coluna (uns 170 na larga, 100 na estreita).
-        let linhas = texto.lines().count();
-        // 210 na larga (era 170): uma mensagem de 201 letras que cabia em duas linhas ganhava a
-        // seta de abrir sem esconder nada (segunda revisão, 11/12/2026).
-        let cabem = if larga(contexto.nivel) { 210 } else { 100 };
-        let longo = linhas > 2 || texto.chars().count() > cabem;
+        // máximo duas linhas e ter que clicar pra aparecer o resto"). Mais de duas linhas na tela,
+        // medidas na largura do texto do balão (a coluna sem a folga dos lados e sem os 16 da
+        // seta). Contar letras errava para os dois lados: 201 letras estreitas cabiam em duas
+        // linhas e ganhavam a seta; 180 largas ("WWW ") tomavam três e saíam inteiras (segunda
+        // revisão e revisão do Codex, 11/12/2026). Antes do primeiro desenho, sem a largura, vale
+        // a conta de letras de antes (170 na larga, 100 na estreita).
+        let folga_px = r(folga_do_balao(contexto.nivel)).to_pixels(window.rem_size()) * 2. + esp::E16.to_pixels(window.rem_size());
+        let longo = texto.lines().count() > 2
+            || match contexto.largura {
+                Some(coluna) => linhas_na_tela(texto, coluna - folga_px, window) > 2,
+                None => texto.chars().count() > if larga(contexto.nivel) { 170 } else { 100 },
+            };
         let chave_tudo = format!("{chave}:tudo");
         let tudo = self.expandidos.contains(&chave_tudo);
         let corpo = match comando_de_barra(texto).filter(|_| anexos.is_empty()) {
@@ -3110,6 +3131,9 @@ struct Contexto<'a> {
     /// `Painel.base_animacao` e `Painel.vistos` deste desenho: de onde as chamadas que chegam numa
     /// trilha já à vista entram com fade (`entrada_da_chamada`). No histórico, nada entra.
     entrada: (usize, usize),
+    /// A largura do texto da coluna no último desenho (a lista sem os 18 de cada lado), onde o
+    /// balão mede quantas linhas a sua mensagem ocupa. `None` antes do primeiro.
+    largura: Option<Pixels>,
 }
 
 impl<'a> Contexto<'a> {
@@ -3132,6 +3156,7 @@ impl<'a> Contexto<'a> {
             busca,
             rolagem,
             entrada: (usize::MAX, usize::MAX),
+            largura: None,
         }
     }
 

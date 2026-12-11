@@ -170,6 +170,11 @@ pub(in crate::ui) struct Alturas {
 }
 
 impl Alturas {
+    /// A largura da lista no último desenho (com a folga dos lados), se já foi medida.
+    pub(in crate::ui) fn largura(&self) -> Option<Pixels> {
+        self.largura
+    }
+
     /// Começa um desenho: outra conversa, outro tamanho de letra ou outro modo esquecem tudo.
     pub(in crate::ui) fn comecar(&mut self, assinatura: Assinatura) {
         self.quadro += 1;
