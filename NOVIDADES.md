@@ -3,6 +3,26 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.8
+
+Interfaces na conversa, um chat mais caprichado, e consertos.
+
+- **Interfaces na conversa.** A IA pode mostrar uma interface de verdade no meio do chat: um
+  resumo com lista e valores, um formulário com campos, escolhas, caixa de marcar, régua e data,
+  e botões. O que você preenche e clica volta para ela como mensagem. Segue o padrão aberto
+  A2UI.
+- **Chat mais caprichado.** O nome de quem responde aparece embaixo da sua mensagem, as palavras
+  do texto que chega acendem aos poucos e o turno pronto recolhe com suavidade. Com a trilha
+  aberta, o título diz só "Trabalhando" e quantos passos, e a chamada que roda fica em destaque.
+  O código no meio do texto ficou mais legível, e a bolinha do que roda não passa mais por cima
+  da mensagem presa no alto.
+- **Relógios certos.** O tempo de quem roda anda na lista junto com a conversa, e o "Pensando
+  por" não salta mais.
+- **Sua mensagem.** A seta de abrir só aparece quando a mensagem passa de duas linhas na tela.
+- **Consertos.** As miniaturas de prints altos não vazam mais da moldura. A conta do Claude não
+  amanhece mais sem login, e o Sem perguntar não pede permissão para o que ninguém precisa
+  aprovar.
+
 ## 0.15.7
 
 O navegador das IAs mais útil, e consertos.
