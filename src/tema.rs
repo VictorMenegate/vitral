@@ -511,6 +511,13 @@ pub fn gradiente_do_pe_do_cartao() -> Background {
     linear_gradient(180., linear_color_stop(cartao.opacity(0.), 0.), linear_color_stop(cartao, 1.))
 }
 
+/// Logo abaixo da mensagem presa no alto da conversa: da cor do cartão (com a transparência dele)
+/// ao transparente, para o texto recortado sumir aos poucos.
+pub fn gradiente_sob_a_presa() -> Background {
+    let cartao = Cores::cartao();
+    linear_gradient(180., linear_color_stop(cartao, 0.), linear_color_stop(cartao.opacity(0.), 1.))
+}
+
 /// O pé do cartão em curva: do transparente ao opaco em trechos que seguem a curva suave
 /// (3t² − 2t³), que começa e termina sem quina. O degradê reto de 200 px deixava uma linha onde
 /// acabava e o cartão ficava cheio (dono, 24/11/2026: "deixa mais difuso pra não ficar essa

@@ -144,6 +144,10 @@ pub struct Painel {
     pub empurrao_da_presa: Pixels,
     /// A altura da faixa presa no último quadro em que ela apareceu (medida no desenho dela).
     pub altura_da_presa: std::rc::Rc<std::cell::Cell<Pixels>>,
+    /// Quanto do alto da conversa a faixa presa cobre no quadro de agora (0 sem faixa): os anéis
+    /// da conversa (a bolinha do "Pensando") são recortados por ele, senão passavam por cima da
+    /// faixa (dono, 11/12/2026: "a bolinha piscando quando tá em cima atravessa a mensagem").
+    pub recorte_da_presa: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// De qual chat a tela "O que vamos fazer?" já entrou neste painel, e quando. As linhas dela
     /// entram uma depois da outra só nessa primeira vez: a entrada toca "uma vez por montagem", e
     /// a lista que sai ou volta (o modo foco, o Ctrl+B) remonta as conversas, o que fazia a tela
@@ -607,6 +611,7 @@ impl Janela {
             presa_vista: false,
             empurrao_da_presa: px(0.),
             altura_da_presa: Default::default(),
+            recorte_da_presa: Default::default(),
             inicial_em: Default::default(),
             alturas: Default::default(),
         };

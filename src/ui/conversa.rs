@@ -643,7 +643,13 @@ impl Janela {
                         move |limites: Bounds<Pixels>, _: &mut Window, _: &mut App| area.set(limites)
                     })
                     .child(mensagens)
-                    .child(div().absolute().inset_0().child(anel))
+                    // Os anéis recortados embaixo da faixa presa, como a conversa.
+                    .child(div().absolute().inset_0().child(super::vista_mensagens::recortada_no_alto(div().size_full().child(anel), {
+                        // Mais 10 que a faixa: a linha que passa pelo esmaecido logo abaixo dela perde
+                        // o ponto junto com o texto, e não fica só ele aceso.
+                        let recorte = self.paineis[ix].recorte_da_presa.clone();
+                        move || if recorte.get() > px(0.) { recorte.get() + px(10.) } else { px(0.) }
+                    })))
                     // O texto deste painel só entra numa seleção começada nele (`aplicar_escopo_do_clique`).
                     .text_selection_scope(self.paineis[ix].escopo_selecao)
                     .into_any_element()
@@ -1174,6 +1180,9 @@ impl Janela {
         // quadro anterior e a largura natural de cada aba, que não depende da decisão.
         let fundo: Vec<&Chat> = painel.abas.iter().filter(|id| **id != chat.id).filter_map(|id| motor.chat(id)).collect();
         let quatro = largura_do_rotulo(window, "Abcd…");
+        // A aba à vista guarda umas 12 letras antes de as de fundo perderem o título: com quatro,
+        // a que você está lendo virava "Consul…" (revisão de design do chat, 11/12/2026).
+        let doze = largura_do_rotulo(window, "Abcdefghijkl…");
         let titulo_a_vista = largura_do_rotulo(window, &chat.titulo);
         let resto_a_vista = tam(window, ABA_SEM_TITULO + if self.paineis.len() > 1 && self.lista { NUMERO_NA_ABA } else { 0. });
         // O título inteiro de cada aba, até 260: acima disso, as reticências (a à vista e as de
@@ -1181,7 +1190,7 @@ impl Janela {
         let teto_natural = tam(window, 260.);
         let natural_a_vista = (resto_a_vista + titulo_a_vista).min(teto_natural);
         // O mínimo da aba à vista: o símbolo, o número, o lugar do × e o começo do título.
-        let minima_a_vista = (resto_a_vista + titulo_a_vista.min(quatro)).min(natural_a_vista);
+        let minima_a_vista = (resto_a_vista + titulo_a_vista.min(doze)).min(natural_a_vista);
         let (naturais, minimos): (Vec<f32>, Vec<f32>) = fundo
             .iter()
             .map(|c| {
@@ -1251,7 +1260,7 @@ impl Janela {
                 let arrasto = ArrastoChat { chat: id.clone(), titulo: outro.titulo.clone().into(), de_painel: Some(painel_id) };
                 let mut aba = Aba::new(SharedString::from(format!("aba-{painel_id}-{id}")), outro.titulo.clone())
                     // As outras abas do painel são peças lisas, só com o contorno.
-                    .tom(TomAba::Inativa)
+                    .tom(TomAba::Normal)
                     // Sem ícone (dono, 18/11/2026: "tira os ícones daqui também"): o estado do chat
                     // vai no contorno da aba.
                     .borda(sinal_do_chat(motor, outro), format!("borda-aba-{painel_id}-{id}"))

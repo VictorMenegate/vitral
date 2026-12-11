@@ -292,9 +292,13 @@ fn espaco_antes(anterior: Option<Bloco>, atual: Bloco) -> Rems {
         // Embaixo do seu balão já vem a linha das ações (02/12/2026), que faz o vão.
         (Balao, Dia) => esp::ENTRE_TURNOS,
         (Balao, _) => r(0.),
-        // Linear (25/11/2026): 10 entre as falas (o dia, o seu balão e a resposta) e 7 dentro
-        // da resposta, os vãos do protótipo.
-        (_, Dia) | (Dia, _) | (_, Balao) => esp::ENTRE_TURNOS,
+        // Antes do seu balão, 14 (32 com a linha de ações da resposta de cima): a pergunta nova
+        // começa um bloco, e com os mesmos 10 de um parágrafo ela parecia continuação (revisão de
+        // design do chat, 11/12/2026).
+        (_, Balao) => r(14.),
+        // Linear (25/11/2026): 10 entre as falas (o dia e a resposta) e 7 dentro da resposta, os
+        // vãos do protótipo.
+        (_, Dia) | (Dia, _) => esp::ENTRE_TURNOS,
         (Log, Log) => r(0.),
         _ => esp::NO_TURNO,
     }
@@ -733,13 +737,20 @@ impl Janela {
             // entrada não se repete quando ele pousa.
             let indice = chat.itens.len();
             let id = SharedString::from(format!("{}:{indice}", chat.id));
+            // Na cor da resposta pronta (ao terminar, o texto não muda de tom), e sem a marcação que
+            // ainda não fechou no fim ("`" ou "**" sem par), que aparecia crua até o par chegar
+            // (revisão de design do chat, 11/12/2026). Os caminhos viram link só no texto pronto:
+            // ligá-los a cada pedaço custa processador.
             blocos.push(Planejado::pronto(
                 Bloco::Texto,
                 Some(indice),
                 div()
                     .corpo()
-                    .text_color(Cores::texto())
-                    .child(markdown(id, parcial.to_string(), cx))
+                    .text_color(Cores::texto_da_fala())
+                    // As palavras novas acendem aos poucos (280 ms cada, uma depois da outra), em vez
+                    // de pular na tela aos pedaços (dono, 11/12/2026: "melhora as animações do chat e o
+                    // jeito que aparece as coisas"). Com o movimento reduzido, entram de uma vez.
+                    .child(markdown(id, sem_marcacao_aberta(parcial), cx).stream_fade(true))
                     .into_any_element(),
             ));
         }
@@ -1142,6 +1153,11 @@ impl Janela {
                             window.refresh();
                         }
                     })
+                    // Logo abaixo da faixa, a conversa esmaece em 16 até a cor do cartão: o recorte
+                    // a seco deixava pedaços de letra soltos (revisão de design do chat, 11/12/2026).
+                    // Na cor do cartão com a transparência dele, não a sombra escura que o dono
+                    // tirou em 18/11/2026.
+                    .child(div().absolute().left_0().right_0().bottom(-esp::E16).h(esp::E16).bg(crate::tema::gradiente_sob_a_presa()))
                     .child(
                     div().map(coluna_de_leitura).child(
                         // O mesmo desenho do balão da conversa: a cor cheia, o canto, a folga e a
@@ -1170,7 +1186,12 @@ impl Janela {
             });
         // Com a faixa presa à vista, a conversa some embaixo dela (ver `recortada_no_alto`).
         let recorte = presa.is_some().then(|| (self.paineis[ix].altura_da_presa.clone(), empurrao));
-        let alto_do_recorte = move || recorte.as_ref().map_or(px(0.), |(altura, empurrao)| super::vista_mensagens::alto_do_recorte(altura.get(), *empurrao));
+        let recorte_da_presa = self.paineis[ix].recorte_da_presa.clone();
+        let alto_do_recorte = move || {
+            let alto = recorte.as_ref().map_or(px(0.), |(altura, empurrao)| super::vista_mensagens::alto_do_recorte(altura.get(), *empurrao));
+            recorte_da_presa.set(alto);
+            alto
+        };
         div()
             .key_context(CONTEXTO_DA_CONVERSA)
             .relative()
@@ -1418,7 +1439,12 @@ impl Janela {
                 let marca = marca
                     .as_deref()
                     .filter(|m| contexto.chat.agente == crate::modelo::Agente::Claude && crate::modelo::turno_do_codex(m).is_none());
-                (Bloco::Balao, self.balao_usuario(contexto, &chave, texto, anexos, reforco, item.em(), realce, editavel, marca, window, cx))
+                let quem = quem_responde(&contexto.chat.itens, indice, contexto.chat.agente, contexto.rodando);
+                // O nome entra com o fade quando a resposta começa (a última mensagem, com o turno
+                // rodando); nas antigas, ele já está lá.
+                let ultima = !contexto.chat.itens[indice + 1..].iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. }));
+                let quem = quem.map(|agente| (agente, contexto.rodando && ultima));
+                (Bloco::Balao, self.balao_usuario(contexto, &chave, texto, anexos, reforco, item.em(), realce, editavel, marca, quem, window, cx))
             }
             Item::Assistente { texto, .. } => {
                 (Bloco::Texto, self.texto_assistente(contexto, indice, &chave, texto, item.em(), window, cx))
@@ -1462,6 +1488,7 @@ impl Janela {
         realce: Realce,
         editavel: bool,
         marca: Option<&str>,
+        quem: Option<(crate::modelo::Agente, bool)>,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1621,13 +1648,24 @@ impl Janela {
         // pula) e as ações aparecem com o ponteiro na mensagem.
         let sob_o_ponteiro = self.fala_com_a_barra(&grupo);
         let esta = grupo.clone();
+        // À esquerda da mesma linha, quem responde (o glifo e o nome do agente): a resposta ganha um
+        // começo sem gastar altura, porque a linha já estava reservada (revisão de design do chat,
+        // 11/12/2026). Com a marca da vez logo depois (a dupla), ela já diz.
+        let quem_responde = quem.map(|(agente, agora)| {
+            let nome = h_flex()
+                .gap(esp::E6)
+                .child(Marca::do_agente(agente).glifo(16.))
+                .child(div().text_size(r(13.)).line_height(r(18.)).font_semibold().text_color(Cores::texto()).child(agente.nome()));
+            movimento::entrada(SharedString::from(format!("quem-{chave}")), agora, De::Parado, nome)
+        });
         let linha_de_acoes = h_flex()
             .flex_none()
             .h(r(ALTURA_DAS_ACOES_DO_BALAO))
             .mt(esp::E2)
             .w_full()
-            .justify_end()
+            .justify_between()
             .pr(r(folga_do_balao(contexto.nivel) - 4.))
+            .child(div().children(quem_responde))
             .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-do-balao", De::Parado)));
         v_flex()
             .id(grupo.clone())
@@ -2132,6 +2170,9 @@ fn estilo_das_mensagens(vista: TextView, cx: &App) -> TextView {
                 .text_color(Cores::texto()),
         )
         .selectable(true)
+        // O código no meio do texto em 12,5, com folga e canto: no tamanho da prosa, com o fundo
+        // colado na letra, ele pesava mais que o texto (revisão de design do chat, 11/12/2026).
+        .inline_code_style(StyleRefinement::default().text_size(r(12.5)).px(esp::E4).rounded(raio::CONTROLE))
         .code_block_actions(move |bloco, _, _| {
             let dica = match bloco.lang().filter(|l| !l.is_empty()) {
                 Some(l) => crate::tr!("Copiar código {linguagem}", linguagem = l),
@@ -2141,7 +2182,18 @@ fn estilo_das_mensagens(vista: TextView, cx: &App) -> TextView {
             // (o fundo que o kit põe em volta dele é translúcido, e a letra aparecia através). A
             // tampa vai até 2 da borda do bloco e sobra 6 à esquerda, para não ficar um pedaço de
             // letra de cada lado do ícone.
-            div().bg(Cores::preto()).px(esp::E6).mr(r(-6.)).child(BotaoCopiar::new("copiar", bloco.code()).dica(dica))
+            // A linguagem ao lado do Copiar, pequena e apagada, sem faixa nem fio: o bloco diz o que
+            // é sem virar janela (revisão de design do chat, 11/12/2026).
+            let linguagem = bloco.lang().filter(|l| !l.is_empty()).map(|l| div().etiqueta().text_color(Cores::apagado()).child(l.to_string()));
+            h_flex()
+                .items_center()
+                .gap(esp::E8)
+                .bg(Cores::preto())
+                .pl(esp::E8)
+                .pr(esp::E6)
+                .mr(r(-6.))
+                .children(linguagem)
+                .child(BotaoCopiar::new("copiar", bloco.code()).dica(dica))
         })
         // O Copiar de cada tabela (rodada do Paseo, item 4), com o desenho do Copiar do código. O
         // kit põe o que este gancho devolve numa fileira logo abaixo da tabela, e não por cima
@@ -2403,7 +2455,9 @@ fn estilo_com_titulos(cx: &App, titulos: [f32; 3]) -> TextViewStyle {
     // letra da conversa entra aqui (o resto do texto a recebe pelo rem, em `na_letra_da_conversa`).
     let rem = cx.theme().font_size * crate::tema::fator_da_conversa();
     TextViewStyle::default()
-        .paragraph_gap(linear::ENTRE_FALAS)
+        // 8 entre parágrafos, menos que os 10 entre as falas: o parágrafo continua a fala
+        // (revisão de design do chat, 11/12/2026; o protótipo tinha 8).
+        .paragraph_gap(r(8.))
         .heading_font_size(move |nivel, _| {
             rem * match nivel {
                 1 => titulos[0] / 15.,
@@ -2541,6 +2595,49 @@ pub(super) fn separadores_de_data(horas: &[u64], agora: u64) -> Vec<(usize, Stri
         }
     }
     saida
+}
+
+/// O texto que ainda chega, sem a marcação aberta no fim: o "**" e o "`" sem par saem (o código em
+/// bloco aberto fica: ele já se desenha como bloco).
+fn sem_marcacao_aberta(texto: &str) -> String {
+    let mut saida = texto.to_string();
+    if saida.matches("```").count() % 2 == 1 {
+        return saida;
+    }
+    if saida.matches("**").count() % 2 == 1
+        && let Some(i) = saida.rfind("**")
+    {
+        saida.replace_range(i..i + 2, "");
+    }
+    let crases = saida.replace("```", "").matches('`').count();
+    if crases % 2 == 1
+        && let Some(i) = saida.rfind('`')
+    {
+        saida.replace_range(i..i + 1, "");
+    }
+    saida
+}
+
+/// Quem responde à mensagem `indice` do usuário: o agente da última vez marcada antes dela (numa
+/// dupla) ou o do chat. `None` quando a marca da vez vem logo depois (ela já diz) ou quando nada
+/// responde ainda (nem o turno roda).
+fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, rodando: bool) -> Option<crate::modelo::Agente> {
+    let depois = itens.get(indice + 1..).unwrap_or_default();
+    if matches!(depois.first(), Some(Item::Vez { .. })) {
+        return None;
+    }
+    let respondeu = depois
+        .iter()
+        .take_while(|i| !matches!(i, Item::Usuario { .. } | Item::Entrega { .. }))
+        .any(|i| matches!(i, Item::Assistente { .. } | Item::Ferramenta { .. } | Item::Raciocinio { .. }));
+    let ultima = !depois.iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. }));
+    if !respondeu && !(rodando && ultima) {
+        return None;
+    }
+    Some(itens[..indice].iter().rev().find_map(|i| match i {
+        Item::Vez { agente, .. } => Some(*agente),
+        _ => None,
+    }).unwrap_or(do_chat))
 }
 
 /// Num chat com o Claude e o Codex juntos, quem trabalha daqui em diante: a marca na coluna de 16
@@ -3572,7 +3669,9 @@ pub(super) fn resumo_do_turno(itens: &[Item], turno: TurnoRecolhivel) -> String 
     partes.extend(super::checagens::checagens_do_turno(trecho).iter().map(super::checagens::Checagem::texto));
     let nomes = editados_nas_chamadas(trecho);
     if !nomes.is_empty() {
-        partes.push(editou(&nomes));
+        // Só a conta: os nomes estão na lista logo embaixo da linha (revisão de design do chat,
+        // 11/12/2026; antes o resumo repetia os dois primeiros).
+        partes.push(crate::tr!("editou {contagem}", contagem = contagem(nomes.len(), &crate::tr!("arquivo"), &crate::tr!("arquivos"))).to_string());
     } else {
         let lidos = trecho.iter().filter(|i| matches!(i, Item::Ferramenta { nome, .. } if nome == "Read")).count();
         if lidos > 0 {
@@ -3897,7 +3996,13 @@ impl Janela {
             Some(acao) => h_flex().w_full().gap(esp::E8).child(div().flex_1().min_w_0().child(linha)).child(acao).into_any_element(),
             None => linha.into_any_element(),
         };
-        v_flex().w_full().child(linha).children(editados).children(fileira).into_any_element()
+        // O turno que acabou de terminar recolhe com o fade: a trilha some e a linha entra, em vez de
+        // a troca ser seca (dono, 11/12/2026: "melhora as animações do chat e o jeito que aparece as
+        // coisas"). Só nos 2 s depois da resposta; rolar até um turno antigo não anima nada.
+        let resposta_em = contexto.chat.itens.get(turno.resposta).map_or(0, Item::em);
+        let acabou_agora = !turno.ao_vivo && resposta_em > 0 && crate::modelo::agora().saturating_sub(resposta_em) <= 2;
+        movimento::entrada(SharedString::from(format!("recolhe-{chave}")), acabou_agora, De::Parado, v_flex().w_full().child(linha).children(editados).children(fileira))
+            .into_any_element()
     }
 
     /// Os arquivos editados nas chamadas escondidas de um recolhido (o turno ou o grupo), uma linha
@@ -3914,9 +4019,15 @@ impl Janela {
             return None;
         }
         let sobra = lista.len().saturating_sub(EDITADOS_NO_RECOLHIDO);
+        // Recuados embaixo da linha do turno, com o fio da trilha: são filhos dela, e não falas
+        // soltas na coluna do texto (revisão de design do chat, 11/12/2026).
         Some(
             v_flex()
                 .w_full()
+                .pl(RECUO_DO_LOG)
+                .ml(esp::E6)
+                .border_l_1()
+                .border_color(Cores::linha())
                 .children(
                     lista
                         .iter()
@@ -3984,9 +4095,14 @@ impl Janela {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
-                    // Mono solto na cor do código, como o detalhe das chamadas (sem o chip).
+                    // Mono solto na cor do código, como o detalhe das chamadas (sem o chip). Embaixo do
+                    // "Trabalhou…" (sem verbo), tênue: o filho não brilha mais que a linha do turno.
                     .font_family(FONTE_MONO)
-                    .text_color(if existe { Cores::codigo() } else { Cores::apagado() })
+                    .text_color(match (existe, verbo.is_some()) {
+                        (false, _) => Cores::apagado(),
+                        (true, true) => Cores::codigo(),
+                        (true, false) => Cores::tenue(),
+                    })
                     .child(nome),
             )
             .when(editado.entram + editado.saem > 0, |s| {
@@ -5188,7 +5304,10 @@ impl Janela {
                         .min_w_0()
                         .gap(esp::E8)
                         .child(AnelGirando::new(12.).cor(Cores::destaque_texto()).vivo(format!("estado-{painel_id}")))
-                        .when(!no_fim, |s| {
+                        // Com o texto chegando, a conversa no fim não diz que o agente escreve
+                        // (o "Pensando" sai dela): a linha diz "Escrevendo…" (revisão de design
+                        // do chat, 11/12/2026).
+                        .when(!no_fim || escrevendo, |s| {
                             s.child(
                                 // Passada mais lenta: a 12 quadros por segundo, o brilho anda em
                                 // passos menores.
@@ -6916,14 +7035,40 @@ mod testes {
     }
 
     #[test]
+    fn o_texto_que_chega_sai_sem_a_marcacao_aberta() {
+        use super::sem_marcacao_aberta;
+        assert_eq!(sem_marcacao_aberta("veja `produtos/views."), "veja produtos/views.");
+        assert_eq!(sem_marcacao_aberta("isto é **impor"), "isto é impor");
+        assert_eq!(sem_marcacao_aberta("pronto: `a` e **b**"), "pronto: `a` e **b**");
+        // O bloco de código aberto fica como está: ele já se desenha como bloco.
+        assert_eq!(sem_marcacao_aberta("```rust\nlet `x"), "```rust\nlet `x");
+    }
+
+    #[test]
+    fn quem_responde_e_o_agente_da_vez() {
+        use super::quem_responde;
+        use crate::modelo::Agente;
+        let itens = vec![usuario("faz"), assistente("feito"), usuario("e isto?")];
+        assert_eq!(quem_responde(&itens, 0, Agente::Claude, false), Some(Agente::Claude));
+        // A última, sem resposta: só com o turno rodando.
+        assert_eq!(quem_responde(&itens, 2, Agente::Claude, false), None);
+        assert_eq!(quem_responde(&itens, 2, Agente::Claude, true), Some(Agente::Claude));
+        // Numa dupla, a marca da vez logo depois já diz; antes dela, vale a vez de antes.
+        let dupla = vec![Item::Vez { agente: Agente::Codex, em: 0 }, usuario("faz"), assistente("ok"), usuario("e?"), Item::Vez { agente: Agente::Claude, em: 0 }, assistente("sim")];
+        assert_eq!(quem_responde(&dupla, 1, Agente::Claude, false), Some(Agente::Codex));
+        assert_eq!(quem_responde(&dupla, 3, Agente::Claude, false), None);
+    }
+
+    #[test]
     fn espaco_entre_os_blocos_da_conversa() {
         use Bloco::*;
         let px = |e: Option<Bloco>, a: Bloco| espaco_antes(e, a).0 * 15.;
         let perto = |v: f32, esperado: f32| (v - esperado).abs() < 1e-3;
         assert!(perto(px(None, Balao), 0.));
         // Protótipo Linear (25/11/2026): 10 entre as falas (o dia, o seu balão e a resposta).
-        assert!(perto(px(Some(Texto), Balao), 10.));
-        assert!(perto(px(Some(Log), Balao), 10.));
+        // Antes do seu balão, 14 (revisão de design do chat, 11/12/2026).
+        assert!(perto(px(Some(Texto), Balao), 14.));
+        assert!(perto(px(Some(Log), Balao), 14.));
         // Depois do seu balão, nada: a linha das ações dele (26, sempre reservada) já faz o vão
         // (02/12/2026). Antes de um dia, os 10 de sempre.
         assert!(perto(px(Some(Balao), Texto), 0.));
@@ -6931,8 +7076,8 @@ mod testes {
         assert!(perto(px(Some(Balao), Marco), 0.));
         assert!(perto(px(Some(Balao), Dia), 10.));
         assert!(perto(px(Some(Marco), Dia), 10.));
-        assert!(perto(px(Some(Dia), Balao), 10.));
-        assert!(perto(px(Some(Marco), Balao), 10.));
+        assert!(perto(px(Some(Dia), Balao), 14.));
+        assert!(perto(px(Some(Marco), Balao), 14.));
         // Linhas de log coladas, no passo de 22.
         assert!(perto(px(Some(Log), Log), 0.));
         // Dentro da resposta, 7.
@@ -7488,7 +7633,7 @@ mod testes {
         // o esperado aqui era "Trabalhou 6 min 12 s · 2 comandos · editou carrinho.py e motor.rs".
         assert_eq!(
             resumo_do_turno(&itens, turnos[0]),
-            "Trabalhou 6 min 12 s · 2 comandos · cargo test passou · cargo check passou · editou carrinho.py e motor.rs"
+            "Trabalhou 6 min 12 s · 2 comandos · cargo test passou · cargo check passou · editou 2 arquivos"
         );
         // O exemplo do pedido: a última execução de cada checagem, e as falhas de antes em "falhou N×".
         let falha = |comando: &str| ferramenta("Bash", comando, Some("Exit code 1"), true);

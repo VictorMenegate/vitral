@@ -979,6 +979,29 @@ componentes do GPUI Kit.
   de 12); texto chegando
   numa conversa que nenhum painel mostra não redesenha a janela; e a barra de rolagem aparece e
   some sem fade (o fade pedia quadros no ritmo do monitor a cada mudança de tamanho, como o Ctrl+B).
+- **Revisão de design do chat (11/12/2026, dono: "acho meio feio e simples", depois "foca
+  bastante em refinar").** Um revisor olhou fotos da conversa e o código; entraram:
+  - as abas de fundo no escuro (`TomAba::Normal`) e só a aberta no azul, que guarda umas 12 letras
+    antes das outras perderem o título;
+  - quem responde (o glifo e o nome do agente) na linha que já ficava reservada embaixo do seu
+    balão, à esquerda das ações (`quem_responde`); com a marca da vez logo depois, não aparece;
+  - 14 antes do seu balão e 8 entre parágrafos (eram 10 e 10): a pergunta nova começa um bloco;
+  - o código no meio do texto em 12,5 com folga e canto, e a linguagem ao lado do Copiar no bloco;
+  - os arquivos editados recuados embaixo do "Trabalhou…", com o fio da trilha e o nome tênue, e o
+    resumo dizendo só "editou N arquivos" (os nomes estão logo embaixo);
+  - o texto que chega na cor da resposta pronta, sem a marcação aberta no fim
+    (`sem_marcacao_aberta`), e "Escrevendo…" na linha de estado enquanto ele chega;
+  - 16 de esmaecido logo abaixo da mensagem presa (`tema::gradiente_sob_a_presa`, na cor do
+    cartão com a transparência dele), e os anéis da conversa recortados embaixo dela
+    (`Painel::recorte_da_presa`, mais 10): a bolinha de uma chamada rodando atravessava a faixa
+    (dono, 11/12/2026);
+  - **as palavras do texto que chega acendem aos poucos** (o `stream_fade` do kit: 280 ms cada,
+    10 ms entre uma e outra; com movimento reduzido, de uma vez), o nome de quem responde entra
+    com fade quando a resposta começa, e o turno que acabou de terminar recolhe com fade nos 2 s
+    depois da resposta. Custo medido no cage com `[escreve 40]`: de 41% para 48% de um núcleo (o
+    esmaecer tem relógio próprio, de 33 ms, fora da grade das batidas).
+  Ficaram de fora: a largura da coluna de leitura (contraria os 760 do protótipo; decisão do
+  dono) e as linhas antigas do Mestre.
 - **O que entra com fade** (dono, 24/11/2026: "tem bastante coisa que parece meio seco"). Tudo em
   160 ms, uma vez, com 6 a 8 px de deslize ou só o fade, nunca de escala (o GPUI não tem escala em
   div): a conversa que troca no painel (aba, lista, histórico);
