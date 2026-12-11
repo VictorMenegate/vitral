@@ -3,6 +3,22 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.9
+
+Quando o Vitral cai, o trabalho continua, e uma queda da 0.15.8 corrigida.
+
+- **Não fecha mais com uma conversa antiga à vista.** A 0.15.8 fechava ao mostrar uma conversa
+  trazida do Claude Code.
+- **O que os agentes abriram fica aberto.** Se o Vitral cair, só os agentes param; o navegador de
+  um atendimento ou um servidor que eles abriram continua.
+- **O turno cortado continua sozinho.** Ao abrir de novo depois de uma queda, os chats que
+  rodavam nela continuam de onde pararam, com o aviso para o agente conferir o que já foi feito
+  antes de repetir. Um turno parado de antes continua esperando você.
+- **A pergunta não expira.** A pergunta de um agente espera a sua resposta, sem o limite de 5
+  minutos.
+- **Registro de quedas mais útil no Windows.** O registro passa a trazer o nome das funções, para
+  achar a causa de uma queda.
+
 ## 0.15.8
 
 O Vitral não fecha mais sozinho, interfaces na conversa, um chat mais caprichado, e consertos.
