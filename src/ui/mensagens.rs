@@ -1497,7 +1497,9 @@ impl Janela {
         // máximo duas linhas e ter que clicar pra aparecer o resto"). Mais de duas linhas no texto
         // ou mais caracteres do que cabem em duas na coluna (uns 170 na larga, 100 na estreita).
         let linhas = texto.lines().count();
-        let cabem = if larga(contexto.nivel) { 170 } else { 100 };
+        // 210 na larga (era 170): uma mensagem de 201 letras que cabia em duas linhas ganhava a
+        // seta de abrir sem esconder nada (segunda revisão, 11/12/2026).
+        let cabem = if larga(contexto.nivel) { 210 } else { 100 };
         let longo = linhas > 2 || texto.chars().count() > cabem;
         let chave_tudo = format!("{chave}:tudo");
         let tudo = self.expandidos.contains(&chave_tudo);
@@ -1658,14 +1660,17 @@ impl Janela {
                 .child(div().text_size(r(13.)).line_height(r(18.)).font_semibold().text_color(Cores::texto()).child(agente.nome()));
             movimento::entrada(SharedString::from(format!("quem-{chave}")), agora, De::Parado, nome)
         });
+        // 8 do balão (eram 2): com o nome de quem responde nesta linha, colado no balão ele se lia
+        // como legenda da sua mensagem, e não como o começo da resposta (segunda revisão, 11/12/2026).
         let linha_de_acoes = h_flex()
             .flex_none()
             .h(r(ALTURA_DAS_ACOES_DO_BALAO))
-            .mt(esp::E2)
+            .mt(esp::E8)
             .w_full()
             .justify_between()
             .pr(r(folga_do_balao(contexto.nivel) - 4.))
-            .child(div().children(quem_responde))
+            // Embaixo na linha: mais perto da resposta que ele apresenta que do balão.
+            .child(div().self_end().children(quem_responde))
             .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-do-balao", De::Parado)));
         v_flex()
             .id(grupo.clone())
@@ -2172,7 +2177,9 @@ fn estilo_das_mensagens(vista: TextView, cx: &App) -> TextView {
         .selectable(true)
         // O código no meio do texto em 12,5, com folga e canto: no tamanho da prosa, com o fundo
         // colado na letra, ele pesava mais que o texto (revisão de design do chat, 11/12/2026).
-        .inline_code_style(StyleRefinement::default().text_size(r(12.5)).px(esp::E4).rounded(raio::CONTROLE))
+        // Folga de 2 e o fundo do recuo: com 4 e o fundo quase da cor do cartão, a folga parecia um
+        // espaço e a pontuação logo depois ficava solta ("total() :") (segunda revisão, 11/12/2026).
+        .inline_code_style(StyleRefinement::default().text_size(r(12.5)).px(esp::E2).rounded(raio::CONTROLE).bg(Cores::recuo()))
         .code_block_actions(move |bloco, _, _| {
             let dica = match bloco.lang().filter(|l| !l.is_empty()) {
                 Some(l) => crate::tr!("Copiar código {linguagem}", linguagem = l),
@@ -3812,7 +3819,17 @@ impl Janela {
                 // Sem o brilho andando: dentro das mensagens, cada batida dele redesenhava a conversa
                 // inteira (ver `vista_mensagens`); o que anda é o anel da linha do turno. Parado, o
                 // resumo corta em partes inteiras.
-                .child(if ao_vivo {
+                // Aberta e rodando, o título não repete as linhas de baixo (e no passado, com a
+                // chamada ainda rodando): diz só "Trabalhando" e quantos passos; o olho cai na linha
+                // do que acontece agora (segunda revisão, 11/12/2026).
+                .child(if ao_vivo && aberto {
+                    h_flex()
+                        .min_w_0()
+                        .gap(esp::E8)
+                        .child(div().flex_none().text_color(Cores::texto()).child(crate::tr!("Trabalhando")))
+                        .child(div().flex_none().etiqueta().text_color(Cores::tenue()).child(contagem(chamadas.len(), &crate::tr!("passo"), &crate::tr!("passos"))))
+                        .into_any_element()
+                } else if ao_vivo {
                     div().min_w_0().truncate().text_color(Cores::texto()).child(resumo).into_any_element()
                 } else {
                     partes_inteiras(&resumo).text_color(Cores::tenue()).into_any_element()
@@ -4024,7 +4041,8 @@ impl Janela {
         Some(
             v_flex()
                 .w_full()
-                .pl(RECUO_DO_LOG)
+                // O ícone de cada arquivo na coluna do texto da linha do turno (6 + o fio + 16).
+                .pl(esp::E16)
                 .ml(esp::E6)
                 .border_l_1()
                 .border_color(Cores::linha())
@@ -4500,11 +4518,12 @@ impl Janela {
             .child(coluna_do_icone().child(icone))
             .when(!minima, |s| {
                 s.child(
-                    // O verbo é o rótulo (tênue, sem peso); o que importa é o detalhe ao lado.
+                    // O verbo é o rótulo (tênue, sem peso); o que importa é o detalhe ao lado. Na
+                    // chamada que roda, claro: é o que acontece agora (segunda revisão, 11/12/2026).
                     div()
                         .flex_none()
                         .when(em_grupo, |s| s.min_w(r(56.)))
-                        .text_color(Cores::tenue())
+                        .text_color(if pendente { Cores::texto() } else { Cores::tenue() })
                         .child(verbo.clone()),
                 )
             })
@@ -5151,11 +5170,16 @@ fn linha_pensando(painel: u64, rotulo: SharedString, fonte: SharedString, desde:
         .h(ALTURA_DO_LOG)
         .gap(esp::E8)
         .child(coluna_do_icone().child(super::componentes::lugar_do_ponto(painel, Cores::destaque(), 14.)))
+        // 12,5, como as linhas da trilha embaixo, e 4 até o relógio (eram 8 e ele, na mono, abria
+        // um vão de quase 10 depois do "por") (segunda revisão, 11/12/2026).
         .map(|s| match desde {
-            Some(desde) => s
-                .child(div().font_family(fonte).metadado().text_color(Cores::texto()).child(crate::tr!("Pensando por")))
-                .child(super::componentes::lugar_do_relogio(painel, Cores::tenue(), desde, 72.)),
-            None => s.child(div().font_family(fonte).metadado().text_color(Cores::texto()).child(rotulo)),
+            Some(desde) => s.child(
+                h_flex()
+                    .gap(esp::E4)
+                    .child(div().font_family(fonte).metadado().text_size(r(12.5)).text_color(Cores::texto()).child(crate::tr!("Pensando por")))
+                    .child(super::componentes::lugar_do_relogio(painel, Cores::tenue(), desde, 72.)),
+            ),
+            None => s.child(div().font_family(fonte).metadado().text_size(r(12.5)).text_color(Cores::texto()).child(rotulo)),
         })
         .into_any_element()
 }
@@ -6194,12 +6218,17 @@ fn pilula_do_fim(
         .gap(esp::E6)
         .justify_center()
         .flutuante(cx)
+        // Fio e o fundo elevado: no preto do flutuante, por cima de um bloco de código (o mesmo
+        // preto) só a seta aparecia (segunda revisão, 11/12/2026).
+        .bg(Cores::cartao_elevado())
+        .border_1()
+        .border_color(Cores::borda_forte())
         .rounded(raio::de(28.))
         .map(|s| if novidade { s.px(if com_rotulo { esp::E12 } else { esp::E8 }) } else { s.w(r(28.)) })
         .text_color(Cores::texto())
         .cursor_pointer()
         // Opaco também no hover: a pílula fica por cima do texto.
-        .hover(|s| s.bg(Cores::flutuante().blend(Cores::pressionado())))
+        .hover(|s| s.bg(Cores::cartao_elevado().blend(Cores::pressionado())))
         .child(icone_de(Lucide::ArrowDown, 14.))
         .when(novidade, |s| s.child(div().flex_none().size(r(6.)).rounded_full().bg(Cores::destaque())))
         .when(com_rotulo, |s| s.child(div().rotulo().child(crate::tr!("Novas mensagens"))))

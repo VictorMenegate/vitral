@@ -264,7 +264,7 @@ pub const ARCO_IRIS: [u32; 8] = [
 
 /// Dígitos de largura igual (`tnum` do OpenType; a Inter embutida tem a tabela): o número que muda
 /// ("4 s", "5 s", "24%") não faz a coluna andar. Um `Arc` só, clonado a cada uso.
-static TABULAR: std::sync::LazyLock<FontFeatures> =
+pub(crate) static TABULAR: std::sync::LazyLock<FontFeatures> =
     std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
 
 /// Tipografia da linguagem, em rem (cresce com o zoom). Duas vozes: a Inter, que conversa, e a

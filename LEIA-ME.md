@@ -1002,6 +1002,26 @@ componentes do GPUI Kit.
     esmaecer tem relógio próprio, de 33 ms, fora da grade das batidas).
   Ficaram de fora: a largura da coluna de leitura (contraria os 760 do protótipo; decisão do
   dono) e as linhas antigas do Mestre.
+
+  Segunda rodada (mesmo dia, dono: "tenta melhorar mais ainda"), medida nas fotos:
+  - o nome de quem responde 8 abaixo do balão (eram 2) e no pé da linha: colado no balão, ele se
+    lia como legenda da sua mensagem;
+  - o código no meio do texto com 2 de folga e o fundo do recuo: com 4 e o fundo quase da cor do
+    cartão (contraste 1,12), a pontuação logo depois ficava solta ("total() :");
+  - a trilha aberta de um turno que roda diz só "Trabalhando" e "N passos" (etiqueta tênue), sem
+    repetir as linhas de baixo no passado; o verbo da chamada que roda ("Rodando") sai claro;
+  - os relógios batem: a lista lateral é avisada a cada segundo com um chat rodando (ficava no
+    "0 s" do cache com a conversa em 8), e o "Pensando por" sai em 12,5 com o relógio na Inter de
+    dígitos de largura igual (`tema::TABULAR`), a 4 do rótulo (na mono, "8 ,3 s");
+  - a pílula de ir ao fim com o fundo elevado e um fio: no preto do flutuante, em cima de um
+    bloco de código, só a seta aparecia;
+  - a seta de abrir o balão a partir de 210 letras na coluna larga (eram 170: uma mensagem de 201
+    que cabia em duas linhas ganhava a seta sem esconder nada);
+  - os arquivos editados do turno recolhido na coluna do texto do título;
+  - na A2UI, o campo de texto e o de data na altura do botão (32) e no preto da caixa, e os chips
+    em 28 (eram 30, 26 e 32, e o campo quase sumia no cartão).
+  Ficaram para depois: o título do cartão de pergunta ser a própria pergunta, e a linha da revisão
+  da memória dividir a linha das ações da resposta.
 - **O que entra com fade** (dono, 24/11/2026: "tem bastante coisa que parece meio seco"). Tudo em
   160 ms, uma vez, com 6 a 8 px de deslize ou só o fade, nunca de escala (o GPUI não tem escala em
   div): a conversa que troca no painel (aba, lista, histórico);

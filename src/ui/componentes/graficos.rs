@@ -764,10 +764,14 @@ fn pintar_ponto(b: Bounds<Pixels>, cor: Hsla, fase: f32, window: &mut Window) {
 fn pintar_relogio(b: Bounds<Pixels>, cor: Hsla, desde: f64, window: &mut Window, cx: &mut App) {
     let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(desde);
     let texto: SharedString = tempo_com_decimos(agora - desde).into();
+    // Na Inter do rótulo ao lado, com os dígitos de largura igual: na mono, "8,3 s" saía com a
+    // vírgula larga ("8 ,3 s") e noutra fonte que o "Pensando por" (segunda revisão, 11/12/2026).
     let mut fonte = window.text_style().font();
-    fonte.family = crate::tema::FONTE_MONO.into();
+    fonte.family = crate::tema::FONTE_UI.into();
+    fonte.features = crate::tema::TABULAR.clone();
     let corrida = TextRun { len: texto.len(), font: fonte, color: cor, background_color: None, underline: None, strikethrough: None };
-    let tamanho = b.size.height * 0.75;
+    // 12,5 numa linha de 16: o tamanho das linhas da trilha.
+    let tamanho = b.size.height * (12.5 / 16.);
     let linha = window.text_system().shape_line(texto, tamanho, &[corrida], None);
     let _ = linha.paint(b.origin, b.size.height, TextAlign::Left, None, window, cx);
 }
@@ -865,7 +869,9 @@ pub fn tempo_com_decimos(segundos: f64) -> String {
     let segundos = segundos.max(0.);
     if segundos < 60. {
         let decimos = (segundos * 10.).floor() / 10.;
-        format!("{} s", format!("{decimos:.1}").replace('.', ","))
+        // A vírgula do português; o ponto do inglês ("8.3 s").
+        let numero = format!("{decimos:.1}");
+        format!("{} s", if crate::i18n::lingua() == crate::i18n::Lingua::Ingles { numero } else { numero.replace('.', ",") })
     } else {
         let s = segundos as u64;
         format!("{} min {:02} s", s / 60, s % 60)

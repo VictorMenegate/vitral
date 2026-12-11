@@ -1119,6 +1119,9 @@ impl Janela {
                         cx.notify();
                     } else if rodando {
                         this.andar_os_relogios_das_chamadas(cx);
+                        // E a lista, pelo tempo de quem roda ("12 s"): só no cache, ela ficava no
+                        // "0 s" enquanto a conversa dizia 8 (segunda revisão, 11/12/2026).
+                        this.vista_da_lista.update(cx, |_, cx| cx.notify());
                     }
                 }) else {
                     break;

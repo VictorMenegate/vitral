@@ -27,7 +27,7 @@ use super::{
 use crate::{
     a2ui::{self, Escopo, Estado},
     motor::Motor,
-    tema::{Cores, Lucide, Tipo as _, esp, r, raio},
+    tema::{Cores, Lucide, Tipo as _, altura, esp, r, raio},
 };
 
 /// Onde um componente está sendo desenhado: o item da lista (o caminho dele e o índice), a
@@ -415,7 +415,7 @@ impl VistaDaInterface {
             if !estado.read(cx).focus_handle(cx).is_focused(window) && estado.read(cx).value().as_ref() != valor {
                 estado.update(cx, |c, cx| c.set_value(valor.clone(), window, cx));
             }
-            div().rounded(raio::controle()).bg(Cores::caixa_preta()).px(esp::E8).child(Input::new(&estado).appearance(false)).into_any_element()
+            campo_de_uma_linha(Input::new(&estado).appearance(false)).into_any_element()
         };
         v_flex()
             .w_full()
@@ -506,8 +506,10 @@ impl VistaDaInterface {
                 if fichas {
                     div()
                         .id(id)
+                        .h(altura::BARRA)
+                        .flex()
+                        .items_center()
                         .px(esp::E12)
-                        .py(esp::E4)
                         .rounded(raio::de(28.))
                         .cursor_pointer()
                         .text_size(r(12.5))
@@ -612,7 +614,7 @@ impl VistaDaInterface {
             .w_full()
             .gap(esp::E4)
             .children(self.rotulo_de(componente, esc))
-            .child(div().rounded(raio::controle()).bg(Cores::caixa_preta()).px(esp::E8).child(Input::new(&estado).appearance(false)))
+            .child(campo_de_uma_linha(Input::new(&estado).appearance(false)))
             .when(invalido, |d| d.child(div().metadado().text_color(Cores::vermelho()).child(tr!("Escreva como {exemplo}.", exemplo = dica_de(com_data, com_hora)))))
             .into_any_element()
     }
@@ -904,6 +906,14 @@ impl Janela {
 /// A chamada criou uma interface (ela aparece no lugar da linha da chamada e parte a trilha).
 pub(super) fn chamada_com_interface(chat: &crate::modelo::Chat, item: &crate::modelo::Item) -> bool {
     matches!(item, crate::modelo::Item::Ferramenta { id, nome, .. } if nome == crate::motor::interfaces::NOME_DA_CHAMADA && chat.interfaces.iter().any(|s| s.ancora == *id))
+}
+
+/// O campo de uma linha (o texto e a data): na altura do botão, com o fundo preto da caixa de
+/// mensagem. No fundo de antes, quase da cor do cartão, o campo não aparecia, e o campo, o chip e
+/// o botão tinham três alturas (30, 26 e 32) (segunda revisão, 11/12/2026).
+fn campo_de_uma_linha(entrada: impl IntoElement) -> Div {
+    // Sem folga própria: o `Input` já traz a dele (com a nossa, o texto entrava 18 px).
+    div().h(altura::CONTROLE).flex().items_center().rounded(raio::controle()).bg(Cores::preto()).child(div().w_full().child(entrada))
 }
 
 #[cfg(test)]

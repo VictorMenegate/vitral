@@ -673,5 +673,6 @@
  "hh:mm": "hh:mm",
  "dd/mm/aaaa": "dd/mm/yyyy",
  "Escreva como {exemplo}.": "Write it like {exemplo}.",
- "Interface removida pela IA.": "Interface removed by the AI."
+ "Interface removida pela IA.": "Interface removed by the AI.",
+ "passo": "step"
 }
