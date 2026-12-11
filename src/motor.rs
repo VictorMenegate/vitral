@@ -17,6 +17,7 @@ use smol::channel::{Sender, unbounded};
 
 mod importacao;
 mod conversas;
+pub mod interfaces;
 mod ideias;
 mod bots;
 pub use bots::VOLTA_DA_RESERVA;
@@ -2813,6 +2814,11 @@ impl Motor {
     }
 
     /// A pasta vazia, só do Vitral, onde rodam as perguntas ao Claude Code e ao Codex.
+    /// A pasta de cache do Vitral (as imagens das interfaces, os pedidos ao Claude Code).
+    pub fn pasta_do_cache(&self) -> PathBuf {
+        self.dados.cache.clone()
+    }
+
     pub fn pasta_das_perguntas(&self) -> PathBuf {
         self.dados.cache.join("perguntas")
     }
@@ -4272,6 +4278,13 @@ impl Motor {
                 };
                 self.chats_sujos.insert(chat_id.to_string());
                 if let Some(c) = self.chat_mut(chat_id) {
+                    // A interface que chegou antes da chamada dela (o pedido ao MCP correu na frente
+                    // da linha da saída) ganha o lugar desta.
+                    if nome == interfaces::NOME_DA_CHAMADA {
+                        for superficie in c.interfaces.iter_mut().filter(|s| s.ancora.is_empty()) {
+                            superficie.ancora = id.clone();
+                        }
+                    }
                     c.itens.push(Item::Ferramenta {
                         id,
                         nome,
@@ -5029,6 +5042,12 @@ impl Motor {
             }
             Err(chamada) => chamada,
         };
+        // Uma interface (A2UI) na conversa (`motor/interfaces.rs`).
+        if chamada.ferramenta == "mostrar_interface" {
+            let resposta = self.mostrar_interface(&chat, &chamada.argumentos, cx);
+            let _ = chamada.resposta.try_send(resposta);
+            return;
+        }
         // O navegador embutido: por site, com a sua licença (`motor/licenca.rs`).
         if chamada.ferramenta.starts_with("navegador_") {
             self.ferramenta_do_navegador(&chat, chamada, cx);

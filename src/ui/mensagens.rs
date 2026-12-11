@@ -632,6 +632,9 @@ impl Janela {
                         if let Some(plano) = plano_na_conversa(escondido) {
                             // O cartão do plano abre e fecha: sempre montado, sem altura guardada.
                             blocos.push(Planejado::pronto(Bloco::Texto, Some(k), eu.plano_respondido(ctx, k, plano, cx)));
+                        } else if let Some(interfaces) = eu.interfaces_da_chamada(chat, escondido) {
+                            // A interface fica à vista com o turno recolhido: é para o usuário.
+                            blocos.push(Planejado::pronto(Bloco::Texto, Some(k), interfaces));
                         } else if fica_fora_do_recolhido(escondido, turno.ao_vivo) {
                             let chave = chave_do_item(TipoDaChave::Item, k, escondido, &extras_de(k));
                             blocos.push(
@@ -657,6 +660,12 @@ impl Janela {
                 }
                 continue;
             }
+            // A interface A2UI aparece no lugar da chamada que a criou (`ui/interface.rs`).
+            if let Some(interfaces) = eu.interfaces_da_chamada(chat, item) {
+                i += 1;
+                blocos.push(Planejado::pronto(Bloco::Texto, Some(indice), interfaces));
+                continue;
+            }
             // O raciocínio faz parte da trilha: fica no meio das chamadas, sem parti-la.
             if matches!(item, Item::Ferramenta { .. } | Item::Raciocinio { .. }) {
                 let mut fim = i + 1;
@@ -665,6 +674,7 @@ impl Janela {
                 while fim < visiveis.len()
                     && matches!(visiveis[fim].1, Item::Ferramenta { .. } | Item::Raciocinio { .. })
                     && plano_na_conversa(visiveis[fim].1).is_none()
+                    && !super::interface::chamada_com_interface(chat, visiveis[fim].1)
                     && !datas.contains_key(&fim)
                 {
                     fim += 1;

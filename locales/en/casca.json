@@ -667,5 +667,11 @@
  "Rolando a página": "Scrolling the page",
  "Rolou a página": "Scrolled the page",
  "{quem} está rolando a página": "{quem} is scrolling the page",
- "{quem} rolou a página": "{quem} scrolled the page"
+ "{quem} rolou a página": "{quem} scrolled the page",
+ "Enviado": "Sent",
+ "dd/mm/aaaa hh:mm": "dd/mm/yyyy hh:mm",
+ "hh:mm": "hh:mm",
+ "dd/mm/aaaa": "dd/mm/yyyy",
+ "Escreva como {exemplo}.": "Write it like {exemplo}.",
+ "Interface removida pela IA.": "Interface removed by the AI."
 }

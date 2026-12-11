@@ -155,13 +155,19 @@ fn responder(
         "tools/list" => json!({ "tools": ferramentas() }),
         "tools/call" => {
             let (envia, recebe) = bounded(1);
+            let ferramenta: String = mensagem["params"]["name"].as_str().unwrap_or_default().into();
+            let mut argumentos = mensagem["params"]["arguments"].clone();
+            // A interface aparece na conversa no lugar da chamada que a criou: o Claude Code diz
+            // qual é no `_meta` do pedido (`claudecode/toolUseId`).
+            if ferramenta == "mostrar_interface"
+                && let (Some(id), Some(campos)) = (mensagem["params"]["_meta"]["claudecode/toolUseId"].as_str(), argumentos.as_object_mut())
+            {
+                campos.insert(ID_DA_CHAMADA.into(), json!(id));
+            }
             enviar(Chamada {
                 chat: chat.to_string(),
-                ferramenta: mensagem["params"]["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .into(),
-                argumentos: mensagem["params"]["arguments"].clone(),
+                ferramenta,
+                argumentos,
                 resposta: envia,
             });
             let resposta = recebe
@@ -197,11 +203,14 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
 }
+
+/// Onde a chamada de `mostrar_interface` leva o id dela, quando o agente o diz.
+pub const ID_DA_CHAMADA: &str = "__id_da_chamada";
 
 /// Toda resposta de ferramenta tem no máximo isso: acima, o Claude Code a cortaria sozinho
 /// (`MAX_MCP_OUTPUT_TOKENS`), sem dizer onde.
@@ -456,6 +465,18 @@ fn definicao(nome: &str) -> Option<Value> {
             }),
             &["motivo"],
         ),
+        "mostrar_interface" => ferramenta(
+            "mostrar_interface",
+            crate::a2ui::INSTRUCOES,
+            json!({
+                "mensagens": {
+                    "type": "array",
+                    "description": "as mensagens A2UI 1.0, em ordem (createSurface, updateComponents, updateDataModel, deleteSurface)",
+                    "items": { "type": "object" },
+                },
+            }),
+            &["mensagens"],
+        ),
         _ => return None,
     })
 }
@@ -488,7 +509,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

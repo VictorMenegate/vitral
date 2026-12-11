@@ -34,6 +34,8 @@ sha2 = "0.10.9"
 tar = { version = "0.4", default-features = false }
 flate2 = "1.1.10"
 ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
+# As checagens `regex` do A2UI: em tempo linear, sem o retrovisor que trava com padrão malfeito.
+regex = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 smol = "2.0.2"

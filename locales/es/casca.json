@@ -667,5 +667,11 @@
  "Rolando a página": "Desplazando la página",
  "Rolou a página": "Desplazó la página",
  "{quem} está rolando a página": "{quem} está desplazando la página",
- "{quem} rolou a página": "{quem} desplazó la página"
+ "{quem} rolou a página": "{quem} desplazó la página",
+ "Enviado": "Enviado",
+ "dd/mm/aaaa hh:mm": "dd/mm/aaaa hh:mm",
+ "hh:mm": "hh:mm",
+ "dd/mm/aaaa": "dd/mm/aaaa",
+ "Escreva como {exemplo}.": "Escríbelo como {exemplo}.",
+ "Interface removida pela IA.": "Interfaz eliminada por la IA."
 }

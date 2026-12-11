@@ -599,6 +599,10 @@ pub struct Chat {
     /// O chat nasceu de outro, a partir de um ponto da conversa: de onde o primeiro turno continua.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bifurcado_de: Option<Bifurcacao>,
+    /// As interfaces (A2UI) que a IA mostrou na conversa, com as mensagens de cada uma
+    /// (`mostrar_interface`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<crate::a2ui::Superficie>,
     /// Campos de versões mais novas, regravados como vieram.
     #[serde(flatten)]
     pub resto: serde_json::Map<String, serde_json::Value>,
@@ -653,6 +657,7 @@ impl Chat {
             criado_por: String::new(),
             importada: None,
             bifurcado_de: None,
+            interfaces: Vec::new(),
             resto: Default::default(),
             itens: Vec::new(),
         }

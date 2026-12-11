@@ -2916,6 +2916,49 @@ esperando você), as etapas juntas com campos e condição, o `vitral --fluxo` c
 memória do bot. São 27 conferências. A
 tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
 
+## Interfaces na conversa (A2UI)
+
+A IA pode responder com uma interface, e não só com texto (dono, 11/12/2026: "pode fazer a
+primeira etapa do A2UI"): um formulário, opções, um cartão de pedido, uma lista. É o A2UI 1.0
+(https://a2ui.org, Apache 2.0, protocolo aberto do Google), em que a IA descreve a interface com
+dados, numa lista fechada de componentes, e quem desenha é o Vitral, com os componentes dele.
+
+- **Como a IA manda:** a ferramenta `mostrar_interface` do MCP do Vitral, com a lista de mensagens
+  A2UI (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`). A descrição da
+  ferramenta (`a2ui::INSTRUCOES`) ensina os componentes, os valores dinâmicos e as funções, e pede
+  para usar só quando a interface vale mais que texto: o formato é verboso, uns 3 KB por um
+  cartão de pedido com formulário. Claude e Codex a têm (os ACP, se aceitam MCP por HTTP).
+- **Conferência** (`a2ui::conferir`): versão, tipo, superfície criada uma vez e atualizada só
+  depois, componentes do catálogo com as propriedades obrigatórias. O erro volta à IA dizendo o
+  que corrigir, e nada aparece.
+- **Onde fica:** cada superfície é guardada no chat (`Chat::interfaces`), com as mensagens em
+  ordem e a chamada que a criou. Ela aparece na conversa no lugar dessa chamada, parte a trilha e
+  fica à vista com o turno recolhido. A chamada se acha pelo `_meta` `claudecode/toolUseId` do
+  pedido ao MCP; sem ele, pela última chamada da ferramenta ainda sem resultado; e a superfície
+  que chega antes da linha da chamada ganha o lugar dela quando a linha chegar.
+- **O desenho** (`ui/interface.rs`, uma vista por superfície, guardada na Janela): Text (markdown
+  como as respostas; `caption` pequeno), Image (baixada para o cache, até 8 MB, só http e https),
+  Icon (os nomes do Material viram ícones Lucide), Row, Column, List, Card, Tabs, Divider, Button,
+  TextField (uma linha, várias linhas, número, senha), CheckBox, ChoicePicker (lista ou fichas,
+  uma ou várias), Slider e DateTimeInput (escreve-se dd/mm/aaaa e hh:mm; grava ISO 8601). Os
+  campos ligados a um caminho gravam nele na hora, e o que está ligado ao mesmo caminho acompanha.
+  As listas repetem um componente para cada item (`{path, componentId}`), com o caminho sem "/"
+  relativo ao item e o `@index`. A checagem (`@checks`) mostra o erro no campo depois de mexido e
+  desliga o botão. A raiz que já é um Card fica sem a moldura de fora.
+- **Funções** (`a2ui::chamar`): required, regex (pelo `regex` do Rust, em tempo linear: padrão
+  com retrovisor ou olhar adiante é recusado), length, numeric, email, formatString (``
+  e funções com `nome(arg:valor)`), formatNumber, formatCurrency e formatDate no jeito da língua
+  da interface, pluralize, and, or, not e @index.
+- **Ações:** o botão com `event` manda à IA a ação do A2UI (nome, superfície, componente, hora,
+  contexto lido na hora e, com `sendDataModel`, os dados) como uma mensagem "[de: interface …]",
+  com um resumo e o JSON; do lado do botão aparece "Enviado". O `openUrl` abre o endereço no
+  navegador do Vitral, na aba do chat.
+- **Ainda não (segunda etapa):** Video, AudioPlayer, Modal e as chamadas de função entre o
+  Vitral e a IA (`callRendererFunction`); a mensagem que os usa é recusada com o motivo.
+- O que o usuário mexeu numa interface vale enquanto o Vitral está aberto; ao reabrir, ela volta
+  ao que a IA mandou. Para ver na bancada: `[mcp mostrar_interface {...}]` na mensagem ao agente
+  de mentira (ou num arquivo `EXTRA` do `ferramentas/medir-processador.sh`).
+
 ## Navegador embutido
 
 Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, clicam e preenchem

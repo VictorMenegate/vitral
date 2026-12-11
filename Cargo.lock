@@ -7340,6 +7340,7 @@ dependencies = [
  "image",
  "libc",
  "minisign-verify",
+ "regex",
  "semver",
  "serde",
  "serde_json",

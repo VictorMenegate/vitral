@@ -53,6 +53,7 @@ mod paleta;
 mod pergunta;
 mod previa_markdown;
 mod bots;
+mod interface;
 mod navegador;
 mod navegador_flutuante;
 mod quadro_ideias;
@@ -843,6 +844,8 @@ pub struct Janela {
     marca_das_miniaturas: u64,
     /// O mesmo para a faixa dos bots navegando, na tela do time.
     marca_do_time: u64,
+    /// As interfaces A2UI dos chats (o chat e a superfície), com o que o usuário mexeu nelas.
+    interfaces: std::collections::HashMap<(String, String), Entity<interface::VistaDaInterface>>,
     /// Os chats com uma página aberta no navegador, da última conferência: quando muda (a página
     /// abriu, ou a aba fechou sozinha por ociosidade), os cartões se refazem, para a bússola da
     /// caixa e a faixa da página aparecerem ou saírem sem esperar outro motivo.
@@ -1141,6 +1144,7 @@ impl Janela {
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
             marca_das_miniaturas: 0,
             marca_do_time: 0,
+            interfaces: std::collections::HashMap::new(),
             paginas_abertas: Vec::new(),
             flutuante: None,
             motor: None,

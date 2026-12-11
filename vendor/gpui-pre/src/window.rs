@@ -5392,7 +5392,6 @@ impl Window {
         self.next_frame.dispatch_tree.set_view_id(view_id);
     }
 
-    /// Get the entity ID for the currently rendering view
     /// Vitral: a opacidade em que o elemento de agora é pintado (a dos pais multiplicada), para a
     /// camada das animações pintar uma animação como o lugar dela seria pintado.
     pub fn vitral_opacidade(&self) -> f32 {
@@ -5427,6 +5426,7 @@ impl Window {
         }
     }
 
+    /// Get the entity ID for the currently rendering view
     pub fn current_view(&self) -> EntityId {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.rendered_entity_stack.last().copied().unwrap()

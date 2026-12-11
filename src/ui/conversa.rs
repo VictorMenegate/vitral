@@ -1752,6 +1752,10 @@ impl Janela {
         let (Some(ix), Some(motor_entidade)) = (self.paineis.iter().position(|p| p.id == painel_id), self.motor.clone()) else {
             return div().into_any_element();
         };
+        // As interfaces A2UI do chat em dia com o que a IA mandou, antes de a conversa as desenhar.
+        if let Some(chat) = self.paineis[ix].chat.clone() {
+            self.preparar_interfaces(&motor_entidade, &chat, cx);
+        }
         let motor = motor_entidade.read(cx);
         let Some(chat) = self.paineis[ix].chat.clone().and_then(|id| motor.chat(&id)) else {
             return div().into_any_element();
