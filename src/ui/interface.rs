@@ -652,7 +652,7 @@ impl VistaDaInterface {
                     "none" => ObjectFit::None,
                     _ => ObjectFit::Cover,
                 };
-                caixa(div()).child(img(caminho).size_full().object_fit(ajuste)).into_any_element()
+                caixa(div()).child(super::componentes::imagem_na_moldura(caminho).when(redonda, |i| i.rounded_full()).when(!redonda, |i| i.rounded(raio::controle())).object_fit(ajuste)).into_any_element()
             }
             Some(Imagem::Falhou) => vazio(Lucide::ImageOff, descricao).into_any_element(),
             Some(Imagem::Baixando) => vazio(Lucide::Image, "").into_any_element(),

@@ -1025,6 +1025,15 @@ componentes do GPUI Kit.
     em 28 (eram 30, 26 e 32, e o campo quase sumia no cartão).
   Ficaram para depois: o título do cartão de pergunta ser a própria pergunta, e a linha da revisão
   da memória dividir a linha das ações da resposta.
+
+  A imagem que vazava da moldura (dono, 11/12/2026: "a imagem vaza em baixo da moldura"): toda
+  miniatura com tamanho fixo (a pilha do turno recolhido, a pílula de arquivo, as da caixa de
+  mensagem, o mapa dos agentes e a `Image` da A2UI) tinha a imagem no fluxo com `size_full`. Numa
+  caixa comum (display block) a altura em porcentagem não vale, e o GPUI dava à imagem a altura
+  da proporção dela: o print de celular (390x1600) ficava com uns 73 px numa miniatura de 18, e a
+  moldura o cortava reto embaixo, com os cantos saindo do arredondado. Agora a imagem vai por cima
+  da moldura (`componentes::imagem_na_moldura`: `absolute`, `top_0`, `left_0`, `size_full`), onde
+  a porcentagem vale sobre ela. Imagem nova numa moldura fixa usa essa função.
 - **O que entra com fade** (dono, 24/11/2026: "tem bastante coisa que parece meio seco"). Tudo em
   160 ms, uma vez, com 6 a 8 px de deslize ou só o fade, nunca de escala (o GPUI não tem escala em
   div): a conversa que troca no painel (aba, lista, histórico);

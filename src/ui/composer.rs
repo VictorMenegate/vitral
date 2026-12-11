@@ -1561,7 +1561,7 @@ impl Janela {
                             .bg(Cores::preto())
                             .overflow_hidden()
                             .cursor_pointer()
-                            .child(img(caminho).size_full().rounded(raio::CARTAO).object_fit(ObjectFit::Contain))
+                            .child(super::componentes::imagem_na_moldura(caminho).rounded(raio::CARTAO).object_fit(ObjectFit::Contain))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.ilha = None;
                                 this.abrir_visor(&chat_visor, &alvo, window, cx);
@@ -1671,7 +1671,7 @@ impl Janela {
                         .on_click(abrir_ilha)
                         // O raio vai também na imagem: o `overflow_hidden` corta reto, e ela saía
                         // com os cantos retos dentro da moldura redonda (dono, 27/11/2026).
-                        .child(img(caminho.clone()).size_full().rounded(raio::de(12.)).object_fit(ObjectFit::Contain))
+                        .child(super::componentes::imagem_na_moldura(caminho.clone()).rounded(raio::de(12.)).object_fit(ObjectFit::Contain))
                         // O X num disco escuro no canto, que aparece por inteiro com o ponteiro.
                         .child(
                             div()

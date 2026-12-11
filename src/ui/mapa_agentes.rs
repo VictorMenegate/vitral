@@ -401,7 +401,7 @@ fn grupo_de_chamadas(ligacoes: &Ligacoes, sub_id: &str, inicio: usize, grupo: &[
                 .bg(Cores::preto())
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.85))
-                .child(img(caminho).size_full().object_fit(ObjectFit::Cover))
+                .child(super::componentes::imagem_na_moldura(caminho).object_fit(ObjectFit::Cover))
                 .on_click(move |_, window, cx| {
                     let (sub_id, abrir) = (sub_id.clone(), abrir.clone());
                     let _ = janela.update(cx, |j, cx| j.abrir_visor(&sub_id, &abrir, window, cx));

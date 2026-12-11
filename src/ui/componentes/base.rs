@@ -350,3 +350,13 @@ pub fn texto_arco_iris(texto: &str) -> StyledText {
     });
     StyledText::new(SharedString::from(texto.to_string())).with_highlights(destaques)
 }
+
+/// A imagem que enche a moldura dela (a caixa de tamanho fixo com `overflow_hidden`), posta por
+/// cima dela. No fluxo, o `size_full` não pega a altura: numa caixa comum (display block) a
+/// porcentagem da altura não vale, e o GPUI dá à imagem a altura da proporção dela. O print de
+/// celular (390x1600) ficava com uns 73 px numa miniatura de 18, e a moldura o cortava reto
+/// embaixo, com os cantos saindo do arredondado (dono, 11/12/2026: "a imagem vaza em baixo da
+/// moldura"). Posta por cima, a porcentagem vale sobre a moldura (sem a borda).
+pub fn imagem_na_moldura(fonte: impl Into<ImageSource>) -> Img {
+    img(fonte).absolute().top_0().left_0().size_full()
+}
