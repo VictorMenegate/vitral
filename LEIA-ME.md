@@ -2946,8 +2946,8 @@ dados, numa lista fechada de componentes, e quem desenha é o Vitral, com os com
   relativo ao item e o `@index`. A checagem (`@checks`) mostra o erro no campo depois de mexido e
   desliga o botão. A raiz que já é um Card fica sem a moldura de fora.
 - **Funções** (`a2ui::chamar`): required, regex (pelo `regex` do Rust, em tempo linear: padrão
-  com retrovisor ou olhar adiante é recusado), length, numeric, email, formatString (``
-  e funções com `nome(arg:valor)`), formatNumber, formatCurrency e formatDate no jeito da língua
+  com retrovisor ou olhar adiante é recusado), length, numeric, email, formatString (o caminho
+  entre `${` e `}`, e funções com `nome(arg:valor)`), formatNumber, formatCurrency e formatDate no jeito da língua
   da interface, pluralize, and, or, not e @index.
 - **Ações:** o botão com `event` manda à IA a ação do A2UI (nome, superfície, componente, hora,
   contexto lido na hora e, com `sendDataModel`, os dados) como uma mensagem "[de: interface …]",
