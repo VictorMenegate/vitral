@@ -305,7 +305,7 @@ pub struct Motor {
     /// janela ainda não atendeu.
     pub aberturas: Vec<crate::instancia::Abertura>,
     execucao: HashMap<String, Execucao>,
-    processos: HashMap<String, Processo>,
+    processos: Turnos,
     geracao: u64,
     geracao_atual: HashMap<String, u64>,
     /// O que entrou no último turno de cada chat, para "Tentar de novo", com o uuid do turno: a
@@ -759,7 +759,7 @@ impl Motor {
             avisos_ao_abrir,
             aberturas: Vec::new(),
             execucao: HashMap::new(),
-            processos: HashMap::new(),
+            processos: Turnos::default(),
             geracao: 0,
             geracao_atual: HashMap::new(),
             ultima_entrada: HashMap::new(),
@@ -2423,13 +2423,10 @@ impl Motor {
     /// turno continuam sozinhos, com o aviso de conferir antes de repetir (relato do PC do João,
     /// 11/12/2026: o turno cortado esperava alguém clicar em Continuar). O turno cortado que já era
     /// a continuação de outra queda para e espera você: duas quedas no mesmo turno não viram laço.
-    pub fn retomar_depois_da_queda(&mut self, cx: &mut Context<Self>) {
-        let cortados: Vec<String> = self
-            .chats
-            .iter()
-            .filter(|c| self.parada(&c.id).is_some() && !continuava_da_queda(&c.itens))
-            .map(|c| c.id.clone())
-            .collect();
+    /// `rodavam`: os chats que rodavam quando o Vitral caiu (a marca da queda); um turno parado de
+    /// antes, de um fechamento que você confirmou, continua esperando você.
+    pub fn retomar_depois_da_queda(&mut self, rodavam: &[String], cx: &mut Context<Self>) {
+        let cortados = a_retomar(&self.chats, rodavam, |id| self.parada(id).is_some());
         for chat in &cortados {
             self.continuar(chat, texto_de_continuar_da_queda(), cx);
         }
@@ -6015,6 +6012,44 @@ fn candidata_a_arquivar(c: &Chat, limite: u64) -> bool {
 }
 
 /// O chat já recebeu alguma mensagem (do usuário ou entregue pelo Vitral).
+/// Os turnos que rodam, por chat. Cada entrada e saída anota a lista para o registro das quedas
+/// (`queda::anotar_turnos`): a abertura depois de uma queda retoma só os chats que rodavam nela, e
+/// não um turno que ficou parado num fechamento de dias antes (revisão do Codex, 11/12/2026).
+#[derive(Default)]
+struct Turnos(HashMap<String, Processo>);
+
+impl std::ops::Deref for Turnos {
+    type Target = HashMap<String, Processo>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Turnos {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Turnos {
+    fn insert(&mut self, chat: String, processo: Processo) -> Option<Processo> {
+        let antes = self.0.insert(chat, processo);
+        crate::queda::anotar_turnos(self.0.keys());
+        antes
+    }
+
+    fn remove(&mut self, chat: &str) -> Option<Processo> {
+        let saiu = self.0.remove(chat);
+        crate::queda::anotar_turnos(self.0.keys());
+        saiu
+    }
+
+    fn drain(&mut self) -> std::collections::hash_map::Drain<'_, String, Processo> {
+        crate::queda::anotar_turnos(std::iter::empty());
+        self.0.drain()
+    }
+}
+
 /// O começo da mensagem com que um chat cortado por uma queda continua sozinho.
 const CONTINUA_DA_QUEDA: &str = "O Vitral fechou por um erro dele no meio do seu turno e abriu de novo.";
 
@@ -6022,6 +6057,16 @@ fn texto_de_continuar_da_queda() -> String {
     format!(
         "{CONTINUA_DA_QUEDA} Continue de onde parou. Antes de repetir uma ação, confira se ela já foi feita: o resultado da última chamada pode não ter chegado a você. O que você abriu (um navegador, um servidor) pode ter continuado aberto."
     )
+}
+
+/// Os chats que continuam depois de uma queda: os que rodavam nela (`rodavam`), pararam no meio
+/// (`parado`) e não estavam já continuando de outra queda.
+fn a_retomar(chats: &[Chat], rodavam: &[String], parado: impl Fn(&str) -> bool) -> Vec<String> {
+    chats
+        .iter()
+        .filter(|c| rodavam.contains(&c.id) && parado(&c.id) && !continuava_da_queda(&c.itens))
+        .map(|c| c.id.clone())
+        .collect()
 }
 
 /// A última mensagem do chat (sua, ou entregue a ele) é a continuação de uma queda.
@@ -7081,6 +7126,24 @@ mod testes {
         assert!(!continuava_da_queda(&[entrega("Vitral", texto_de_continuar_da_queda()), usuario, resposta]));
         assert!(!continuava_da_queda(&[entrega("outro chat", texto_de_continuar_da_queda())]));
         assert!(!texto_de_continuar_da_queda().contains('—'));
+    }
+
+    /// Depois de uma queda, só continuam os chats que rodavam nela: o turno parado de um fechamento
+    /// antigo, que você confirmou, continua esperando você.
+    #[test]
+    fn depois_da_queda_so_continua_quem_rodava_nela() {
+        let chat = |id: &str| {
+            let mut c = Chat::novo(id.into(), "x", std::path::PathBuf::from("/tmp"));
+            c.turno_aberto = true;
+            c
+        };
+        let mut de_novo = chat("de-novo");
+        de_novo.itens.push(Item::Entrega { de: "Vitral".into(), texto: texto_de_continuar_da_queda(), em: 0 });
+        let chats = [chat("rodava"), chat("antigo"), chat("ja-acabou"), de_novo];
+        let rodavam = ["rodava".to_string(), "ja-acabou".to_string(), "de-novo".to_string()];
+        let parado = |id: &str| id != "ja-acabou";
+        assert_eq!(a_retomar(&chats, &rodavam, parado), ["rodava"]);
+        assert!(a_retomar(&chats, &[], parado).is_empty());
     }
 
     #[test]

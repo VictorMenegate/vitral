@@ -1458,7 +1458,7 @@ impl Janela {
                 let quem = quem_responde(&contexto.chat.itens, indice, contexto.chat.agente, contexto.rodando);
                 // O nome entra com o fade quando a resposta começa (a última mensagem, com o turno
                 // rodando); nas antigas, ele já está lá.
-                let ultima = !contexto.chat.itens[indice + 1..].iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. }));
+                let ultima = e_a_ultima_mensagem(&contexto.chat.itens, indice);
                 let quem = quem.map(|agente| (agente, contexto.rodando && ultima));
                 (Bloco::Balao, self.balao_usuario(contexto, &chave, texto, anexos, reforco, item.em(), realce, editavel, marca, quem, window, cx))
             }
@@ -2662,10 +2662,19 @@ fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, 
     if !respondeu && !(rodando && ultima) {
         return None;
     }
-    Some(itens[..indice].iter().rev().find_map(|i| match i {
+    // `get`: o índice do histórico trazido do Claude Code (de 2^40 em diante) fica fora de `itens`.
+    Some(itens.get(..indice).unwrap_or_default().iter().rev().find_map(|i| match i {
         Item::Vez { agente, .. } => Some(*agente),
         _ => None,
     }).unwrap_or(do_chat))
+}
+
+/// A mensagem do índice `indice` é a última sua (ou entregue) do chat. O histórico trazido do
+/// Claude Code numera os itens dele de 2^40 em diante (`historico::BASE`), fora de `itens`: fatiar
+/// com esse número derrubou a 0.15.8 com uma conversa importada à vista (queda.log do dono,
+/// 11/12/2026: "range start index 1099511628121 out of range for slice of length 38").
+fn e_a_ultima_mensagem(itens: &[Item], indice: usize) -> bool {
+    itens.get(indice + 1..).is_some_and(|depois| !depois.iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. })))
 }
 
 /// Num chat com o Claude e o Codex juntos, quem trabalha daqui em diante: a marca na coluna de 16
@@ -7100,9 +7109,14 @@ mod testes {
 
     #[test]
     fn quem_responde_e_o_agente_da_vez() {
-        use super::quem_responde;
+        use super::{e_a_ultima_mensagem, quem_responde};
         use crate::modelo::Agente;
         let itens = vec![usuario("faz"), assistente("feito"), usuario("e isto?")];
+        // O índice do histórico trazido do Claude Code (de 2^40 em diante) não derruba nada.
+        let do_historico = (1usize << 40) + 345;
+        assert_eq!(quem_responde(&itens, do_historico, Agente::Claude, true), Some(Agente::Claude));
+        assert!(!e_a_ultima_mensagem(&itens, do_historico));
+        assert!(e_a_ultima_mensagem(&itens, 2) && !e_a_ultima_mensagem(&itens, 0));
         assert_eq!(quem_responde(&itens, 0, Agente::Claude, false), Some(Agente::Claude));
         // A última, sem resposta: só com o turno rodando.
         assert_eq!(quem_responde(&itens, 2, Agente::Claude, false), None);

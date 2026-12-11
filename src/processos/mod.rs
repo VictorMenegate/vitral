@@ -67,16 +67,28 @@ pub use plataforma::{Escopo, abrir, codigo_de_saida, colher, comando, comando_le
 /// Como [`comando`], para o processo de um agente num turno (o claude, o codex, os ACP). Numa queda
 /// do Vitral ([`soltar_na_queda`]) só ele sai, e o que ele abriu continua: o navegador de um
 /// atendimento ao vivo, um servidor (relato do PC do João, 11/12/2026: o Chrome de um atendimento
-/// com a Amazon fechava junto com o Vitral). No Linux, o escopo dele leva "agente" no nome, e a
-/// abertura depois de uma queda não o derruba (`limpar_sobras`).
+/// com a Amazon fechava junto com o Vitral). No Linux, o escopo dele leva "agente" no nome, não fica
+/// preso à unidade do Vitral (`BindsTo`), e a abertura depois de uma queda não o derruba
+/// (`limpar_sobras`).
 pub fn comando_de_agente(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
-    let mut comando = plataforma::comando(programa, &format!("{PREFIXO_DE_AGENTE}{tipo}"));
-    comando.agente = true;
-    comando
+    plataforma::comando_de_agente(programa, &format!("{PREFIXO_DE_AGENTE}{tipo}"))
 }
 
 /// O começo do tipo do escopo de um agente (`vitral-<pid>-agenteclaude-<n>.scope`).
 const PREFIXO_DE_AGENTE: &str = "agente";
+
+/// A queda já soltou os agentes (`soltar_na_queda`): daqui em diante, nada derruba o que eles
+/// abriram. No Linux o pânico desmonta o app, e o `Drop` de cada processo parava o escopo do agente
+/// inteiro antes de o Vitral sair (visto no ensaio de 11/12/2026, com um pânico de verdade).
+static SOLTOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn soltos() -> bool {
+    SOLTOS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn marcar_soltos() {
+    SOLTOS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 #[cfg(unix)]
 pub use unix::passar_canos;
 

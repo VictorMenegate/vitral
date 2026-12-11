@@ -992,7 +992,10 @@ componentes do GPUI Kit.
   - as abas de fundo no escuro (`TomAba::Normal`) e só a aberta no azul, que guarda umas 12 letras
     antes das outras perderem o título;
   - quem responde (o glifo e o nome do agente) na linha que já ficava reservada embaixo do seu
-    balão, à esquerda das ações (`quem_responde`); com a marca da vez logo depois, não aparece;
+    balão, à esquerda das ações (`quem_responde`); com a marca da vez logo depois, não aparece.
+    A 0.15.8 caía com uma conversa trazida do Claude Code à vista: o histórico numera os itens de
+    2^40 em diante, e a conta de "é a última mensagem" fatiava `itens` com esse número
+    (`e_a_ultima_mensagem` e o `quem_responde` usam `get`);
   - 14 antes do seu balão e 8 entre parágrafos (eram 10 e 10): a pergunta nova começa um bloco;
   - o código no meio do texto em 12,5 com folga e canto, e a linguagem ao lado do Copiar no bloco;
   - os arquivos editados recuados embaixo do "Trabalhou…", com o fio da trilha e o nome tênue, e o
@@ -3501,16 +3504,31 @@ ao vivo com a Amazon fechando junto, a pergunta expirando em 5 minutos e o `qued
 - **O que os agentes abriram fica.** O pânico da thread da janela (`queda::instalar`) chama
   `processos::soltar_na_queda`: no Windows, o job de cada agente (`processos::comando_de_agente`)
   perde o `KILL_ON_JOB_CLOSE` e só o processo do agente sai; no Linux, o agente sai com SIGKILL (o
-  PDEATHSIG daria SIGTERM, e ele derrubaria os processos de fundo dele) e a abertura seguinte não
-  para os escopos `vitral-<pid>-agente…` (`limpar_sobras`). O agente sai porque, sem o Vitral,
-  ninguém lê o que ele escreve. O que ele abriu pelo MCP (o Chrome do chrome-devtools) pode sair
-  com o servidor MCP dele; o que abriu por conta própria (um servidor, um navegador de fundo) fica.
+  PDEATHSIG daria SIGTERM, e ele derrubaria os processos de fundo dele). O agente sai porque, sem
+  o Vitral, ninguém lê o que ele escreve. No Linux o escopo do agente (`vitral-<pid>-agente…`)
+  não fica preso à unidade do Vitral (`BindsTo`, que os outros escopos têm: com ele, o systemd
+  parava o escopo assim que o Vitral caía), e a abertura seguinte não o para (`limpar_sobras`).
+  E, depois da soltura, nada no desmonte derruba os agentes: no Linux o pânico desmonta o app, e
+  o `Drop` de cada `Processo` parava o escopo inteiro (`processos::SOLTOS`, que `Escopo::parar`,
+  `Escopo::matar` e `encerrar_todos` respeitam). O que o agente abriu pelo MCP (o Chrome do
+  chrome-devtools) pode sair com o servidor MCP dele; o que abriu por conta própria fica.
 - **O turno cortado continua sozinho.** A marca da queda (`queda.nova`) diz `janela` quando foi a
-  thread da janela, e a abertura seguinte chama `Motor::retomar_depois_da_queda`: cada chat cortado
-  recebe a mensagem do Vitral ("O Vitral fechou por um erro dele no meio do seu turno…", com o
-  aviso de conferir antes de repetir uma ação). O turno cortado que já era essa continuação para e
-  espera você: duas quedas no mesmo turno não viram laço. A queda de uma thread de fundo não
-  derruba o Vitral e não retoma nada.
+  thread da janela, com os chats que rodavam nela, um por linha: o motor anota a lista a cada
+  turno que entra ou sai (`Turnos`, o mapa de processos, chama `queda::anotar_turnos`). A abertura
+  seguinte chama `Motor::retomar_depois_da_queda` só com esses: um turno que ficou parado num
+  fechamento de dias antes continua esperando você (revisão do Codex). Cada chat retomado recebe a
+  mensagem do Vitral ("O Vitral fechou por um erro dele no meio do seu turno…", com o aviso de
+  conferir antes de repetir uma ação). O turno cortado que já era essa continuação para e espera
+  você: duas quedas no mesmo turno não viram laço. A queda de uma thread de fundo não derruba o
+  Vitral e não retoma nada.
+- **Ensaio da queda** (11/12/2026, Linux, no cage da bancada com os escopos do systemd): o binário
+  de desenvolvimento cai com um pânico de verdade na thread da janela com
+  `VITRAL_ENSAIO_QUEDA=<segundos>` (não existe no release), e o agente falso abre um programa de
+  verdade, numa sessão própria, com `[abre <comando>]`. Visto: o agente no escopo
+  `vitral-<pid>-agenteclaude-1`, o `sleep` que ele abriu vivo depois do pânico, da parada da
+  unidade do Vitral e da reabertura, a marca `janela` com o chat, e o chat continuando sozinho. Para
+  o app de teste abrir escopos, ele precisa do `XDG_RUNTIME_DIR` de verdade (o socket do Vitral
+  fica no cache, que é do ensaio).
 - **A pergunta não expira.** O Claude Code desiste de uma ferramenta MCP por HTTP com 300 s sem
   resposta, e a pergunta de um atendimento morria se ninguém respondesse. O servidor do Vitral vai
   com `"timeout": 86400000` no `--mcp-config` (o prazo ocioso e o total seguem esse número) e com

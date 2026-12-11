@@ -10,6 +10,16 @@ use std::{
 };
 
 static ARQUIVO: OnceLock<PathBuf> = OnceLock::new();
+/// Os chats com turno rodando agora (o motor anota a cada mudança): vão na marca da queda da
+/// janela, para a abertura seguinte retomar só eles.
+static TURNOS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// O motor anota os chats com turno rodando (a cada turno que entra ou sai).
+pub fn anotar_turnos<'a>(chats: impl Iterator<Item = &'a String>) {
+    let mut turnos = TURNOS.lock().unwrap_or_else(|e| e.into_inner());
+    turnos.clear();
+    turnos.extend(chats.cloned());
+}
 
 /// Acima disto o registro troca de arquivo (o anterior vira `queda.log.1`).
 const TAMANHO_MAXIMO: u64 = 1024 * 1024;
@@ -37,11 +47,12 @@ fn da_janela() -> bool {
     std::thread::current().name() == Some("main")
 }
 
-/// O que a abertura sabe da queda anterior: o aviso e se ela derrubou o Vitral (a thread da
-/// janela), cortando os turnos que rodavam.
+/// O que a abertura sabe da queda anterior: o aviso, se ela derrubou o Vitral (a thread da
+/// janela) e os chats que rodavam nela.
 pub struct QuedaAnterior {
     pub aviso: String,
     pub derrubou: bool,
+    pub rodavam: Vec<String>,
 }
 
 fn registrar(info: &std::panic::PanicHookInfo) {
@@ -66,16 +77,26 @@ fn registrar(info: &std::panic::PanicHookInfo) {
     if let Ok(mut saida) = std::fs::OpenOptions::new().create(true).append(true).open(arquivo) {
         let _ = saida.write_all(texto.as_bytes());
     }
-    // A marca diz "janela" quando foi a da janela; a de uma thread de fundo não apaga isso.
+    // A marca diz "janela" quando foi a da janela, com os chats que rodavam, um por linha; a de
+    // uma thread de fundo não apaga isso. Sem esperar o cadeado: quem caiu pode estar com ele.
     if da_janela() {
-        let _ = std::fs::write(marca(arquivo), DERRUBOU);
+        let rodavam = match TURNOS.try_lock() {
+            Ok(turnos) => turnos.clone(),
+            Err(std::sync::TryLockError::Poisoned(envenenado)) => envenenado.into_inner().clone(),
+            Err(std::sync::TryLockError::WouldBlock) => Vec::new(),
+        };
+        let _ = std::fs::write(marca(arquivo), conteudo_da_marca(&rodavam));
     } else {
         let _ = std::fs::OpenOptions::new().create(true).append(true).open(marca(arquivo));
     }
 }
 
-/// O conteúdo da marca quando a queda foi da thread da janela.
+/// A primeira linha da marca quando a queda foi da thread da janela.
 const DERRUBOU: &str = "janela";
+
+fn conteudo_da_marca(rodavam: &[String]) -> String {
+    std::iter::once(DERRUBOU).chain(rodavam.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")
+}
 
 /// O rastro de agora, como vai no registro. O release do Windows confere com `vitral --rastro` que
 /// ele sai com nomes (o `vitral::main`).
@@ -104,7 +125,10 @@ fn marca(arquivo: &Path) -> PathBuf {
 /// Vitral, e apaga a marca.
 pub fn aviso_da_anterior(pasta: &Path) -> Option<QuedaAnterior> {
     let arquivo = pasta.join("queda.log");
-    let derrubou = std::fs::read_to_string(marca(&arquivo)).ok()?.trim() == DERRUBOU;
+    let conteudo = std::fs::read_to_string(marca(&arquivo)).ok()?;
+    let mut linhas = conteudo.lines().map(str::trim).filter(|l| !l.is_empty());
+    let derrubou = linhas.next() == Some(DERRUBOU);
+    let rodavam: Vec<String> = if derrubou { linhas.map(str::to_string).collect() } else { Vec::new() };
     std::fs::remove_file(marca(&arquivo)).ok()?;
     let aviso = if derrubou {
         format!(
@@ -114,7 +138,7 @@ pub fn aviso_da_anterior(pasta: &Path) -> Option<QuedaAnterior> {
     } else {
         format!("O Vitral teve um erro interno desde a última abertura. O registro ficou em {}.", arquivo.display())
     };
-    Some(QuedaAnterior { aviso, derrubou })
+    Some(QuedaAnterior { aviso, derrubou, rodavam })
 }
 
 #[cfg(test)]
@@ -131,10 +155,11 @@ mod testes {
         let queda = aviso_da_anterior(&pasta).unwrap();
         assert!(queda.aviso.contains("queda.log") && !queda.derrubou, "{}", queda.aviso);
         assert!(aviso_da_anterior(&pasta).is_none());
-        // A da janela, sim: os turnos cortados continuam.
-        std::fs::write(marca(&pasta.join("queda.log")), DERRUBOU).unwrap();
+        // A da janela, sim: os turnos que rodavam nela continuam.
+        std::fs::write(marca(&pasta.join("queda.log")), conteudo_da_marca(&["c1".into(), "c2".into()])).unwrap();
         let queda = aviso_da_anterior(&pasta).unwrap();
         assert!(queda.derrubou && queda.aviso.contains("continuam sozinhos"), "{}", queda.aviso);
+        assert_eq!(queda.rodavam, ["c1", "c2"]);
         let _ = std::fs::remove_dir_all(&pasta);
     }
 

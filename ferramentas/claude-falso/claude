@@ -674,6 +674,13 @@ if "[demora]" in texto:
 ttft_pedido = re.search(r"\[ttft (\d+(?:\.\d+)?)\]", texto)
 if ttft_pedido:
     time.sleep(float(ttft_pedido.group(1)))
+# `[abre <comando>]`: o agente abre um programa por conta própria (um navegador, um servidor), de
+# verdade e numa sessão própria, como o Bash de fundo do de verdade: o ensaio da queda confere que
+# ele fica aberto quando o Vitral cai.
+for comando_aberto in re.findall(r"\[abre ([^\]]+)\]", texto):
+    import subprocess
+    subprocess.Popen(comando_aberto, shell=True, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 # `[limite]`: a primeira vez, o turno cai no limite do plano, que volta em 60 s (o formato
 # "...|<segundos>" do Claude Code); a seguinte (a retomada) passa.
 marca_do_limite = os.path.join(os.environ.get("XDG_STATE_HOME", "/tmp"), "claude-falso-limite")

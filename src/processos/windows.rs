@@ -99,6 +99,11 @@ pub fn comando(programa: impl AsRef<OsStr>, _tipo: &str) -> Comando {
     Comando { comando: novo_comando(programa), agente: false }
 }
 
+/// O de um agente: o mesmo job, marcado para a queda (`soltar_na_queda`).
+pub fn comando_de_agente(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
+    Comando { agente: true, ..comando(programa, tipo) }
+}
+
 /// No Windows não há systemd: o leve é o mesmo `comando`, com o job.
 pub fn comando_leve(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
     comando(programa, tipo)
@@ -132,7 +137,7 @@ pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
             }
         };
         retomar(filho.id())?;
-        Ok::<_, io::Error>(Escopo { job, processo })
+        Ok::<_, io::Error>(Escopo { job, processo, agente })
     })();
     match preparado {
         Ok(escopo) => {
@@ -191,6 +196,8 @@ pub struct Escopo {
     job: Option<Arc<Job>>,
     /// Um handle só do escopo para o processo principal (o do `Child` sai com ele).
     processo: OwnedHandle,
+    /// O de um agente: depois da queda, nada o derruba (`soltar_na_queda`).
+    agente: bool,
 }
 
 impl Escopo {
@@ -198,8 +205,12 @@ impl Escopo {
         self.processo.as_raw_handle() as HANDLE
     }
 
-    /// Derruba a árvore inteira na hora: no Windows não há como pedir para sair.
+    /// Derruba a árvore inteira na hora: no Windows não há como pedir para sair. Não no de um
+    /// agente que a queda soltou.
     pub fn parar(&self) {
+        if self.agente && super::soltos() {
+            return;
+        }
         match &self.job {
             Some(job) => job.encerrar(),
             // SAFETY: o handle do processo vive enquanto o escopo existe.
@@ -326,7 +337,8 @@ pub fn colher(pid: u32, prazo: Duration) {
 /// Derruba tudo o que este Vitral abriu (ao fechar a janela ou trocar de pasta).
 pub fn encerrar_todos() {
     let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-    for job in jobs.iter().filter_map(Weak::upgrade) {
+    // Depois da queda, os jobs dos agentes ficam (`soltar_na_queda`).
+    for job in jobs.iter().filter_map(Weak::upgrade).filter(|job| !(job.agente && super::soltos())) {
         job.encerrar();
     }
 }
@@ -342,6 +354,7 @@ pub fn limpar_sobras(_depois_de_queda: bool) {}
 /// ele escreve, e a próxima abertura retoma o turno dele. Sem esperar o cadeado: quem caiu pode
 /// estar com ele.
 pub fn soltar_na_queda() {
+    super::marcar_soltos();
     let jobs = match JOBS.try_lock() {
         Ok(jobs) => jobs,
         Err(TryLockError::Poisoned(envenenado)) => envenenado.into_inner(),

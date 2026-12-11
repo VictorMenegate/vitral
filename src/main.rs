@@ -199,8 +199,8 @@ fn main() {
                 }
                 m.avisos_ao_abrir.extend(queda_anterior.as_ref().map(|q| q.aviso.clone()));
                 // Os turnos que a queda cortou continuam sozinhos (relato do PC do João, 11/12/2026).
-                if depois_de_queda {
-                    m.retomar_depois_da_queda(cx);
+                if let Some(queda) = queda_anterior.as_ref().filter(|q| q.derrubou) {
+                    m.retomar_depois_da_queda(&queda.rodavam, cx);
                 }
                 m.importar_na_abertura(primeiro_uso, cx);
                 m.pedir_abertura(abertura, cx);
@@ -214,6 +214,16 @@ fn main() {
                             break;
                         }
                     }
+                })
+                .detach();
+            }
+            // Só no binário de desenvolvimento: `VITRAL_ENSAIO_QUEDA=<segundos>` derruba a thread da
+            // janela com um pânico depois desse tempo, para ensaiar a queda de ponta a ponta.
+            #[cfg(debug_assertions)]
+            if let Some(segundos) = std::env::var("VITRAL_ENSAIO_QUEDA").ok().and_then(|s| s.parse::<u64>().ok()) {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(segundos)).await;
+                    let _ = cx.update(|_| panic!("ensaio de queda (VITRAL_ENSAIO_QUEDA)"));
                 })
                 .detach();
             }

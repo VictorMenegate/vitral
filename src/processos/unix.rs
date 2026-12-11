@@ -103,6 +103,33 @@ pub fn comando(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
     montar(programa, tipo, systemd())
 }
 
+/// O de um agente: o escopo dele não fica preso à unidade do Vitral (`BindsTo`). Preso, o systemd
+/// parava o escopo quando o Vitral caía, e o que o agente abriu (o navegador de um atendimento, um
+/// servidor) caía junto antes de a abertura seguinte poder poupá-lo (revisão do Codex, 11/12/2026).
+/// O agente em si morre com o Vitral pelo PDEATHSIG (ou pelo SIGKILL da queda); as sobras de um fim
+/// sem queda saem na abertura seguinte (`limpar_sobras`).
+pub fn comando_de_agente(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
+    let solto = systemd().map(|args| sem_vinculo(args));
+    let mut comando = montar(programa, tipo, solto.as_ref());
+    comando.agente = true;
+    comando
+}
+
+/// Os argumentos do systemd-run sem o `-p BindsTo=…`.
+fn sem_vinculo(args: &[String]) -> Vec<String> {
+    let mut saida = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "-p" && args.get(i + 1).is_some_and(|p| p.starts_with("BindsTo=")) {
+            i += 2;
+            continue;
+        }
+        saida.push(args[i].clone());
+        i += 1;
+    }
+    saida
+}
+
 /// Como `comando`, mas sem o escopo do systemd: só o grupo próprio. Para os programas curtos de
 /// rede (gh, curl, git), em que um systemd-run a cada chamada pesaria no relógio.
 pub fn comando_leve(programa: impl AsRef<OsStr>, tipo: &str) -> Comando {
@@ -161,7 +188,7 @@ pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
         agentes.retain(|pid| e_filho_meu(*pid));
         agentes.push(filho.id());
     }
-    let escopo = Escopo::novo(unidade, filho.id());
+    let escopo = Escopo { agente, ..Escopo::novo(unidade, filho.id()) };
     Ok((filho, escopo))
 }
 
@@ -169,6 +196,8 @@ pub fn abrir(comando: Comando) -> io::Result<(Child, Escopo)> {
 pub struct Escopo {
     unidade: Option<String>,
     pid: i32,
+    /// O de um agente: depois da queda, nada o derruba (`soltar_na_queda`).
+    agente: bool,
 }
 
 impl Escopo {
@@ -176,12 +205,21 @@ impl Escopo {
         Self {
             unidade,
             pid: pid as i32,
+            agente: false,
         }
+    }
+
+    /// O escopo de um agente que a queda soltou: o desmonte do app não o derruba.
+    fn poupado(&self) -> bool {
+        self.agente && super::soltos()
     }
 
     /// SIGTERM em tudo, para cada um fazer a própria limpeza; o systemd mata de vez quem não sair
     /// em 5 s, mesmo que o Vitral já tenha fechado. Só antes de colher o processo (wait).
     pub fn parar(&self) {
+        if self.poupado() {
+            return;
+        }
         match &self.unidade {
             Some(unidade) => parar_unidades(&[unidade.as_str()]),
             None => unsafe {
@@ -193,6 +231,9 @@ impl Escopo {
     /// SIGKILL no grupo e o escopo parado: derruba o que sobrou em segundo plano. Só antes de
     /// colher o processo; depois, o número pode já ser de outro.
     pub fn matar(&self) {
+        if self.poupado() {
+            return;
+        }
         unsafe {
             libc::killpg(self.pid, libc::SIGKILL);
         }
@@ -284,9 +325,31 @@ pub fn encerrar_todos() {
     if SYSTEMD.get().is_none_or(Option::is_none) {
         return;
     }
+    // Depois da queda, os escopos dos agentes ficam: só os outros saem.
+    let alvos: Vec<String> = if super::soltos() {
+        let Ok(saida) = novo_comando("systemctl")
+            .args(["--user", "list-units", "--plain", "--no-legend", "--type=scope"])
+            .arg(format!("vitral-{}-*", std::process::id()))
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return;
+        };
+        String::from_utf8_lossy(&saida.stdout)
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|u| tipo_da_unidade(u).is_some_and(|t| !t.starts_with(super::PREFIXO_DE_AGENTE)))
+            .map(str::to_string)
+            .collect()
+    } else {
+        vec![format!("vitral-{}-*.scope", std::process::id())]
+    };
+    if alvos.is_empty() {
+        return;
+    }
     let filho = novo_comando("systemctl")
         .args(["--user", "stop", "--no-block"])
-        .arg(format!("vitral-{}-*.scope", std::process::id()))
+        .args(&alvos)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -300,12 +363,12 @@ pub fn encerrar_todos() {
     }
 }
 
-/// Para os escopos que um Vitral que caiu deixou rodando. Roda uma vez, ao abrir.
 /// Numa queda do Vitral (o pânico da thread da janela): cada agente aberto sai com SIGKILL, sem
 /// limpar o que abriu, e o que ele abriu fica no escopo dele (o PDEATHSIG daria SIGTERM, e o agente
 /// derrubaria os processos de fundo dele). A próxima abertura não para esses escopos
 /// (`limpar_sobras`) e retoma o turno. Sem esperar o cadeado: quem caiu pode estar com ele.
 pub fn soltar_na_queda() {
+    super::marcar_soltos();
     let agentes = match AGENTES.try_lock() {
         Ok(agentes) => agentes,
         Err(std::sync::TryLockError::Poisoned(envenenado)) => envenenado.into_inner(),
@@ -333,7 +396,8 @@ fn e_filho_meu(pid: u32) -> bool {
     })
 }
 
-/// O que um Vitral que acabou deixou rodando. `depois_de_queda`: a última abertura caiu, e os
+/// Para os escopos que um Vitral que acabou deixou rodando. Roda uma vez, ao abrir.
+/// `depois_de_queda`: a última abertura caiu, e os
 /// escopos dos agentes dela ficam (o que eles abriram continua; ver `soltar_na_queda`).
 pub fn limpar_sobras(depois_de_queda: bool) {
     if systemd().is_none() {
@@ -432,6 +496,8 @@ mod testes {
         assert_eq!(pid_da_unidade("vitral-teste-claude-1.scope"), None);
         assert_eq!(pid_da_unidade("vitral-1-a-b-2.scope"), None);
         assert_eq!(tipo_da_unidade("vitral-1234-agenteclaude-7.scope"), Some("agenteclaude"));
+        let args: Vec<String> = ["--user", "--scope", "-p", "TimeoutStopSec=5s", "-p", "BindsTo=app.scope"].map(String::from).to_vec();
+        assert_eq!(sem_vinculo(&args), ["--user", "--scope", "-p", "TimeoutStopSec=5s"]);
     }
 
     #[test]
