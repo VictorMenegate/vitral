@@ -3,6 +3,23 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.10
+
+A voz mais firme no Windows e no macOS, e acabamento no app inteiro.
+
+- **Gravação que não para à toa.** Um aviso passageiro da placa de som não interrompe mais a fala,
+  e qualquer formato de microfone serve.
+- **Escolha do microfone.** No Windows e no macOS, em Configurações. Se não chega som, o Vitral
+  avisa em poucos segundos e diz o que fazer.
+- **Modelo de voz.** O download que cai continua de onde parou e tenta de novo sozinho.
+- **Diagnóstico da voz.** O Diagnóstico traz como foram as últimas falas, sem o texto delas.
+- **Pedido de permissão.** Os botões ficam sempre à vista, também em janela baixa e em painel
+  estreito.
+- **Busca.** O resultado abre direto na mensagem encontrada.
+- **Arquivo e navegador à direita.** Não passam mais da borda da janela.
+- **Visual mais calmo.** Títulos de seção sem caixa alta, contorno de foco mais fino, e rótulos e
+  rodapés mais curtos.
+
 ## 0.15.9
 
 Quando o Vitral cai, o trabalho continua, e uma queda da 0.15.8 corrigida.
