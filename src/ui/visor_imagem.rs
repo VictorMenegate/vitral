@@ -3,18 +3,24 @@
 //! outras imagens da conversa. Dá para mexer direto na imagem (dono, 13/11/2026: "dar zoom e
 //! mexer direto na parte de ver"): a roda aproxima e afasta em volta do ponteiro, arrastar move,
 //! dois cliques trocam entre caber na janela e o tamanho real, e a barra tem os mesmos passos.
+//! Embaixo, a tira das imagens vizinhas; em cima, o que cada uma é: nas do navegador, o passo do
+//! agente ("Clicou em Comprar"), e as setas refazem o caminho dele (dono, 17/12/2026).
 
 use std::path::{Path, PathBuf};
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, WindowExt as _, h_flex,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{
     Janela,
-    componentes::{ChaveAviso as _, TamanhoBotao, botao_fantasma, botao_icone},
+    componentes::{TamanhoBotao, botao_fantasma, botao_icone},
     imagens,
 };
 use crate::{
@@ -29,6 +35,9 @@ actions!(vitral, [ImagemAnterior, ImagemSeguinte, AproximarImagem, AfastarImagem
 const FOLGA: f32 = 24.;
 /// Altura da barra de cima (nome, medidas e botões), que sai da área da imagem.
 const BARRA: f32 = 44.;
+/// A tira das imagens vizinhas, embaixo: cada uma, e a altura da tira com o respiro dela.
+const NA_TIRA: (f32, f32) = (58., 38.);
+const TIRA: f32 = 54.;
 
 /// Até quanto se afasta e se aproxima, em vezes o tamanho que cabe na janela.
 const ZOOM_MINIMO: f32 = 0.25;
@@ -37,8 +46,9 @@ const ZOOM_MAXIMO: f32 = 24.;
 const PASSO_DO_ZOOM: f32 = 1.25;
 
 pub(super) struct VisorImagem {
-    /// Todas as imagens da conversa, na ordem em que foram mandadas.
-    imagens: Vec<PathBuf>,
+    /// Todas as imagens da conversa, na ordem em que foram mandadas, cada uma com o que ela é (o
+    /// passo do agente, a legenda da resposta); vazio nas que só têm o nome.
+    imagens: Vec<(PathBuf, String)>,
     atual: usize,
     /// Quantas vezes o tamanho que cabe na janela (1 é caber).
     zoom: f32,
@@ -70,7 +80,7 @@ fn desloc_no_zoom(p: Point<Pixels>, desloc: Point<Pixels>, de: f32, para: f32) -
 }
 
 impl VisorImagem {
-    fn new(imagens: Vec<PathBuf>, atual: usize, cx: &mut Context<Self>) -> Self {
+    fn new(imagens: Vec<(PathBuf, String)>, atual: usize, cx: &mut Context<Self>) -> Self {
         VisorImagem {
             imagens,
             atual,
@@ -111,47 +121,72 @@ impl VisorImagem {
     }
 
     fn caminho(&self) -> &Path {
-        &self.imagens[self.atual]
+        &self.imagens[self.atual].0
     }
 
     /// Põe a imagem na área de transferência (Ctrl+C e o botão Copiar), para colar em outro lugar.
     fn copiar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let caminho = self.caminho().to_path_buf();
-        let formato = match caminho.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-            Some("png") => Some(ImageFormat::Png),
-            Some("jpg" | "jpeg") => Some(ImageFormat::Jpeg),
-            Some("gif") => Some(ImageFormat::Gif),
-            Some("webp") => Some(ImageFormat::Webp),
-            Some("bmp") => Some(ImageFormat::Bmp),
-            Some("svg") => Some(ImageFormat::Svg),
-            _ => None,
-        };
-        let copiou = match (formato, std::fs::read(&caminho)) {
-            (Some(formato), Ok(bytes)) => {
-                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(formato, bytes)));
-                true
-            }
-            _ => false,
-        };
-        let aviso = if copiou { tr!("Imagem copiada") } else { tr!("Não deu para copiar a imagem") };
-        window.push_notification(super::componentes::aviso(if copiou { super::componentes::Tom::Pronto } else { super::componentes::Tom::Erro }, aviso).chave("visor-copiar"), cx);
+        super::figuras::copiar_imagem(self.caminho(), window, cx);
     }
 
     /// Anda uma imagem para o lado, parando nas pontas (a conversa tem começo e fim).
     fn andar(&mut self, adiante: bool, cx: &mut Context<Self>) {
         let proximo = if adiante { self.atual + 1 } else { self.atual.wrapping_sub(1) };
         if proximo < self.imagens.len() {
-            self.atual = proximo;
-            self.arrasto = None;
-            self.caber(cx);
+            self.ir(proximo, cx);
         }
+    }
+
+    /// Mostra a imagem `qual`, cabendo na janela.
+    fn ir(&mut self, qual: usize, cx: &mut Context<Self>) {
+        self.atual = qual;
+        self.arrasto = None;
+        self.caber(cx);
+    }
+
+    /// A tira de baixo: as imagens em volta da de agora, tantas quantas cabem.
+    fn tira(&self, largura: Pixels, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let passo = tam(window, NA_TIRA.0) + esp::E6.to_pixels(window.rem_size());
+        let cabem = ((largura / passo).floor() as usize).max(1);
+        h_flex().w_full().h(r(TIRA)).flex_none().items_end().justify_center().gap(esp::E6).children(vizinhas(self.imagens.len(), self.atual, cabem).map(|i| {
+            let (caminho, legenda) = &self.imagens[i];
+            let dica = SharedString::from(if legenda.is_empty() { imagens::nome_do_arquivo(caminho) } else { legenda.clone() });
+            let agora = i == self.atual;
+            div()
+                .id(("na-tira", i))
+                .relative()
+                .flex_none()
+                .w(r(NA_TIRA.0))
+                .h(r(NA_TIRA.1))
+                .rounded(raio::CONTROLE)
+                .overflow_hidden()
+                .bg(imagens::fundo_da_imagem(caminho))
+                .cursor_pointer()
+                .when(!agora, |s| s.opacity(0.55).hover(|s| s.opacity(1.)))
+                .child(super::figuras::imagem(caminho, NA_TIRA.0, NA_TIRA.1, raio::CONTROLE))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(raio::CONTROLE)
+                        .map(|s| if agora { s.border_2().border_color(Cores::destaque()) } else { s.border_1().border_color(Cores::borda()) }),
+                )
+                .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.ir(i, cx)))
+        }))
     }
 
     /// A barra de cima: o nome e as medidas à esquerda, a contagem e os botões à direita.
     fn barra(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let anexo = imagens::anexo(self.caminho());
-        let detalhe = anexo.detalhe();
         let caminho = self.caminho().to_path_buf();
+        // Com o que dizer dela, o nome do arquivo (nas do navegador, um número) vai para baixo.
+        let (nome, legenda) = (imagens::nome_do_arquivo(&caminho), self.imagens[self.atual].1.clone());
+        let (titulo, detalhe) = match (legenda.is_empty(), anexo.detalhe()) {
+            (true, detalhe) => (nome, detalhe),
+            (false, detalhe) if detalhe.is_empty() => (legenda, nome),
+            (false, detalhe) => (legenda, format!("{nome} · {detalhe}")),
+        };
         let varias = self.imagens.len() > 1;
         let cabendo = self.zoom == 1. && self.desloc == Point::default();
         let (rotulo, icone) = if cabendo { (tr!("Tamanho real"), Lucide::Maximize) } else { (tr!("Ajustar à janela"), Lucide::Minimize) };
@@ -176,10 +211,10 @@ impl VisorImagem {
                             .truncate()
                             .corpo_ui()
                             .text_color(Cores::forte())
-                            .child(imagens::nome_do_arquivo(&caminho)),
+                            .child(titulo),
                     )
                     .when(!detalhe.is_empty(), |s| {
-                        s.child(div().metadado().text_color(Cores::tenue()).child(detalhe))
+                        s.child(div().truncate().metadado().text_color(Cores::tenue()).child(detalhe))
                     }),
             )
             .when(varias, |s| {
@@ -261,7 +296,9 @@ impl Render for VisorImagem {
         if window.focused(cx).is_none() {
             self.foco.focus(window, cx);
         }
-        let area = area_da_imagem(window);
+        let varias = self.imagens.len() > 1;
+        let area = area_da_imagem(varias, window);
+        let tira = varias.then(|| self.tira(area.width, window, cx));
         let caminho = self.caminho().to_path_buf();
         let anexo = imagens::anexo(&caminho);
         let barra = self.barra(window, cx);
@@ -371,16 +408,24 @@ impl Render for VisorImagem {
                     .overflow_hidden()
                     .child(corpo),
             )
+            .children(tira)
     }
 }
 
+/// As `cabem` posições em volta da `atual`, encostando nas pontas quando ela está perto de uma.
+fn vizinhas(total: usize, atual: usize, cabem: usize) -> std::ops::Range<usize> {
+    let cabem = cabem.min(total);
+    let primeira = atual.saturating_sub(cabem / 2).min(total - cabem);
+    primeira..primeira + cabem
+}
+
 /// O espaço que sobra para a imagem dentro da janela, tirando a folga do diálogo, a margem dele e
-/// a barra de cima.
-fn area_da_imagem(window: &Window) -> Size<Pixels> {
+/// a barra de cima e, com `varias`, a tira de baixo.
+fn area_da_imagem(varias: bool, window: &Window) -> Size<Pixels> {
     let folga = gpui_kit::component::window_paddings(window);
     let vista = window.viewport_size();
     let largura = vista.width - folga.left - folga.right - tam(window, FOLGA * 2. + 32.);
-    let altura = vista.height - folga.top - folga.bottom - tam(window, FOLGA * 2. + BARRA + 40.);
+    let altura = vista.height - folga.top - folga.bottom - tam(window, FOLGA * 2. + BARRA + 40. + if varias { TIRA } else { 0. });
     size(largura.max(px(120.)), altura.max(px(120.)))
 }
 
@@ -399,10 +444,10 @@ impl Janela {
             .as_ref()
             .and_then(|m| m.read(cx).chat(chat).map(|c| imagens_dos_itens(&c.itens, &c.cwd)))
             .unwrap_or_default();
-        let (lista, atual) = match lista.iter().position(|c| c == caminho) {
+        let (lista, atual) = match lista.iter().position(|(c, _)| c == caminho) {
             Some(i) => (lista, i),
             // Um anexo que ainda não entrou na conversa (o chip da caixa): só ele.
-            None => (vec![caminho.to_path_buf()], 0),
+            None => (vec![(caminho.to_path_buf(), String::new())], 0),
         };
         let visor = cx.new(|cx| VisorImagem::new(lista, atual, cx));
         let foco = visor.read(cx).foco.clone();
@@ -422,15 +467,55 @@ impl Janela {
     }
 }
 
+impl Janela {
+    /// `VITRAL_TELA=diff:<segundos>`: abre o diff das edições do chat à vista.
+    pub(super) fn diffs_da_bancada(&self, segundos: u64, window: &Window, cx: &Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(segundos)).await;
+            let _ = this.update(cx, |janela, cx| {
+                let Some(chat) = janela.selecionado.clone() else { return };
+                let edicoes: Vec<String> = janela
+                    .motor
+                    .as_ref()
+                    .and_then(|m| m.read(cx).chat(&chat))
+                    .map(|c| c.itens.iter().enumerate().filter(|(_, i)| matches!(i, Item::Ferramenta { nome, .. } if nome == "Edit")).map(|(i, _)| format!("{chat}:{i}")).collect())
+                    .unwrap_or_default();
+                janela.expandidos.extend(edicoes);
+                cx.notify();
+                for painel in &janela.paineis {
+                    painel.cartao.update(cx, |_, cx| cx.notify());
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `VITRAL_TELA=visor:<segundos>`: abre o visor na última imagem do chat à vista (a bancada não
+    /// tem ponteiro para clicar nela).
+    pub(super) fn visor_da_bancada(&self, segundos: u64, window: &Window, cx: &Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(segundos)).await;
+            let _ = this.update_in(cx, |janela, window, cx| {
+                let Some(chat) = janela.selecionado.clone() else { return };
+                let ultima = janela.motor.as_ref().and_then(|m| m.read(cx).chat(&chat).and_then(|c| imagens_dos_itens(&c.itens, &c.cwd).pop()));
+                if let Some((caminho, _)) = ultima {
+                    janela.abrir_visor(&chat, &caminho, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 /// As imagens de uma conversa, na ordem e sem repetir: é por elas que as setas andam. Entram os
 /// anexos das suas mensagens, as que a resposta aponta em `![](…)` e as das chamadas (as lidas ou
-/// gravadas e as que o resultado devolveu), as mesmas que ganham miniatura na conversa. O que saiu do disco fica de fora: na conversa ele é um chip, e a seta
-/// não deve parar num aviso.
-fn imagens_dos_itens(itens: &[Item], base: &Path) -> Vec<PathBuf> {
-    let mut lista: Vec<PathBuf> = Vec::new();
-    let mut juntar = |caminho: PathBuf| {
-        if !lista.contains(&caminho) && imagens::anexo(&caminho).existe {
-            lista.push(caminho);
+/// gravadas e as que o resultado devolveu), as mesmas que ganham miniatura na conversa. O que saiu
+/// do disco fica de fora: na conversa ele é um chip, e a seta não deve parar num aviso.
+fn imagens_dos_itens(itens: &[Item], base: &Path) -> Vec<(PathBuf, String)> {
+    let mut lista: Vec<(PathBuf, String)> = Vec::new();
+    let mut juntar = |caminho: PathBuf, legenda: String| {
+        if !lista.iter().any(|(c, _)| *c == caminho) && imagens::anexo(&caminho).existe {
+            lista.push((caminho, legenda));
         }
     };
     for item in itens {
@@ -438,20 +523,26 @@ fn imagens_dos_itens(itens: &[Item], base: &Path) -> Vec<PathBuf> {
             Item::Usuario { anexos, .. } => {
                 for caminho in anexos {
                     if crate::claude::tipo_imagem(caminho).is_some() {
-                        juntar(caminho.clone());
+                        juntar(caminho.clone(), String::new());
                     }
                 }
             }
             Item::Assistente { texto, .. } => {
+                for (caminho, alt) in texto.lines().filter_map(|l| imagens::linha_de_imagens(l, Some(base))).flatten().collect::<Vec<_>>() {
+                    let legenda = imagens::legenda(&alt, &caminho).unwrap_or_default();
+                    juntar(caminho, legenda);
+                }
                 for caminho in imagens::imagens_do_texto(texto, Some(base)) {
-                    juntar(caminho);
+                    juntar(caminho, String::new());
                 }
             }
             // As que uma chamada leu ou gravou (a captura de tela que o chat foi olhar) e as que
             // o resultado dela trouxe (o print do navegador por MCP).
-            Item::Ferramenta { .. } => {
+            Item::Ferramenta { nome, resumo, .. } => {
+                // Num navegador, o passo que deixou a página assim.
+                let legenda = if crate::navegacao::passo(nome).is_some() { super::mensagens::frase_da_chamada(nome, resumo, false) } else { String::new() };
                 for caminho in imagens::da_chamada(item, base) {
-                    juntar(caminho);
+                    juntar(caminho, legenda.clone());
                 }
             }
             _ => {}
@@ -492,9 +583,51 @@ mod testes_do_zoom {
 
 #[cfg(test)]
 mod testes {
-    use super::imagens_dos_itens;
+    use super::{imagens_dos_itens, vizinhas};
     use crate::modelo::Item;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    fn caminhos(itens: &[Item], base: &Path) -> Vec<PathBuf> {
+        imagens_dos_itens(itens, base).into_iter().map(|(caminho, _)| caminho).collect()
+    }
+
+    #[test]
+    fn a_tira_mostra_as_vizinhas_da_imagem_de_agora() {
+        assert_eq!(vizinhas(3, 1, 10), 0..3);
+        assert_eq!(vizinhas(50, 0, 10), 0..10);
+        assert_eq!(vizinhas(50, 25, 10), 20..30);
+        assert_eq!(vizinhas(50, 49, 10), 40..50);
+    }
+
+    /// O visor diz o que cada imagem é: o passo no navegador, a legenda da resposta.
+    #[test]
+    fn cada_imagem_do_visor_diz_o_que_e() {
+        let pasta = std::env::temp_dir().join(format!("vitral-visor-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        for nome in ["clique.jpg", "tela.png", "solta.png"] {
+            std::fs::write(pasta.join(nome), b"x").unwrap();
+        }
+        let itens = vec![
+            Item::Ferramenta {
+                id: "1".into(),
+                nome: "mcp__vitral__navegador_clicar".into(),
+                resumo: "navegador_clicar · Comprar em loja.com".into(),
+                resultado: Some(String::new()),
+                erro: false,
+                em: 0,
+                detalhe: None,
+                arquivo: None,
+                sub: None,
+                mudanca: None,
+                imagens: vec![pasta.join("clique.jpg")],
+                durou: 0,
+            },
+            Item::Assistente { texto: "Pronto:\n\n![A tela nova](tela.png)\n\ne ![x](solta.png) no meio".into(), em: 0 },
+        ];
+        let legendas: Vec<String> = imagens_dos_itens(&itens, &pasta).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(legendas, ["Clicou em Comprar", "A tela nova", ""]);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
 
     fn usuario(anexos: &[&str]) -> Item {
         Item::Usuario {
@@ -523,7 +656,7 @@ mod testes {
             usuario(&[&caminho("dois.jpg"), &caminho("um.png")]),
         ];
         assert_eq!(
-            imagens_dos_itens(&itens, &pasta),
+            caminhos(&itens, &pasta),
             vec![pasta.join("um.png"), pasta.join("tres.png"), pasta.join("dois.jpg")]
         );
         let _ = std::fs::remove_dir_all(&pasta);
@@ -559,7 +692,7 @@ mod testes {
             chamada("mcp__playwright__browser_take_screenshot", None, &["guardadas/print-2.png", "guardadas/print-1.png"]),
         ];
         assert_eq!(
-            imagens_dos_itens(&itens, &pasta),
+            caminhos(&itens, &pasta),
             vec![pasta.join("anexo.png"), pasta.join("guardadas/print-1.png"), pasta.join("lida.png"), pasta.join("guardadas/print-2.png")]
         );
         let _ = std::fs::remove_dir_all(&pasta);

@@ -2623,6 +2623,8 @@ pub fn resumo_ferramenta(nome: &str, entrada: &Value) -> String {
         // A primeira pergunta (as outras aparecem ao abrir a linha).
         "AskUserQuestion" => entrada["questions"][0]["question"].as_str().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string),
         _ if nome.starts_with("mcp__vitral__") => resumo_do_vitral(nome.trim_start_matches("mcp__vitral__"), entrada),
+        // Um MCP de navegador: o endereço aberto, o elemento clicado.
+        _ if nome.starts_with("mcp__") => crate::navegacao::detalhe_de_fora(nome, entrada),
         _ => None,
     };
     let nome = nome.strip_prefix("mcp__vitral__").unwrap_or(nome);

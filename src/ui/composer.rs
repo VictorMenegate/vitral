@@ -1619,11 +1619,14 @@ impl Janela {
                 } else {
                     format!("{detalhe}\n{}", caminho.display())
                 });
-                // A imagem é uma miniatura de 56 de altura (a largura pela proporção, até 96), sem
+                // A imagem é uma miniatura de 40 de altura (a largura pela proporção, até 120), sem
                 // fio claro, com o X no canto por cima; o arquivo é uma pílula escura com o ícone,
                 // o nome e o tamanho (dono, 27/11/2026: "melhora o design das imagens anexadas";
-                // era um risco de 24 de altura numa pílula de borda clara).
-                let (largura_mini, _) = super::imagens::medida_da_miniatura(lido.medidas, ALTURA_DA_MINIATURA, LARGURA_DA_MINIATURA);
+                // era um risco de 24 de altura numa pílula de borda clara). O print de celular, que
+                // ali era uma tira de 10, mostra o alto da tela na caixa inteira, como no balão.
+                let largura_mini = super::figuras::caixa_da_figura(lido.medidas, ALTURA_DA_MINIATURA, LARGURA_DA_MINIATURA).0.max(ALTURA_DA_MINIATURA);
+                // A menor que a caixa fica no tamanho dela, no meio.
+                let pequena = lido.medidas.is_some_and(|(l, a)| (l as f32) < largura_mini || (a as f32) < ALTURA_DA_MINIATURA);
                 let aberta = self.ilha.as_ref().is_some_and(|(c, p)| *c == chat && *p == caminho);
                 let abre_ilha = imagem && lido.existe;
                 let (chat_ilha, alvo_ilha) = (chat.clone(), caminho.clone());
@@ -1660,7 +1663,7 @@ impl Janela {
                         .group(GRUPO)
                         .relative()
                         .flex_none()
-                        .w(r(largura_mini.max(ALTURA_DA_MINIATURA)))
+                        .w(r(largura_mini))
                         .h(r(ALTURA_DA_MINIATURA))
                         .rounded(raio::de(12.))
                         .bg(Cores::preto())
@@ -1671,7 +1674,11 @@ impl Janela {
                         .on_click(abrir_ilha)
                         // O raio vai também na imagem: o `overflow_hidden` corta reto, e ela saía
                         // com os cantos retos dentro da moldura redonda (dono, 27/11/2026).
-                        .child(super::componentes::imagem_na_moldura(caminho.clone()).rounded(raio::de(12.)).object_fit(ObjectFit::Contain))
+                        .child(if pequena {
+                            super::componentes::imagem_na_moldura(caminho.clone()).rounded(raio::de(12.)).object_fit(ObjectFit::ScaleDown).into_any_element()
+                        } else {
+                            super::figuras::imagem(&caminho, largura_mini, ALTURA_DA_MINIATURA, raio::de(12.))
+                        })
                         // O X num disco escuro no canto, que aparece por inteiro com o ponteiro.
                         .child(
                             div()

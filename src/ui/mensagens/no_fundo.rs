@@ -22,6 +22,9 @@ pub(in crate::ui) fn acao_ao_vivo(atividade: &str) -> String {
         None if !atividade.contains(' ') => (atividade, ""),
         _ => return atividade.to_string(),
     };
+    if crate::navegacao::passo(nome).is_some() {
+        return format!("{}…", frase_da_chamada(nome, atividade.trim_end_matches('…'), true));
+    }
     let verbo = verbo_na_tela(nome, true);
     // O que não é uma ferramenta conhecida (o verbo volta o próprio nome) fica como veio.
     if verbo_da_ferramenta(nome, true) == nome_curto(nome) {

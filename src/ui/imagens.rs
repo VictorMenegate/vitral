@@ -10,12 +10,6 @@ use gpui_kit::{Hsla, SharedString, hsla};
 
 use crate::modelo::Item;
 
-/// Altura da miniatura dentro do chip da caixa de mensagem (o chip tem 28 de alto).
-/// 24 de altura num chip de 28: a miniatura ocupa quase tudo, com 2 de folga em volta (dono,
-/// 16/11/2026: "o espaçamento em volta da imagem tem que ser menor").
-pub const ALTURA_CHIP: f32 = 24.;
-/// Largura máxima da miniatura do chip: ela fica no lugar do ícone, antes do nome.
-pub const LARGURA_MAXIMA_CHIP: f32 = 52.;
 /// Lado mínimo da caixa da miniatura. Uma imagem de 24 px fica centrada num quadrado em vez de
 /// virar um risco entre as vizinhas, e o alvo do clique continua clicável.
 pub const LADO_MINIMO_MINIATURA: f32 = 56.;
@@ -286,6 +280,33 @@ pub fn imagens_do_texto(texto: &str, base: Option<&Path>) -> Vec<PathBuf> {
     achados
 }
 
+/// As imagens de uma linha que só tem imagens (`![a](a.png) ![b](b.png)`), cada uma com o texto
+/// alternativo dela. `None` com qualquer outra coisa na linha ou com uma que não está no disco: aí
+/// a linha segue sendo texto.
+pub fn linha_de_imagens(linha: &str, base: Option<&Path>) -> Option<Vec<(PathBuf, String)>> {
+    let mut achadas = Vec::new();
+    let mut resto = linha.trim();
+    while !resto.is_empty() {
+        let depois = resto.strip_prefix("![")?;
+        let (alt, depois) = depois.split_once("](")?;
+        let (alvo, depois) = depois.split_once(')')?;
+        let alvo = alvo.trim();
+        let alvo = alvo.split_whitespace().next().unwrap_or(alvo).trim_matches(['<', '>']);
+        achadas.push((caminho_de_imagem(alvo, base)?, alt.trim().to_string()));
+        resto = depois.trim_start();
+    }
+    (!achadas.is_empty()).then_some(achadas)
+}
+
+/// O texto alternativo que vale como legenda: o que só repete o nome do arquivo ou diz "imagem"
+/// não conta nada.
+pub fn legenda(alt: &str, caminho: &Path) -> Option<String> {
+    const VAZIAS: [&str; 10] = ["image", "imagem", "img", "screenshot", "print", "captura", "foto", "photo", "alt", "alt text"];
+    let igual = |outro: Option<&std::ffi::OsStr>| outro.is_some_and(|o| o.to_string_lossy().eq_ignore_ascii_case(alt));
+    let vale = !alt.is_empty() && !VAZIAS.contains(&alt.to_lowercase().as_str()) && !igual(caminho.file_name()) && !igual(caminho.file_stem());
+    vale.then(|| alt.to_string())
+}
+
 /// O caminho do disco que uma URL do markdown aponta, quando ela é uma imagem que está lá.
 fn caminho_de_imagem(uri: &str, base: Option<&Path>) -> Option<PathBuf> {
     let texto = uri.split(['#', '?']).next().unwrap_or(uri);
@@ -438,6 +459,24 @@ mod testes {
             vec![pasta.join("um.png"), pasta.join("dois.png")]
         );
         assert!(imagens_do_texto("sem imagem nenhuma", Some(&pasta)).is_empty());
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn a_linha_so_de_imagens_vira_figura_com_a_legenda() {
+        let pasta = std::env::temp_dir().join(format!("vitral-linha-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("a.png"), b"x").unwrap();
+        let base = Some(pasta.as_path());
+        let a = pasta.join("a.png");
+        assert_eq!(linha_de_imagens("![A tela nova](a.png)", base), Some(vec![(a.clone(), "A tela nova".to_string())]));
+        assert_eq!(linha_de_imagens("![](a.png)  ![b](a.png)", base).map(|l| l.len()), Some(2));
+        // Com texto junto, com uma que sumiu e sem imagem, segue sendo texto.
+        for linha in ["Veja ![x](a.png)", "![x](a.png) ali", "![x](sumiu.png)", "![x](a.png", "texto", ""] {
+            assert_eq!(linha_de_imagens(linha, base), None, "{linha}");
+        }
+        assert_eq!(legenda("A tela nova", &a).as_deref(), Some("A tela nova"));
+        assert!(legenda("a.png", &a).is_none() && legenda("A", &a).is_none() && legenda("Screenshot", &a).is_none() && legenda("", &a).is_none());
         let _ = std::fs::remove_dir_all(&pasta);
     }
 

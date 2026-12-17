@@ -21,6 +21,7 @@ mod bots;
 mod ideias;
 mod a2ui;
 mod marcas_na_pagina;
+mod navegacao;
 mod navegador;
 mod imagens_recebidas;
 mod importar;

@@ -805,7 +805,7 @@ impl Janela {
             .child(cabecalho)
             .child(corpo)
             .children(chat.zip(ix).filter(|_| subagente.is_none()).and_then(|(chat, ix)| self.fila_do_painel(motor_entidade, &chat.id, ix, window, cx)))
-            .children(chat.filter(|_| subagente.is_none()).and_then(|chat| self.faixa_do_navegador(motor, &chat.id, window, cx)))
+            .children(chat.filter(|_| subagente.is_none()).and_then(|chat| self.faixa_do_navegador(motor, &chat.id, caixa_estreita, window, cx)))
             .children(faixa)
             // No lugar da caixa, o pé da conversa do subagente: o que ela é e em que pé ele está.
             .when_some(subagente, |s, sub| s.child(self.pe_do_subagente(motor, sub, caixa_estreita, window, cx)))

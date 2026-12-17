@@ -4736,7 +4736,7 @@ impl Motor {
                 Item::Entrega { de, texto: t, .. } => {
                     texto.push_str(&format!("## Mensagem de {de}\n\n{t}\n\n"))
                 }
-                Item::Ferramenta { resumo, .. } => texto.push_str(&format!("- (ferramenta) {resumo}\n")),
+                Item::Ferramenta { nome, resumo, .. } => texto.push_str(&format!("- (ferramenta) {}\n", crate::navegacao::para_outro_agente(nome, resumo))),
                 Item::Vez { agente, .. } => texto.push_str(&format!("### Vez do {}\n\n", agente.nome())),
                 Item::Revisao { de, texto: t, .. } => texto.push_str(&format!("## Revisão do {}\n\n{t}\n\n", de.nome())),
                 Item::Raciocinio { .. } | Item::Aviso { .. } | Item::Cartao { .. } | Item::FimDoAgente { .. } | Item::Desconhecido(_) => {}
@@ -5977,7 +5977,7 @@ fn o_que_o_outro_fez(itens: &[Item], este: Agente, outro: Agente) -> Option<Stri
             Item::Entrega { de, texto, .. } => linhas.push(format!("[de: {de}] {}", texto.trim())),
             Item::Assistente { texto, .. } if do_outro => linhas.push(format!("{}: {}", outro.nome(), texto.trim())),
             Item::Ferramenta { nome, resumo, arquivo, erro, .. } if do_outro => {
-                let alvo = arquivo.as_deref().unwrap_or(resumo.as_str());
+                let alvo = arquivo.clone().unwrap_or_else(|| crate::navegacao::para_outro_agente(nome, resumo));
                 let alvo: String = alvo.chars().take(160).collect();
                 linhas.push(format!("{} usou {nome}{}: {alvo}", outro.nome(), if *erro { " (deu erro)" } else { "" }));
             }

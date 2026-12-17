@@ -371,7 +371,7 @@ pub(super) fn icone_do_arquivo(caminho: &str) -> Lucide {
 
 /// Reparte as cores do texto inteiro (as linhas juntadas com '\n') pelas linhas, com as faixas
 /// contadas a partir do começo de cada linha.
-fn cores_por_linha(
+pub(super) fn cores_por_linha(
     linhas: &[SharedString],
     estilos: Vec<(Range<usize>, HighlightStyle)>,
 ) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {

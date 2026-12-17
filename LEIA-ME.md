@@ -1506,10 +1506,23 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   enquanto trabalham e recolhem ao terminar, respeitando a escolha manual. Dentro do grupo, o verbo
   tem uma coluna de 56 para os detalhes ficarem alinhados. A chamada solta (sozinha entre duas
   falas) começa na coluna do cabeçalho de grupo, sem ramo, e com o detalhe logo depois do verbo.
-  Recolhido, o grupo mostra as imagens que as chamadas dele leram ou gravaram: uma só, na pílula
-  dela; mais de uma, numa linha só (`pilha_de_imagens`): a pilha de até 4 miniaturas quadradas de
-  22, sobrepostas como avatares, e "9 imagens", com os nomes na dica (até 10); o clique abre o
-  visor na primeira, e as setas passam pelas outras. Aberto, cada chamada mostra a pílula dela.
+  Recolhido, o grupo mostra as imagens que as chamadas dele leram ou gravaram numa fileira
+  (`figuras::fileira`): as últimas 5, de 104 por 65, com "+N" na primeira quando há mais. Aberto,
+  cada chamada mostra a dela.
+  **As figuras** (`src/ui/figuras.rs`; dono, 17/12/2026: "melhorias na forma de ver as imagens e o
+  navegador, mais integrado à interface e útil para ver o que está fazendo"). Eram uma pílula de 24
+  px, e só o clique dizia o que havia nela. Agora toda imagem da conversa aparece em tamanho de
+  ver, na proporção dela: até 320 de altura a que a resposta aponta sozinha (160 quando são
+  várias), 150 a de uma chamada, 72 a que você mandou. A caixa é reservada antes de a imagem
+  chegar (as medidas saem do cabeçalho do arquivo), então a conversa não pula, e o que vai à tela é
+  uma miniatura do tamanho exato, reduzida fora da thread da interface. Com o ponteiro em cima,
+  Copiar e Mostrar na pasta; o clique abre o visor. A imagem citada num parágrafo só dela sai ali
+  mesmo, com a legenda do `![…]`; a citada no meio de uma frase vai para o fim da resposta
+  (`mensagens::trechos_da_resposta`).
+  **O visor** (`src/ui/visor_imagem.rs`) passa por todas as imagens do chat com as setas ou pela
+  tira de miniaturas embaixo, e o título da que veio do navegador é o passo dela ("Clicou em
+  Comprar"), com o nome do arquivo embaixo. Na bancada, `VITRAL_TELA=visor:<segundos>` o abre na
+  última imagem.
   **Imagem que a ferramenta devolve** (`src/imagens_recebidas.rs`; a ideia veio do Paseo). O
   print de um MCP de navegador (chrome-devtools, playwright), a imagem gerada e o Read de uma
   imagem chegam em base64 dentro do `tool_result`; a conversa mostrava só "(image/png)". Agora o
@@ -1522,9 +1535,8 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   mesma imagem de novo não grava outro arquivo; a extensão segue a assinatura dos bytes (PNG,
   JPEG, GIF, WebP), e o que a conversa não sabe mostrar continua como a marca no texto
   ("(image/svg+xml)"). A pasta do chat é só do dono (0700, os arquivos 0600). A chamada mostra a
-  miniatura de cada imagem (`imagens::da_chamada`; mais de uma, lado a lado), que entra na pilha
-  do grupo recolhido e na fila do visor junto com as anexadas, sempre como miniatura que abre no
-  visor, nunca como imagem grande no meio do texto (dono, 17/11/2026). No Read de uma imagem
+  figura de cada imagem (`imagens::da_chamada`; mais de uma, lado a lado), que entra na fileira
+  do grupo recolhido e na fila do visor junto com as anexadas. No Read de uma imagem
   vale a do disco, inteira, enquanto ela está lá; apagada (um print em /tmp), fica a guardada,
   que é a que o modelo viu. **Tetos e limpeza:** 10 MB por imagem (`TETO_POR_IMAGEM`; a maior não
   é guardada e o resultado diz "passa do teto de 10 MB e não foi guardada"), 100 MB por chat
@@ -1584,7 +1596,10 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   vermelho e as que entraram em verde, com 3 linhas iguais em volta de cada mudança, "… 9 linhas
   iguais" no que ficou de fora entre duas mudanças, e a palavra trocada com o fundo mais forte
   dentro da linha. Antes o lado antigo vinha inteiro em vermelho e o novo inteiro em verde: uma
-  palavra trocada em 10 linhas eram 20 linhas coloridas. As linhas são casadas pela subsequência
+  palavra trocada em 10 linhas eram 20 linhas coloridas. O código do diff tem as cores da
+  linguagem, como no painel de arquivos, e quem diz o que saiu e o que entrou é o fundo e o sinal
+  na coluna da esquerda (`src/ui/mensagens/diff.rs`, 17/12/2026; na bancada,
+  `VITRAL_TELA=diff:<segundos>` abre os diffs do chat à vista). As linhas são casadas pela subsequência
   comum que já punha a edição sobre o arquivo (`edicao::casar`, com o mesmo teto de 250 mil
   comparações: acima dele ficam o começo e o fim iguais, e o meio sai e entra). A palavra é
   marcada quando saíram e entraram o mesmo número de linhas seguidas (a primeira com a primeira),
@@ -3133,6 +3148,24 @@ do dono, em home, busca e produto, e passou o que faltava):
 - O teste `navegador_de_verdade` (ignorado, roda com o Helium) confere o quadro chegando a cada
   mudança da página, no tamanho pedido e com o tamanho da página, e a caixa do alvo. O aceite
   tira a foto do agente clicando com `FOTO_DO_CURSOR=<arquivo.png>`.
+
+**O navegador dentro da conversa** (dono, 17/12/2026: "mais integrado à interface e útil para ver
+o que está fazendo"):
+
+- **A faixa da página** (`src/ui/navegador_na_conversa.rs`), na coluna da caixa de mensagem, em
+  cima dela. Com o agente mexendo na página, mostra o vídeo dela com o cursor e o contorno do
+  agente e os 3 últimos passos; 45 s depois do último passo, ou com o turno no fim, volta a uma
+  linha com o título e o site. O clique abre a página na janela inteira.
+- **Um quadro por passo.** Cada `navegador_*` que muda a página guarda nela uma foto de depois da
+  ação (`Motor::ao_fotografar_o_passo`), pequena na ponta da linha da chamada, com a prévia grande na
+  dica e o visor no clique. É para quem lê: o modelo não a recebe. A foto tem 3 s de prazo
+  (`PRAZO_DA_FOTO`); sem ela, o passo segue sem quadro.
+- **As frases** (`src/navegacao.rs`): a linha diz o passo e o alvo pelo nome ("Clicou em Comprar",
+  "Escreveu em Buscar"), o grupo vira "Navegou em pt.wikipedia.org", e as ferramentas dos MCPs
+  chrome-devtools e playwright usam as mesmas. O texto da página, que vai no resultado, não segue
+  para outro agente (`para_outro_agente`) na exportação nem na troca de IA.
+- Na bancada, `[mcp navegador_abrir {"url":"…"} | 25]` na mensagem chama a ferramenta e espera 25 s
+  antes de seguir. Com um perfil novo do navegador, os primeiros 30 s são lentos e prendem a foto.
 
 **Assumir, flutuar e falar com o agente** (02/12/2026, mesmo pedido):
 

@@ -35,6 +35,7 @@ use super::{
     busca_conversa::{self, Campo, Realce, RolarAoAchado, TextoAchado},
     composer::{self, PararTurno, nome_do_modo},
     edicao::LinhaDoDiff,
+    figuras::{self, Lugar},
     imagens,
     movimento::{self, De},
     paineis::tamanho_da_conversa,
@@ -52,6 +53,7 @@ pub(super) mod historico;
 pub(super) mod no_fundo;
 
 use a_vista::{Assinatura, ChaveDoBloco, Medida, TipoDaChave, Vista};
+mod diff;
 mod erros;
 mod revisao;
 
@@ -1562,9 +1564,19 @@ impl Janela {
                 // As pílulas chegam a 5 da borda de fora do balão, e não aos 11 do texto: em volta
                 // delas sobrava muito (dono, 17/11/2026).
                 let pilulas = (!anexos.is_empty()).then(|| {
-                    h_flex().flex_wrap().gap(esp::E6).ml(r(-(folga - 6.))).children(
-                        anexos.iter().enumerate().map(|(i, a)| pilula_de_arquivo(format!("anexo-{chave}-{i}"), a, &contexto.chat.id, true, cx)),
-                    )
+                    // As imagens, em tamanho de reconhecer; os outros arquivos (e a imagem que saiu
+                    // do disco), na pílula com o nome.
+                    let (fotos, arquivos): (Vec<PathBuf>, Vec<PathBuf>) =
+                        anexos.iter().cloned().partition(|a| crate::claude::tipo_imagem(a).is_some() && imagens::anexo(a).existe);
+                    v_flex()
+                        .gap(esp::E6)
+                        .ml(r(-(folga - 6.)))
+                        .when(!fotos.is_empty(), |s| s.child(figuras::figuras(&format!("anexo-{chave}"), &fotos, Lugar::Balao, &contexto.chat.id, cx)))
+                        .when(!arquivos.is_empty(), |s| {
+                            s.child(h_flex().flex_wrap().gap(esp::E6).children(
+                                arquivos.iter().enumerate().map(|(i, a)| pilula_de_arquivo(format!("arquivo-{chave}-{i}"), a)),
+                            ))
+                        })
                 });
                 let com_texto = !texto.trim().is_empty();
                 // O balão é azul bem baixo (o destaque misturado à base, opaco): diz de quem é a
@@ -1946,8 +1958,9 @@ impl Janela {
         let realce = contexto.busca.realce(indice, Campo::Texto);
         // As imagens que a resposta aponta em `![](…)`: o kit desenha a imagem do markdown na
         // altura de uma linha de texto (tamanho de ícone) ou, sozinha num parágrafo, sem teto
-        // nenhum de altura. Nenhum dos dois serve à conversa, então elas ganham aqui a mesma
-        // miniatura dos anexos, que abre no visor.
+        // nenhum de altura. Nenhum dos dois serve à conversa, então elas ganham aqui uma figura em
+        // tamanho de ver (`figuras.rs`), que abre no visor: no ponto do texto em que foram citadas,
+        // se estão numa linha só delas; embaixo da resposta, se estão no meio de uma frase.
         let apontadas = imagens::imagens_do_texto(texto, Some(&contexto.chat.cwd));
         let chat_id = contexto.chat.id.clone();
         // Uma citação em bloco ("> ...") ganha o Copiar dela, como o bloco de código (dono,
@@ -1956,12 +1969,28 @@ impl Janela {
         // as ações da citação, então a resposta com citação é partida em trechos, e cada citação
         // é desenhada à parte, com o mesmo estilo e o botão no canto. A busca conta as ocorrências
         // trecho a trecho, na ordem do texto. Sem citação, a resposta é um texto só, como antes.
-        let trechos = trechos_com_citacoes(&ligado);
-        let corpo = if trechos.iter().any(|(citacao, _)| *citacao) {
+        let trechos = trechos_da_resposta(&ligado, &contexto.chat.cwd);
+        let no_ponto: Vec<PathBuf> = trechos
+            .iter()
+            .filter_map(|t| if let Trecho::Figuras(lista, _) = t { Some(lista) } else { None })
+            .flatten()
+            .map(|(caminho, _)| caminho.clone())
+            .collect();
+        let no_fim: Vec<PathBuf> = apontadas.iter().filter(|a| !no_ponto.contains(a)).cloned().collect();
+        let corpo = if trechos.iter().any(|t| !matches!(t, Trecho::Texto(_))) {
             let mut antes = 0;
             v_flex()
                 .gap(esp::E12)
-                .children(trechos.into_iter().enumerate().map(|(i, (citacao, trecho))| {
+                .children(trechos.into_iter().enumerate().map(|(i, trecho)| {
+                    let (citacao, trecho) = match trecho {
+                        Trecho::Figuras(lista, cru) => {
+                            // A busca conta o texto alternativo, que está no texto da resposta.
+                            antes += if realce.vazio() { 0 } else { super::busca_conversa::faixas(&cru, &realce.termo).len() };
+                            return figuras::figuras_com_legenda(&format!("no-ponto-{chave}-{i}"), &lista, &chat_id, cx);
+                        }
+                        Trecho::Citacao(texto) => (true, texto),
+                        Trecho::Texto(texto) => (false, texto),
+                    };
                     let n = if realce.vazio() { 0 } else { super::busca_conversa::faixas(&trecho, &realce.termo).len() };
                     let realce_do_trecho = realce.trecho(antes, n);
                     antes += n;
@@ -2001,10 +2030,8 @@ impl Janela {
             .w_full()
             .gap(esp::E8)
             .child(corpo)
-            .when(!apontadas.is_empty(), |s| {
-                s.child(h_flex().flex_wrap().gap(esp::E6).children(apontadas.iter().enumerate().map(|(i, caminho)| {
-                    pilula_de_arquivo(format!("resposta-{chave}-{i}"), caminho, &chat_id, false, cx)
-                })))
+            .when(!no_fim.is_empty(), |s| {
+                s.child(figuras::figuras(&format!("resposta-{chave}"), &no_fim, Lugar::Resposta, &chat_id, cx))
             })
             // Os arquivos que a resposta entrega para ver (a página, o PDF, a planilha), cada um com
             // os jeitos de abrir dele. As imagens já em miniatura acima não repetem.
@@ -2338,6 +2365,64 @@ pub(super) fn trechos_com_citacoes(texto: &str) -> Vec<(bool, String)> {
             (!t.trim().is_empty()).then_some((c, t))
         })
         .collect()
+}
+
+/// Um trecho da resposta, desenhado à parte dos vizinhos.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Trecho {
+    Texto(String),
+    /// Uma citação em bloco, com o Copiar dela.
+    Citacao(String),
+    /// Linhas que só têm imagens: cada uma com o texto alternativo, e o markdown como veio.
+    Figuras(Vec<(PathBuf, String)>, String),
+}
+
+/// A resposta em trechos: as citações e as imagens saem do texto corrido, no lugar em que estão.
+pub(super) fn trechos_da_resposta(texto: &str, cwd: &Path) -> Vec<Trecho> {
+    let mut saida = Vec::new();
+    for (citacao, trecho) in trechos_com_citacoes(texto) {
+        if citacao || !trecho.contains("![") {
+            saida.push(if citacao { Trecho::Citacao(trecho) } else { Trecho::Texto(trecho) });
+            continue;
+        }
+        let mut corrido = String::new();
+        let mut cerca: Option<&str> = None;
+        let guardar = |corrido: &mut String, saida: &mut Vec<Trecho>| {
+            let texto = std::mem::take(corrido);
+            let texto = texto.trim_matches('\n');
+            if !texto.trim().is_empty() {
+                saida.push(Trecho::Texto(texto.to_string()));
+            }
+        };
+        for linha in trecho.split('\n') {
+            let aparada = linha.trim_start();
+            let marca = ["```", "~~~"].into_iter().find(|m| aparada.starts_with(m));
+            match (cerca, marca) {
+                (None, Some(m)) => cerca = Some(m),
+                (Some(aberta), Some(m)) if aberta == m => cerca = None,
+                _ => {}
+            }
+            // Com recuo, a imagem é de um item de lista: tirá-la de lá partiria a lista.
+            let achadas = (cerca.is_none() && linha.starts_with("![")).then(|| imagens::linha_de_imagens(linha, Some(cwd))).flatten();
+            let Some(achadas) = achadas else {
+                corrido.push_str(linha);
+                corrido.push('\n');
+                continue;
+            };
+            guardar(&mut corrido, &mut saida);
+            match saida.last_mut() {
+                // Uma embaixo da outra no markdown: são do mesmo conjunto, lado a lado.
+                Some(Trecho::Figuras(lista, cru)) => {
+                    lista.extend(achadas);
+                    cru.push('\n');
+                    cru.push_str(linha);
+                }
+                _ => saida.push(Trecho::Figuras(achadas, linha.to_string())),
+            }
+        }
+        guardar(&mut corrido, &mut saida);
+    }
+    saida
 }
 
 /// O que o Copiar de uma citação leva: o texto sem os ">" e sem as marcas de markdown que não
@@ -2766,6 +2851,7 @@ fn selo_ultracode() -> Div {
 /// admin.py"; o que ele disse fica como está.
 pub(super) fn detalhe_do_passo(passo: &str) -> String {
     match passo.split_once(" · ") {
+        Some((nome, _)) if crate::navegacao::passo(nome).is_some() => frase_da_chamada(nome, passo, false),
         Some((nome, resto)) if !nome.contains(' ') => format!("{} {resto}", verbo_na_tela(nome, false)),
         _ => passo.to_string(),
     }
@@ -2823,66 +2909,11 @@ fn contagem_do_diff(pedido: &str) -> Option<(usize, usize)> {
 /// 80 passos de rolagem (78 ms por passo).
 pub(super) const ITENS_NA_TELA: usize = 60;
 
-/// Quantas miniaturas a pilha do grupo recolhido mostra (abrir o grupo mostra todas, cada uma na
-/// linha da chamada dela) e quantos nomes vão na dica dela.
-const IMAGENS_NA_PILHA: usize = 4;
-const NOMES_NA_DICA: usize = 10;
-
-/// A linha das imagens de um grupo recolhido: a pilha de miniaturas quadradas de 22, sobrepostas
-/// 6 com a borda do fundo entre elas (como avatares empilhados), e "9 imagens". O clique abre o
-/// visor na primeira; a dica tem os nomes.
-/// A dica da pilha: os nomes, até `NOMES_NA_DICA`, e "e mais N".
-fn dica_da_pilha(nomes: &[String]) -> String {
-    let mut linhas: Vec<String> = nomes.iter().take(NOMES_NA_DICA).cloned().collect();
-    if nomes.len() > NOMES_NA_DICA {
-        linhas.push(crate::tr!("e mais {n}", n = nomes.len() - NOMES_NA_DICA).to_string());
-    }
-    linhas.join("\n")
+/// As imagens das chamadas escondidas num recolhido, embaixo da linha dele.
+fn fileira_do_recolhido(id: &str, lista: &[PathBuf], contexto: &Contexto, cx: &Context<Janela>) -> AnyElement {
+    div().w_full().pl(RECUO_DO_LOG).py(esp::E4).child(figuras::fileira(id, lista, !larga(contexto.nivel), &contexto.chat.id, cx)).into_any_element()
 }
 
-fn pilha_de_imagens(chat: &str, lista: &[(usize, PathBuf)], cx: &Context<Janela>) -> AnyElement {
-    let n = lista.len();
-    let nomes: Vec<String> = lista.iter().map(|(_, c)| imagens::nome_do_arquivo(c)).collect();
-    let dica = SharedString::from(dica_da_pilha(&nomes));
-    let (primeiro, primeira) = lista[0].clone();
-    let chat_id = chat.to_string();
-    h_flex().pl(RECUO_DO_LOG).py(esp::E4).child(
-        h_flex()
-            .id(SharedString::from(format!("pilha-{chat}:{primeiro}")))
-            .flex_none()
-            .h(r(28.))
-            .pl(esp::E4)
-            .pr(esp::E8)
-            .gap(esp::E8)
-            .rounded(raio::de(28.))
-            .cursor_pointer()
-            .hover(|s| s.bg(Cores::hover()))
-            .child(h_flex().flex_none().children(lista.iter().take(IMAGENS_NA_PILHA).enumerate().map(|(i, (_, caminho))| {
-                div()
-                    .flex_none()
-                    .size(r(22.))
-                    .when(i > 0, |s| s.ml(r(-6.)))
-                    .rounded(raio::CONTROLE)
-                    .border_2()
-                    .border_color(Cores::cartao_opaco())
-                    .bg(Cores::preto())
-                    .overflow_hidden()
-                    .child(super::componentes::imagem_na_moldura(caminho.clone()).rounded(raio::CONTROLE).object_fit(ObjectFit::Cover))
-            })))
-            .child(div().flex_none().metadado().text_color(Cores::tenue()).child(contagem(n, &crate::tr!("imagem"), &crate::tr!("imagens"))))
-            .on_click(cx.listener(move |this, _, window, cx| this.abrir_visor(&chat_id, &primeira, window, cx)))
-            .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx)),
-    )
-    .into_any_element()
-}
-
-/// Um arquivo na conversa, como a extensão do Claude Code mostra (dono, 16/11/2026: "faz as
-/// imagens que mando e a que você usa ficar igual fica aqui"): uma pílula com a miniatura (ou o
-/// ícone), o nome e as medidas da imagem (ou o tamanho do arquivo). Serve aos anexos das suas
-/// mensagens, às imagens que a resposta aponta e às que uma chamada leu ou gravou; o clique numa
-/// imagem abre o visor. O que saiu do disco fica apagado, com "sumiu". Dentro do seu balão
-/// (`no_balao`), a pílula vai no poço escuro, da família do código do balão: o cinza opaco parecia
-/// colado de fora no azul (balão e cartão de erro, 16/11/2026).
 /// Um arquivo que a resposta entrega, num cartão de duas linhas: o ícone do tipo num quadrado, o
 /// nome e, embaixo, a extensão e o tamanho; à direita, os jeitos de abrir em botões de ícone, com
 /// o nome na dica. O clique no cartão faz o primeiro. A página vai ao navegador ou ao código aqui;
@@ -2989,83 +3020,52 @@ fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entr
         .into_any_element()
 }
 
-fn pilula_de_arquivo(id: String, caminho: &Path, chat: &str, no_balao: bool, cx: &Context<Janela>) -> AnyElement {
+/// Um arquivo que você mandou e não é imagem (ou a imagem que saiu do disco), numa pílula com o
+/// ícone, o nome cortado no meio e o tamanho; o que saiu do disco fica apagado, com "sumiu". Vai no
+/// poço escuro, da família do código do balão: o cinza opaco parecia colado de fora no azul (balão
+/// e cartão de erro, 16/11/2026). As imagens são figuras (`figuras.rs`).
+fn pilula_de_arquivo(id: String, caminho: &Path) -> AnyElement {
     let lido = imagens::anexo(caminho);
     let nome = imagens::nome_do_arquivo(caminho);
     let detalhe = lido.detalhe();
-    let imagem = crate::claude::tipo_imagem(caminho).is_some();
     let dica = SharedString::from(match (lido.existe, detalhe.is_empty()) {
         (false, _) => crate::tr!("Não está mais em {caminho}", caminho = caminho.display()).to_string(),
         (true, true) => format!("{nome}\n{}", caminho.display()),
         (true, false) => format!("{nome} · {detalhe}\n{}", caminho.display()),
     });
-    let medida = match (lido.medidas, &lido.tamanho) {
-        (Some((largura, altura)), _) => format!("{largura}×{altura}"),
-        (None, Some(tamanho)) => tamanho.to_string(),
-        (None, None) => crate::tr!("sumiu").to_string(),
+    let medida = match &lido.tamanho {
+        Some(tamanho) => tamanho.to_string(),
+        None => crate::tr!("sumiu").to_string(),
     };
-    let abre = imagem && lido.existe;
-    let simbolo = if abre {
-        let (largura, altura) = imagens::medida_da_miniatura(lido.medidas, imagens::ALTURA_CHIP, imagens::LARGURA_MAXIMA_CHIP);
-        div()
-            .flex_none()
-            .w(r(largura.max(imagens::ALTURA_CHIP)))
-            .h(r(altura.max(imagens::ALTURA_CHIP)))
-            .rounded(raio::CONTROLE)
-            .bg(Cores::preto())
-            .overflow_hidden()
-            // O canto vai na própria imagem: o `overflow_hidden` corta reto, e a miniatura saía
-            // quadrada dentro da caixa redonda (dono, 19/11/2026: "faz as mensagens ficar redonda").
-            .child(super::componentes::imagem_na_moldura(caminho.to_path_buf()).rounded(raio::CONTROLE).object_fit(ObjectFit::Cover))
-            .into_any_element()
-    } else {
-        let (icone, cor) = match (imagem, lido.existe) {
-            (true, false) => (Lucide::ImageOff, Cores::apagado()),
-            (false, false) => (Lucide::FileX, Cores::apagado()),
-            (true, true) => (Lucide::Image, Cores::tenue()),
-            (false, true) => (Lucide::File, Cores::tenue()),
-        };
-        icone_de(icone, 14.).text_color(cor).into_any_element()
+    let (icone, cor) = match (crate::claude::tipo_imagem(caminho).is_some(), lido.existe) {
+        (true, _) => (Lucide::ImageOff, Cores::apagado()),
+        (false, false) => (Lucide::FileX, Cores::apagado()),
+        (false, true) => (Lucide::File, Cores::tenue()),
     };
-    let (chat, alvo) = (chat.to_string(), caminho.to_path_buf());
-    // A imagem é só a miniatura, uma bolinha (dono, 17/11/2026: "a imagem tem que ficar uma
-    // bolinha só"): o nome e o tamanho vão na dica, e o clique abre o visor.
-    if abre {
-        return div()
-            .id(SharedString::from(id))
-            .flex_none()
-            .p(px(1.))
-            .rounded(raio::CONTROLE)
-            .border_1()
-            .border_color(if no_balao { Cores::borda() } else { Cores::borda_forte() })
-            .cursor_pointer()
-            .hover(|s| s.border_color(Cores::destaque()))
-            .child(simbolo)
-            .on_click(cx.listener(move |this, _, window, cx| this.abrir_visor(&chat, &alvo, window, cx)))
-            .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-            .into_any_element();
-    }
     h_flex()
         .id(SharedString::from(id))
         .flex_none()
         .max_w_full()
         .h(r(28.))
-        .map(|s| if abre { s.pl(esp::E2) } else { s.pl(esp::E8) })
-        .pr(esp::E8)
+        .px(esp::E8)
         .gap(esp::E6)
         .rounded(raio::de(28.))
-        .bg(if no_balao { Cores::recuo() } else { Cores::cartao_elevado() })
+        .bg(Cores::recuo())
         .border_1()
-        .border_color(if no_balao { Cores::borda() } else { Cores::borda_forte() })
+        .border_color(Cores::borda())
         .metadado()
-        .child(simbolo)
-        .child(div().min_w_0().max_w(r(220.)).truncate().text_color(if lido.existe { Cores::texto() } else { Cores::tenue() }).child(nome))
+        .child(icone_de(icone, 14.).text_color(cor))
+        .child(
+            div()
+                .min_w_0()
+                .max_w(r(220.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .text_color(if lido.existe { Cores::texto() } else { Cores::tenue() })
+                .child(nome),
+        )
         .child(div().flex_none().text_color(Cores::tenue()).child(medida))
-        .when(abre, |s| {
-            s.cursor_pointer()
-                .hover(|s| s.bg(Cores::hover()))
-                .on_click(cx.listener(move |this, _, window, cx| this.abrir_visor(&chat, &alvo, window, cx)))
-        })
         .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
         .into_any_element()
 }
@@ -3221,14 +3221,25 @@ fn coluna_do_icone() -> Div {
 /// cortado, o fim levava o último número junto ("leu 3 arqu…") (relatório de design, 16/11/2026).
 pub(super) fn resumo_das_chamadas(chamadas: &[(usize, &Item)], curto: bool) -> String {
     let (mut comandos, mut leituras, mut buscas, mut outras, mut pensamentos) = (0, 0, 0, 0, 0);
+    // Os passos no navegador contam pelos sites: "navegou em loja.com" diz mais que "7 ferramentas".
+    let (mut navegou, mut sites) = (0, Vec::<String>::new());
     // As chamadas que mexem nos passos do agente não contam como "N ferramentas": com as
     // ferramentas de tarefa, cada passo criado, começado e concluído é uma chamada.
     let mut passos = false;
     for (_, item) in chamadas {
         match item {
             Item::Raciocinio { .. } => pensamentos += 1,
-            Item::Ferramenta { nome, .. } => match nome.as_str() {
+            Item::Ferramenta { nome, resumo, .. } => match nome.as_str() {
                 nome if crate::motor::passos::e_de_passos(nome) => passos = true,
+                nome if crate::navegacao::passo(nome).is_some() => {
+                    navegou += 1;
+                    if crate::navegacao::passo(nome) == Some(crate::navegacao::Passo::Abrir)
+                        && let Some(site) = resumo.split_once(" · ").and_then(|(_, url)| crate::navegacao::site(url))
+                        && !sites.contains(&site)
+                    {
+                        sites.push(site);
+                    }
+                }
                 "Bash" => comandos += 1,
                 "Read" => leituras += 1,
                 "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {}
@@ -3241,6 +3252,12 @@ pub(super) fn resumo_das_chamadas(chamadas: &[(usize, &Item)], curto: bool) -> S
     // Até dois arquivos, o nome deles ("editou carrinho.py e motor.rs"); acima, a contagem (5.1).
     let editados = editados_nas_chamadas(chamadas.iter().map(|(_, item)| *item));
     let mut partes = Vec::new();
+    let navegou = (navegou > 0).then(|| match sites.as_slice() {
+        [] => contagem(navegou, &crate::tr!("passo no navegador"), &crate::tr!("passos no navegador")),
+        [site] => crate::tr!("navegou em {site}", site = site).to_string(),
+        varios => crate::tr!("navegou em {n} sites", n = varios.len()).to_string(),
+    });
+    partes.extend(navegou);
     if curto {
         if comandos > 0 { partes.push(contagem(comandos, &crate::tr!("comando"), &crate::tr!("comandos"))); }
         if (1..=2).contains(&editados.len()) { partes.push(editou(&editados)); }
@@ -3369,9 +3386,7 @@ fn resumo_ao_vivo(itens: &[Item], turno: TurnoRecolhivel) -> String {
     let chamadas = trecho.iter().filter(|i| matches!(i, Item::Ferramenta { .. })).count();
     let agora = trecho.iter().rev().find_map(|i| match i {
         Item::Ferramenta { nome, resumo, resultado, .. } => {
-            let detalhe = detalhe_da_chamada(nome, resumo);
-            let verbo = verbo_na_tela(nome, resultado.is_none());
-            Some(if detalhe.is_empty() { verbo } else { format!("{verbo} {detalhe}") })
+            Some(frase_da_chamada(nome, resumo, resultado.is_none()))
         }
         Item::Raciocinio { .. } => Some(crate::tr!("Pensou").to_string()),
         _ => None,
@@ -3886,29 +3901,19 @@ impl Janela {
         });
         // Recolhido, o grupo ainda mostra as imagens que as chamadas escondidas leram ou gravaram.
         let escondidas = &chamadas[..chamadas.len() - mostradas.len()];
-        let mut imagens_do_grupo: Vec<(usize, PathBuf)> = Vec::new();
-        for (indice, item) in escondidas {
+        let mut imagens_do_grupo: Vec<PathBuf> = Vec::new();
+        for (_, item) in escondidas {
             for imagem in imagens::da_chamada(item, &contexto.chat.cwd) {
-                if !imagens_do_grupo.iter().any(|(_, outra)| *outra == imagem) {
-                    imagens_do_grupo.push((*indice, imagem));
+                if !imagens_do_grupo.contains(&imagem) {
+                    imagens_do_grupo.push(imagem);
                 }
             }
         }
-        // Uma imagem só fica na pílula dela. Mais de uma vira uma linha só: a pilha de até 4
-        // miniaturas, "9 imagens" e, no clique, o visor na primeira (as setas passam pelas outras)
-        // (dono, 16/11/2026: "tá meio ruim isso aqui, tinha que ser mais organizado": eram pílulas
-        // de larguras diferentes quebrando em 8 linhas, com um "+1" solto no fim).
-        let fileira = match imagens_do_grupo.as_slice() {
-            [] => None,
-            [(indice, imagem)] => Some(
-                h_flex()
-                    .pl(RECUO_DO_LOG)
-                    .py(esp::E4)
-                    .child(pilula_de_arquivo(format!("img-{}:{indice}:g", contexto.chat.id), imagem, &contexto.chat.id, false, cx))
-                    .into_any_element(),
-            ),
-            varias => Some(pilha_de_imagens(&contexto.chat.id, varias, cx)),
-        };
+        // Numa linha só, todas do mesmo tamanho (dono, 16/11/2026: "tá meio ruim isso aqui, tinha que
+        // ser mais organizado": eram pílulas de larguras diferentes quebrando em 8 linhas).
+        let fileira = (!imagens_do_grupo.is_empty()).then(|| {
+            fileira_do_recolhido(&format!("img-{}:{}:g", contexto.chat.id, chamadas[0].0), &imagens_do_grupo, contexto, cx)
+        });
         // E os arquivos que elas editaram, uma linha cada, que abre a edição à direita.
         let editados_do_grupo = (recolhivel && !aberto).then(|| {
             let mais = cx.listener({
@@ -4014,27 +4019,18 @@ impl Janela {
             .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
             .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
             .on_click(alternar(chave.clone(), cx));
-        let mut da_linha: Vec<(usize, PathBuf)> = Vec::new();
+        let mut da_linha: Vec<PathBuf> = Vec::new();
         if !aberto {
-            for (indice, item) in escondidos {
+            for (_, item) in escondidos {
                 for imagem in imagens::da_chamada(item, &contexto.chat.cwd) {
-                    if !da_linha.iter().any(|(_, outra)| *outra == imagem) {
-                        da_linha.push((*indice, imagem));
+                    if !da_linha.contains(&imagem) {
+                        da_linha.push(imagem);
                     }
                 }
             }
         }
-        let fileira = match da_linha.as_slice() {
-            [] => None,
-            [(indice, imagem)] => Some(
-                h_flex()
-                    .pl(RECUO_DO_LOG)
-                    .py(esp::E4)
-                    .child(pilula_de_arquivo(format!("img-{}:{indice}:t", contexto.chat.id), imagem, &contexto.chat.id, false, cx))
-                    .into_any_element(),
-            ),
-            varias => Some(pilha_de_imagens(&contexto.chat.id, varias, cx)),
-        };
+        let fileira = (!da_linha.is_empty())
+            .then(|| fileira_do_recolhido(&format!("img-{}:{}:t", contexto.chat.id, turno.mensagem), &da_linha, contexto, cx));
         // Recolhido, cada arquivo que o turno editou fica numa linha embaixo dele, com o +N −M; o
         // clique abre o arquivo à direita já na edição (dono, 16/11/2026: "tinha que ter como abrir
         // pra ver o arquivo que editou e ver a edição").
@@ -4503,7 +4499,7 @@ impl Janela {
         } else { detalhe };
         // Os passos do agente dizem o que mudou ("Começou: rodar os testes"). Na coluna mínima,
         // sem o verbo, a frase inteira vai no lugar do detalhe.
-        let (verbo, detalhe) = match linha_dos_passos(nome, resumo, pendente) {
+        let (verbo, detalhe) = match linha_dos_passos(nome, resumo, pendente).or_else(|| linha_de_navegar(nome, resumo, pendente)) {
             Some((verbo, detalhe)) if minima(contexto.nivel) => (verbo.clone(), format!("{verbo} {detalhe}").trim().to_string()),
             Some(dos_passos) => dos_passos,
             None => (verbo, detalhe),
@@ -4539,7 +4535,16 @@ impl Janela {
         // e o mesmo texto do Codex num chip (relatório de design, 16/11/2026).
         let codigo = arquivo.is_some()
             || matches!(nome.as_str(), "Bash" | "BashOutput" | "KillShell" | "Grep" | "Glob" | "WebFetch")
-            || nome.starts_with("mcp__");
+            || match crate::navegacao::passo(nome) {
+                // O endereço é código; o nome do botão clicado, não.
+                Some(passo) => matches!(passo, crate::navegacao::Passo::Abrir | crate::navegacao::Passo::Tecla),
+                None => nome.starts_with("mcp__"),
+            };
+        let da_chamada = imagens::da_chamada(item, &contexto.chat.cwd);
+        // O passo do agente no navegador do Vitral: a página como ficou vai numa miniatura na ponta
+        // da linha. Uma figura embaixo de cada clique viraria um mural.
+        let quadro = da_chamada.last().filter(|_| crate::navegacao::do_vitral(nome)).cloned();
+        let da_chamada = if quadro.is_some() { Vec::new() } else { da_chamada };
         // A coluna do verbo (56) só alinha os detalhes dentro de um grupo; na solta, ela deixava
         // uns 35 px entre "Rodou" e o chip. A linha dos passos é uma frase ("Criou 5 passos",
         // "Começou: rodar os testes"): sem a coluna, que abria um vão no meio dela.
@@ -4599,6 +4604,7 @@ impl Janela {
             .when_some(meta.filter(|_| *erro || !estreita), |s, (meta, cor)| {
                 s.child(div().flex_none().text_color(cor).child(meta))
             })
+            .when_some(quadro, |s, quadro| s.child(figuras::quadro_na_linha(format!("quadro-{chave}"), &quadro, &contexto.chat.id, cx)))
             .group(grupo.clone())
             .map(|s| {
                 let seta = div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto));
@@ -4671,7 +4677,6 @@ impl Janela {
         // dele"). Entram também as que o resultado trouxe (o print do navegador por MCP, a imagem
         // gerada), que o Vitral guardou: mais de uma, lado a lado. O resultado de ler uma imagem
         // não tem texto: a caixa vazia não aparece.
-        let da_chamada = imagens::da_chamada(item, &contexto.chat.cwd);
         let sem_texto = !da_chamada.is_empty() && resultado.as_deref().is_some_and(|r| r.trim().is_empty());
         let comando = (nome == "Bash").then(|| pedido.as_deref().and_then(|p| p.strip_prefix("$ ")).unwrap_or(resumo));
         let bloco = v_flex()
@@ -4681,15 +4686,12 @@ impl Janela {
             .child(linha)
             .children(atividade_viva)
             .when(!da_chamada.is_empty(), |s| {
-                s.child(h_flex().flex_wrap().gap(esp::E4).pl(RECUO_DO_LOG).py(esp::E4).children(da_chamada.iter().enumerate().map(|(k, imagem)| {
-                    let id = if k == 0 { format!("img-{chave}") } else { format!("img-{chave}:{k}") };
-                    pilula_de_arquivo(id, imagem, &contexto.chat.id, false, cx)
-                })))
+                s.child(div().pl(RECUO_DO_LOG).py(esp::E4).child(figuras::figuras(&format!("img-{chave}"), &da_chamada, Lugar::Chamada, &contexto.chat.id, cx)))
             })
             .when(aberto, |s| {
                 // Aberto pelo clique, o que aparece entra com fade e 6 px de cima.
                 s.child(self.ao_abrir(&chave, v_flex().w_full().children(passos).when_some(pedido.as_deref().filter(|_| comando.is_none()), |s, pedido| {
-                    s.child(div().pl(RECUO_DO_LOG).pt(esp::E4).child(cartao_de_edicao(&chave, pedido)))
+                    s.child(div().pl(RECUO_DO_LOG).pt(esp::E4).child(diff::cartao_de_edicao(&chave, pedido, arquivo.as_deref())))
                 })
                 .when_some(comando, |s, comando| {
                     s.child(div().pl(RECUO_DO_LOG).py(esp::E4).child(
@@ -4796,108 +4798,6 @@ pub(super) fn alternar(
     })
 }
 
-/// Quantas linhas do pedido de uma chamada aparecem; o resto vira "… mais N linhas".
-const LINHAS_DO_PEDIDO: usize = 600;
-
-/// O diff de uma edição aberto na trilha: o poço preto das caixas de código, com o Copiar no canto
-/// só com o ponteiro em cima. Sem cabeçalho: ele repetia o nome do arquivo, que já está na linha
-/// logo acima, e deixava o Copiar sempre à vista (nas outras caixas ele só aparece no hover).
-fn cartao_de_edicao(chave: &str, pedido: &str) -> Div {
-    let grupo = SharedString::from(format!("diff-{chave}"));
-    // Só o que mudou, com contexto e a palavra trocada marcada; o Copiar leva o que a tela mostra.
-    let diff = super::edicao::diff_da_trilha(pedido);
-    let copiar = if diff.is_empty() { pedido.to_string() } else { super::edicao::texto_do_diff(&diff) };
-    div()
-        .relative()
-        .group(grupo.clone())
-        .w_full()
-        .rounded(raio::CARTAO)
-        // O traço fica, na cor do fundo: chapado como a caixa de código (27/11/2026).
-        .border_1()
-        .border_color(Cores::preto())
-        .bg(Cores::preto())
-        .overflow_hidden()
-        .child(bloco_do_pedido(pedido, &diff))
-        .child(
-            // Opaco: fica por cima do começo da primeira linha longa.
-            div()
-                .absolute()
-                .top(esp::E4)
-                .right(esp::E4)
-                .rounded(raio::CONTROLE)
-                .bg(Cores::preto())
-                .invisible()
-                .group_hover(grupo, |s| s.visible())
-                .child(BotaoCopiar::new(SharedString::from(format!("copiar-diff-{chave}")), copiar).dica(crate::tr!("Copiar o diff"))),
-        )
-}
-
-/// O que a chamada pediu (`Item::Ferramenta::detalhe`), em mono, numa caixa que rola de lado. Uma
-/// edição sai como diff (`edicao::diff_da_trilha`): só as linhas que mudaram, com 3 de contexto,
-/// o que saiu em vermelho, o que entrou em verde e a palavra trocada com o fundo mais forte.
-/// Antes o lado antigo vinha inteiro em vermelho e o novo inteiro em verde (rodada do Paseo, item
-/// 1). O que não é diff sai linha a linha, como veio.
-fn bloco_do_pedido(pedido: &str, diff: &[LinhaDoDiff]) -> impl IntoElement + use<> {
-    let linha = |texto: String, cor: Hsla, fundo: Option<Hsla>, trechos: Vec<(std::ops::Range<usize>, HighlightStyle)>| {
-        div()
-            .px(esp::E12)
-            .whitespace_nowrap()
-            .text_color(cor)
-            .when_some(fundo, |s, fundo| s.bg(fundo))
-            // A linha vazia mantém a altura.
-            .child(StyledText::new(if texto.is_empty() { SharedString::from(" ") } else { SharedString::from(texto) }).with_highlights(trechos))
-    };
-    let (total, linhas): (usize, Vec<Div>) = if diff.is_empty() {
-        let linhas = pedido.lines().take(LINHAS_DO_PEDIDO).map(|texto| {
-            let (cor, fundo) = match texto.as_bytes().first() {
-                Some(b'+') => (Cores::verde(), Some(fundo_entra())),
-                Some(b'-') => (Cores::vermelho(), Some(fundo_sai())),
-                Some(b'$') => (Cores::texto(), None),
-                _ => (Cores::tenue(), None),
-            };
-            linha(texto.to_string(), cor, fundo, Vec::new())
-        });
-        (pedido.lines().count(), linhas.collect())
-    } else {
-        // O sinal e um espaço vão na frente do texto: os trechos andam 2 bytes.
-        let marcados = |trechos: &[std::ops::Range<usize>], entra: bool| {
-            trechos.iter().map(|t| (t.start + 2..t.end + 2, fundo_do_trecho(entra))).collect::<Vec<_>>()
-        };
-        let linhas = diff.iter().take(LINHAS_DO_PEDIDO).map(|l| match l {
-            LinhaDoDiff::Igual(texto) => linha(format!("  {texto}"), Cores::tenue(), None, Vec::new()),
-            LinhaDoDiff::Sai(texto, trechos) => linha(format!("- {texto}"), Cores::vermelho(), Some(fundo_sai()), marcados(trechos, false)),
-            LinhaDoDiff::Entra(texto, trechos) => linha(format!("+ {texto}"), Cores::verde(), Some(fundo_entra()), marcados(trechos, true)),
-            LinhaDoDiff::Pulo(0) => linha("…".into(), Cores::apagado(), None, Vec::new()),
-            LinhaDoDiff::Pulo(n) => linha(format!("… {}", contagem(*n, &crate::tr!("linha igual"), &crate::tr!("linhas iguais"))), Cores::apagado(), None, Vec::new()),
-            LinhaDoDiff::Nota(texto) => linha(texto.clone(), Cores::apagado(), None, Vec::new()),
-        });
-        (diff.len(), linhas.collect())
-    };
-    // O miolo tem a largura da linha mais longa (e ao menos a da caixa), e o fundo verde ou
-    // vermelho de cada linha vai até o fim dele: antes a linha era cortada na beirada, sem como
-    // ver o resto (dono, 17/11/2026: "tá bem zuado essas partes").
-    let miolo = div()
-        .flex_none()
-        .min_w_full()
-        .flex()
-        .flex_col()
-        .py(esp::E8)
-        .children(linhas)
-        .when(total > LINHAS_DO_PEDIDO, |s| {
-            s.child(div().px(esp::E12).text_color(Cores::apagado()).child(crate::tr!("… mais {n} linhas", n = total - LINHAS_DO_PEDIDO)))
-        });
-    // Sem fundo nem raio próprios: quem desenha a caixa é o cartão em volta (era uma caixa cinza
-    // dentro da preta).
-    div()
-        .id("pedido-da-chamada")
-        .w_full()
-        .max_h(r(300.))
-        .mono_pequeno()
-        .flex()
-        .child(miolo)
-        .overflow_scrollbar()
-}
-
 /// O resultado de uma chamada aberta, na caixa de código do chat (as últimas 40 linhas).
 fn bloco_resultado(chave: &str, resultado: Option<&str>, erro: bool, vazio: &str) -> CaixaDeCodigo {
     let texto = resultado.unwrap_or(vazio);
@@ -4911,6 +4811,23 @@ pub(super) fn nome_curto(nome: &str) -> &str {
 }
 
 fn icone_da_ferramenta(nome: &str) -> Lucide {
+    use crate::navegacao::Passo;
+    if let Some(passo) = crate::navegacao::passo(nome) {
+        return match passo {
+            Passo::Abrir => Lucide::Compass,
+            Passo::Ler => Lucide::Eye,
+            Passo::Clicar | Passo::Apontar => Lucide::MousePointerClick,
+            Passo::Escrever | Passo::Tecla => Lucide::Keyboard,
+            Passo::Rolar => Lucide::ChevronsDown,
+            Passo::Fotografar => Lucide::Camera,
+            Passo::Navegar => Lucide::RotateCw,
+            Passo::Medir => Lucide::Gauge,
+            Passo::Esperar => Lucide::Clock,
+            Passo::Rodar => Lucide::CodeXml,
+            Passo::Abas => Lucide::Rows3,
+            Passo::Ajuda => Lucide::Hand,
+        };
+    }
     match nome_curto(nome) {
         "Read" => Lucide::BookOpen,
         "Edit" | "MultiEdit" => Lucide::FilePenLine,
@@ -4937,6 +4854,11 @@ fn icone_da_ferramenta(nome: &str) -> Lucide {
         "propor_divisao" => Lucide::GitFork,
         "sugerir_projeto" => Lucide::FolderPlus,
         "lembrar" | "esquecer" => Lucide::Brain,
+        "abrir_chat" => Lucide::MessageSquarePlus,
+        "listar_bots" | "pedir_ao_bot" | "criar_bot" => Lucide::Bot,
+        "falar_no_canal" => Lucide::MessagesSquare,
+        "criar_fluxo" | "responder_etapa" => Lucide::Workflow,
+        "mostrar_interface" => Lucide::ListChecks,
         "entregar_tarefa" => Lucide::CircleCheck,
         "revisar_minhas_mudancas" => Lucide::ListChecks,
         n if n.starts_with("mcp__") => Lucide::Network,
@@ -4946,16 +4868,20 @@ fn icone_da_ferramenta(nome: &str) -> Lucide {
 
 /// O verbo de uma chamada, no passado ou ao vivo ("Leu", "Lendo"). O nome real vai na dica.
 fn verbo_da_ferramenta(nome: &str, ao_vivo: bool) -> &str {
-    let curto = nome_curto(nome);
-    match verbos_conhecidos(curto) {
+    match verbos_da_ferramenta(nome) {
         Some((passado, gerundio)) => if ao_vivo { gerundio } else { passado },
-        None => curto,
+        None => nome_curto(nome),
     }
+}
+
+/// Os verbos pelo nome inteiro: o passo num navegador (o do Vitral ou o de um MCP) antes do resto.
+fn verbos_da_ferramenta(nome: &str) -> Option<(&'static str, &'static str)> {
+    crate::navegacao::passo(nome).map(crate::navegacao::Passo::verbos).or_else(|| verbos_conhecidos(nome_curto(nome)))
 }
 
 /// O mesmo verbo, na língua da interface (o nome da ferramenta que não tem verbo fica como veio).
 fn verbo_na_tela(nome: &str, ao_vivo: bool) -> String {
-    match verbos_conhecidos(nome_curto(nome)) {
+    match verbos_da_ferramenta(nome) {
         Some((passado, gerundio)) => crate::i18n::traduzir(if ao_vivo { gerundio } else { passado }).into_owned(),
         None => nome_curto(nome).to_string(),
     }
@@ -4994,6 +4920,14 @@ fn verbos_conhecidos(curto: &str) -> Option<(&'static str, &'static str)> {
         "sugerir_projeto" => ("Sugeriu o projeto", "Sugerindo o projeto"),
         "lembrar" => ("Lembrou", "Lembrando"),
         "esquecer" => ("Esqueceu", "Esquecendo"),
+        "abrir_chat" => ("Abriu um chat", "Abrindo um chat"),
+        "listar_bots" => ("Listou os bots", "Listando os bots"),
+        "pedir_ao_bot" => ("Pediu ao bot", "Pedindo ao bot"),
+        "falar_no_canal" => ("Falou no canal", "Falando no canal"),
+        "criar_bot" => ("Criou o bot", "Criando o bot"),
+        "criar_fluxo" => ("Criou o fluxo", "Criando o fluxo"),
+        "responder_etapa" => ("Entregou a etapa", "Entregando a etapa"),
+        "mostrar_interface" => ("Mostrou uma interface", "Mostrando uma interface"),
         "entregar_tarefa" => ("Entregou", "Entregando"),
         "revisar_minhas_mudancas" => ("Pediu o revisor", "Pedindo o revisor"),
         "criar_tarefa" => ("Criou o ajudante", "Criando o ajudante"),
@@ -5025,8 +4959,32 @@ fn linha_dos_passos(nome: &str, resumo: &str, ao_vivo: bool) -> Option<(String, 
     })
 }
 
+/// O passo no navegador cuja frase depende do que ele pegou: "Clicou em" e o alvo, "Voltou" e "uma
+/// página".
+fn linha_de_navegar(nome: &str, resumo: &str, ao_vivo: bool) -> Option<(String, String)> {
+    let passo = crate::navegacao::passo(nome)?;
+    let detalhe = resumo.split_once(" · ").map(|(_, d)| d).unwrap_or_default();
+    let na_lingua = |passado, gerundio| crate::i18n::traduzir(if ao_vivo { gerundio } else { passado }).to_string();
+    if let Some((passado, gerundio, resto)) = crate::navegacao::frase_de_navegar(passo, detalhe) {
+        return Some((na_lingua(passado, gerundio), crate::i18n::traduzir(resto).to_string()));
+    }
+    let (passado, gerundio) = passo.verbos_com_alvo()?;
+    let alvo = crate::navegacao::detalhe_curto(passo, detalhe);
+    (!alvo.is_empty()).then(|| (na_lingua(passado, gerundio), alvo))
+}
+
+/// A chamada numa frase ("Leu motor.rs", "Clicou em Comprar").
+pub(super) fn frase_da_chamada(nome: &str, resumo: &str, ao_vivo: bool) -> String {
+    let (verbo, detalhe) =
+        linha_de_navegar(nome, resumo, ao_vivo).unwrap_or_else(|| (verbo_na_tela(nome, ao_vivo), detalhe_da_chamada(nome, resumo)));
+    if detalhe.is_empty() { verbo } else { format!("{verbo} {detalhe}") }
+}
+
 /// O que vem depois do verbo: o detalhe do resumo ou, numa ferramenta MCP de fora, "srv · x".
 pub(super) fn detalhe_da_chamada(nome: &str, resumo: &str) -> String {
+    if let Some(passo) = crate::navegacao::passo(nome) {
+        return resumo.split_once(" · ").map(|(_, d)| crate::navegacao::detalhe_curto(passo, d)).unwrap_or_default();
+    }
     if !nome.starts_with("mcp__vitral__")
         && let Some((servidor, ferramenta)) = nome.strip_prefix("mcp__").and_then(|n| n.split_once("__"))
     {
@@ -6345,6 +6303,9 @@ fn texto_atividade(itens: &[Item], escrevendo: bool, dirigidas: usize) -> String
         .split_once(" · ")
         .map(|(_, d)| d.trim_end_matches('…').trim())
         .filter(|d| !d.is_empty());
+    if crate::navegacao::passo(nome).is_some() {
+        return format!("{}…", frase_da_chamada(nome, resumo, true));
+    }
     let verbo = verbo_na_tela(nome, true);
     // "Lendo motor.rs…", "Rodando: cargo test…"; sem detalhe, "Lendo um arquivo…".
     let com = |dois_pontos: bool, sem: SharedString| match detalhe {
@@ -7019,7 +6980,7 @@ mod testes {
     use super::{
         turno_antes_do_grupo,
         Bloco, ClasseAvisoChat, comando_de_barra, detalhe_da_chamada, entrada_da_chamada, entrada_do_bloco, entrada_do_cabecalho, espaco_antes,
-        com_quebras_duras, dica_da_pilha, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, marco_da_conversa, nome_e_id, previa, erros::partes_do_erro,
+        com_quebras_duras, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, trechos_da_resposta, Trecho, marco_da_conversa, nome_e_id, previa, erros::partes_do_erro,
         resumo_das_chamadas, sem_marcacao,
         separadores_de_data, etiqueta_da_ferramenta, regra_do_pedido, texto_atividade, tipo_aviso,
         MAX_MOTIVO_DO_HOOK, linha_do_hook, regra_do_cartao,
@@ -7394,13 +7355,24 @@ mod testes {
     }
 
     #[test]
-    fn a_dica_da_pilha_mostra_ate_dez_nomes() {
-        let nomes: Vec<String> = (1..=12).map(|i| format!("q{i:02}.png")).collect();
-        let dica = dica_da_pilha(&nomes);
-        assert_eq!(dica.lines().count(), 11);
-        assert!(dica.starts_with("q01.png\nq02.png"));
-        assert!(dica.ends_with("q10.png\ne mais 2"));
-        assert_eq!(dica_da_pilha(&nomes[..2]), "q01.png\nq02.png");
+    fn a_imagem_sai_no_ponto_em_que_a_resposta_a_cita() {
+        let pasta = std::env::temp_dir().join(format!("vitral-trechos-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        for nome in ["a.png", "b.png"] {
+            std::fs::write(pasta.join(nome), b"x").unwrap();
+        }
+        let texto = "Antes:\n\n![A tela](a.png)\n\n![](b.png)\n\nDepois, com ![ícone](a.png) no meio.\n\n```md\n![x](a.png)\n```\n- item\n  ![x](a.png)";
+        let trechos = trechos_da_resposta(texto, &pasta);
+        assert_eq!(trechos.len(), 3, "{trechos:?}");
+        assert_eq!(trechos[0], Trecho::Texto("Antes:".into()));
+        let Trecho::Figuras(lista, cru) = &trechos[1] else { panic!("{trechos:?}") };
+        assert_eq!(lista.iter().map(|(c, alt)| (c.file_name().unwrap().to_str().unwrap(), alt.as_str())).collect::<Vec<_>>(), [("a.png", "A tela"), ("b.png", "")]);
+        assert_eq!(cru, "![A tela](a.png)\n![](b.png)");
+        assert!(matches!(&trechos[2], Trecho::Texto(t) if t.starts_with("Depois") && t.contains("```md\n![x](a.png)\n```") && t.ends_with("![x](a.png)")));
+        // A que não está no disco continua no texto, e a citação segue à parte.
+        assert_eq!(trechos_da_resposta("![x](sumiu.png)", &pasta), [Trecho::Texto("![x](sumiu.png)".into())]);
+        assert!(matches!(trechos_da_resposta("a\n\n> b", &pasta).as_slice(), [Trecho::Texto(_), Trecho::Citacao(_)]));
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 
     #[test]

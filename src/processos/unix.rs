@@ -541,10 +541,11 @@ mod testes {
         let mut comando = montar("sleep", "teste", Some(args));
         comando.arg("30").stdout(Stdio::null());
         let (mut filho, escopo) = abrir(comando).unwrap();
-        // O systemd-run leva um instante para pôr o processo no escopo.
+        // O systemd-run leva um instante para pôr o processo no escopo, e o escopo recém-criado
+        // ainda diz 0 (visto em 17/12/2026 com a máquina carregada).
         let limite = Instant::now() + Duration::from_secs(3);
         let mut memoria = None;
-        while memoria.is_none() && Instant::now() < limite {
+        while memoria.is_none_or(|bytes| bytes == 0) && Instant::now() < limite {
             memoria = escopo.memoria();
             std::thread::sleep(Duration::from_millis(50));
         }

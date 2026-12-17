@@ -116,7 +116,7 @@ Pela entrada, no meio do turno, como o Claude Code 2.1.328 (medido em 23/11/2026
 
 Ferramentas do Vitral: cada `[mcp <nome> <json>]` da mensagem (fora das linhas citadas com "> ")
 vira uma chamada de verdade ao MCP do Vitral (a URL do --mcp-config), com o tool_use e o
-tool_result no stream. E, sem precisar pedir:
+tool_result no stream; `[mcp <nome> <json> | 3]` espera 3 s depois dela. E, sem precisar pedir:
 - no chat de projeto, o pedido do Mestre (ou o ajuste, ou o lembrete) termina com entregar_tarefa,
   todos os critérios "feito" (o número deles fica guardado por sessão para o ajuste);
 - no Mestre, o relatório de uma verificação que FALHOU na rodada 1 vira pedir_ajuste;
@@ -802,11 +802,13 @@ chamadas = []
 
 def chamar(nome, argumentos):
     n = len(chamadas) + 1
-    id_ = f"toolu_falso_{n}"
+    # Um por chamada também entre turnos (cada turno é um processo): as imagens guardadas são por ele.
+    id_ = f"toolu_falso_{os.getpid()}_{n}"
     emitir({"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": id_, "name": f"mcp__vitral__{nome}", "input": argumentos}]}})
     corpo = json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call",
-                        "params": {"name": nome, "arguments": argumentos}}).encode()
+                        # Como o Claude Code: qual chamada da conversa é esta.
+                        "params": {"name": nome, "arguments": argumentos, "_meta": {"claudecode/toolUseId": id_}}}).encode()
     try:
         req = urllib.request.Request(url, data=corpo, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=300) as r:
@@ -1669,7 +1671,7 @@ def encenar_compactacao(texto):
 
 
 def diretivas(texto):
-    """Os `[mcp nome {json}]` do texto, fora das linhas citadas."""
+    """Os `[mcp nome {json} | pausa]` do texto, fora das linhas citadas."""
     proprio = "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith(">"))
     achadas = []
     decodificador = json.JSONDecoder()
@@ -1678,10 +1680,12 @@ def diretivas(texto):
         argumentos = {}
         if resto.startswith("{"):
             try:
-                argumentos, _ = decodificador.raw_decode(resto)
+                argumentos, fim = decodificador.raw_decode(resto)
             except ValueError:
                 continue
-        achadas.append((m.group(1), argumentos))
+            resto = resto[fim:]
+        pausa = re.match(r"\s*\|\s*([\d.]+)\s*\]", resto)
+        achadas.append((m.group(1), argumentos, float(pausa.group(1)) if pausa else 0))
     return achadas
 
 
@@ -1710,8 +1714,9 @@ encenar_perguntas(texto)
 encenar_planos(texto)
 encenar_compactacao(texto)
 if url:
-    for nome, argumentos in diretivas(texto):
+    for nome, argumentos, pausa in diretivas(texto):
         chamar(nome, argumentos)
+        time.sleep(pausa)
     if papel == "projeto" and "[nao-entregar]" not in texto and any(
             marca in texto for marca in ("Pedido do Mestre", "Ajuste pedido pelo Mestre", "Se já terminou o pedido")):
         bloco = texto.split("Critérios de aceitação:", 1)

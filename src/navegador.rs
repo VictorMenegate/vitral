@@ -50,6 +50,12 @@ pub const ALTURA: u32 = 800;
 /// De quanto em quanto tempo a foto da página é tirada, com a aba à vista e sem o vídeo (no
 /// Windows, que fala pela porta); com o vídeo, de quanto em quanto o endereço e o título são lidos.
 const ENTRE_FOTOS: Duration = Duration::from_millis(500);
+/// Quanto esperar a foto depois de uma ação, e quantas vezes pedir de novo. Ela leva uns 150 ms,
+/// mas num perfil novo do Helium a primeira ficava presa de 22 a 40 s enquanto ele carregava as
+/// listas do bloqueador (medido em 17/12/2026, com e sem o vídeo), e a próxima ação do agente
+/// esperava junto.
+const PRAZO_DA_FOTO: Duration = Duration::from_secs(3);
+const FOTOS_DE_NOVO: u32 = 2;
 /// O lado maior do vídeo de uma miniatura (o painel da direita).
 const LADO_DA_MINIATURA: u32 = 640;
 /// Quanto o agente espera, com alguém olhando, entre mostrar o alvo e clicar nele: o cursor dele
@@ -338,13 +344,16 @@ impl Ligacao {
         }
     }
 
-    /// A próxima mensagem para esta aba (a resposta ou um evento da página). Sem nada em 30 s, ou
-    /// com o navegador fechado, é erro: a aba cai e a próxima ação abre outra.
-    fn receber(&mut self) -> io::Result<String> {
+    /// A próxima mensagem para esta aba (a resposta ou um evento da página). Sem nada em 30 s (ou
+    /// no `prazo`, só pelo cano), ou com o navegador fechado, é erro: a aba cai e a próxima ação
+    /// abre outra.
+    fn receber(&mut self, prazo: Option<Duration>) -> io::Result<String> {
+        #[cfg(not(unix))]
+        let _ = prazo;
         match self {
             Ligacao::Ws(ws) => ws.receber(),
             #[cfg(unix)]
-            Ligacao::Cano { chegam, .. } => chegam.recv_timeout(Duration::from_secs(30)).map_err(|erro| match erro {
+            Ligacao::Cano { chegam, .. } => chegam.recv_timeout(prazo.unwrap_or(Duration::from_secs(30))).map_err(|erro| match erro {
                 mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "o navegador não respondeu"),
                 mpsc::RecvTimeoutError::Disconnected => io::Error::new(io::ErrorKind::ConnectionAborted, "o navegador fechou a ligação"),
             }),
@@ -368,6 +377,8 @@ struct Alvo {
     x: f64,
     y: f64,
     caixa: [f32; 4],
+    /// O que está escrito nele (num campo, o rótulo), curto.
+    nome: String,
 }
 
 struct Cdp {
@@ -395,6 +406,13 @@ impl Cdp {
     /// Chama um método do protocolo. O erro pode ser da página (o comando foi recusado: a ligação
     /// segue boa) ou da ligação (`caiu` fica marcado).
     fn chamar(&mut self, metodo: &str, parametros: Value) -> Result<Value, String> {
+        self.chamar_ate(metodo, parametros, None)
+    }
+
+    /// Como `chamar`, desistindo da resposta em `prazo` sem derrubar a aba (a que chegar depois é
+    /// ignorada, como qualquer outra que não é a esperada).
+    fn chamar_ate(&mut self, metodo: &str, parametros: Value, prazo: Option<Duration>) -> Result<Value, String> {
+        let limite = prazo.map(|p| Instant::now() + p);
         self.proximo += 1;
         let id = self.proximo;
         if let Err(erro) = self.ligacao.mandar(json!({ "id": id, "method": metodo, "params": parametros })) {
@@ -402,8 +420,9 @@ impl Cdp {
             return Err(erro.to_string());
         }
         loop {
-            let texto = match self.ligacao.receber() {
+            let texto = match self.ligacao.receber(limite.map(|l| l.saturating_duration_since(Instant::now()))) {
                 Ok(texto) => texto,
+                Err(erro) if self.por_cano() && limite.is_some_and(|l| Instant::now() >= l) && erro.kind() == io::ErrorKind::TimedOut => return Err("demorou".into()),
                 Err(erro) => {
                     self.caiu = true;
                     return Err(erro.to_string());
@@ -576,7 +595,11 @@ impl Cdp {
     }
 
     fn fotografar(&mut self) -> Result<Vec<u8>, String> {
-        let foto = self.chamar("Page.captureScreenshot", json!({ "format": "png" }))?;
+        self.fotografar_ate(None)
+    }
+
+    fn fotografar_ate(&mut self, prazo: Option<Duration>) -> Result<Vec<u8>, String> {
+        let foto = self.chamar_ate("Page.captureScreenshot", json!({ "format": "png" }), prazo)?;
         crate::imagens_recebidas::decodificar(foto["data"].as_str().unwrap_or_default()).filter(|b| !b.is_empty()).ok_or_else(|| "a foto da página veio vazia".to_string())
     }
 
@@ -716,7 +739,7 @@ impl Cdp {
         match (ponto["x"].as_f64(), ponto["y"].as_f64()) {
             (Some(x), Some(y)) => {
                 let lado = |chave: &str| ponto[chave].as_f64().unwrap_or_default() as f32;
-                Ok(Alvo { x, y, caixa: [lado("l"), lado("t"), lado("w"), lado("h")] })
+                Ok(Alvo { x, y, caixa: [lado("l"), lado("t"), lado("w"), lado("h")], nome: ponto["nome"].as_str().unwrap_or_default().trim().to_string() })
             }
             _ => Err(format!("Não achei \"{alvo}\" na página. Use navegador_ler para ver os números do que dá para clicar.")),
         }
@@ -908,7 +931,12 @@ const ACHAR_NA_PAGINA: &str = r#"(alvo) => {
     const por = (cima.innerText || cima.getAttribute('aria-label') || cima.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 60);
     return JSON.stringify({ erro: 'coberto', por });
   }
-  return JSON.stringify({ x, y, l: r.left, t: r.top, w: r.width, h: r.height });
+  // O nome dele, para quem acompanha ("Clicou em Comprar", e não "em 12"): num campo, só o rótulo,
+  // nunca o que está escrito.
+  const campo = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) && !['submit', 'button', 'reset'].includes(e.type);
+  const img = e.querySelector('img[alt]'), rotulo = e.getAttribute('aria-label') || (e.labels && e.labels[0] ? e.labels[0].innerText : '') || e.placeholder || e.title || '';
+  const nome = [...((campo ? rotulo : e.innerText || e.value || rotulo || (img ? img.alt : '')) || '').replace(/\s+/g, ' ').trim()].slice(0, 60).join('');
+  return JSON.stringify({ x, y, l: r.left, t: r.top, w: r.width, h: r.height, nome });
 }"#;
 
 /// A inspeção como a página a devolveu (o JSON de `INSPECIONAR` ou `INSPECIONAR_AREA`).
@@ -1344,12 +1372,27 @@ pub enum Pedido {
     Tecla { nome: &'static str, codigo: i64, modificadores: i64 },
     /// Uma ferramenta `navegador_*` de um chat. `liberados` são os sites que o dono liberou para
     /// esse chat (`None`: o chat roda sem perguntar): fora deles, o conteúdo não volta.
-    Ferramenta { nome: String, argumentos: Value, liberados: Option<Vec<String>>, responder: AoResponder },
+    /// `quadro` recebe a foto da página depois da ação (a miniatura do passo na conversa).
+    Ferramenta { nome: String, argumentos: Value, liberados: Option<Vec<String>>, responder: AoResponder, quadro: Option<AoFotografar> },
     /// O elemento num ponto da página (em px de CSS), para você marcar o que o agente deve mudar.
     Inspecionar { x: f32, y: f32, responder: AoInspecionar },
     /// O que há numa área da página (x, y, largura e altura, em px de CSS).
     InspecionarArea { caixa: [f32; 4], responder: AoInspecionar },
 }
+
+/// A página como ficou depois de uma ação do agente, para a conversa mostrar o passo.
+pub struct Quadro {
+    /// O JPEG da vista, até `LADO_DO_QUADRO` de largura.
+    pub jpeg: Vec<u8>,
+    /// O nome do que ele clicou ou preencheu, quando há um.
+    pub alvo: String,
+}
+
+pub type AoFotografar = Box<dyn FnOnce(Quadro) + Send>;
+
+/// O lado maior do quadro guardado de cada passo: dá para ler a página no visor, e pesa de 50 a
+/// 150 KB (o PNG inteiro passava de 1 MB).
+const LADO_DO_QUADRO: u32 = 1280;
 
 /// A resposta de uma inspeção da página (`None`: nada ali, ou a página não respondeu).
 pub type AoInspecionar = Box<dyn FnOnce(Option<Inspecao>) + Send>;
@@ -1419,6 +1462,8 @@ pub struct Acao {
     pub caixa: Option<[f32; 4]>,
     /// Quando a ação terminou (o contorno some pouco depois).
     pub terminou: Option<Instant>,
+    /// A ação não aconteceu (o alvo não estava lá, o endereço não abriu).
+    pub falhou: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1429,6 +1474,9 @@ pub enum TipoDeAcao {
     Digitar,
     Foto,
     Rolar,
+    /// Voltar, avançar ou recarregar (o `alvo` diz qual).
+    Navegar,
+    Medir,
 }
 
 impl TipoDeAcao {
@@ -1440,6 +1488,8 @@ impl TipoDeAcao {
             "navegador_digitar" => TipoDeAcao::Digitar,
             "navegador_captura" => TipoDeAcao::Foto,
             "navegador_rolar" => TipoDeAcao::Rolar,
+            "navegador_navegar" => TipoDeAcao::Navegar,
+            "navegador_medir" => TipoDeAcao::Medir,
             _ => return None,
         })
     }
@@ -1602,6 +1652,8 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
     let mut atrasados: VecDeque<Pedido> = VecDeque::new();
     let (mut ultima_foto, mut ultimo_uso) = (Vec::<u8>::new(), Instant::now());
     let mut foto_devida = false;
+    let mut quadro_devido: Option<AoFotografar> = None;
+    let mut fotos_perdidas = 0;
     // O tamanho da página agora e o vídeo que ela manda (o lado maior e de quantos em quantos
     // quadros do navegador), se manda.
     let mut tamanho = (LARGURA, ALTURA);
@@ -1648,7 +1700,7 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             pedido = Some(Pedido::Tamanho { largura, altura });
             tamanho = (largura.clamp(320, 3840), altura.clamp(240, 2400));
         }
-        if let Some(pedido) = pedido {
+        if let Some(mut pedido) = pedido {
             ultimo_uso = Instant::now();
             // A aba (e o Chromium) sobem no primeiro pedido, e de novo se a ligação caiu.
             if aberta.is_none() {
@@ -1675,6 +1727,10 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             // A aba de um agente tira uma foto depois de cada ação dele, mesmo sem ninguém olhando:
             // é a miniatura que a conversa mostra.
             foto_devida |= matches!(pedido, Pedido::Ferramenta { .. });
+            quadro_devido = match &mut pedido {
+                Pedido::Ferramenta { nome, quadro, .. } if muda_a_vista(nome) => quadro.take(),
+                _ => None,
+            };
             let falha = atender(cdp, pedido, &centro, &estado, a_vista || miniatura).err();
             let onde = cdp.avaliar("location.href").ok().and_then(|v| v.as_str().map(str::to_string));
             let caiu = cdp.caiu;
@@ -1728,8 +1784,20 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
             // O tamanho da página em px de CSS: a foto do celular tem 3 pontos por px.
             let pagina = cdp.viewport();
             travar(&estado).celular = cdp.celular;
-            let png = if fotografar { cdp.fotografar().ok() } else { None };
+            let png = if fotografar { cdp.fotografar_ate(Some(PRAZO_DA_FOTO)).ok() } else { None };
+            if fotografar && png.is_none() && !cdp.caiu && fotos_perdidas < FOTOS_DE_NOVO {
+                (foto_devida, fotos_perdidas) = (true, fotos_perdidas + 1);
+            } else if fotografar {
+                fotos_perdidas = 0;
+            }
             let onde: Value = cdp.avaliar("JSON.stringify([location.href, document.title])").ok().and_then(|v| v.as_str().and_then(|t| serde_json::from_str(t).ok())).unwrap_or_default();
+            if let Some(png) = &png
+                && let Some(entregar) = quadro_devido.take()
+                && let Some(jpeg) = jpeg_do_quadro(png)
+            {
+                let alvo = travar(&estado).acao.as_ref().filter(|a| matches!(a.tipo, TipoDeAcao::Clicar | TipoDeAcao::Digitar)).map(|a| a.alvo.clone()).unwrap_or_default();
+                entregar(Quadro { jpeg, alvo });
+            }
             // Só a foto que mudou vira imagem nova (a tela não refaz nada com a página parada).
             let nova = png.filter(|png| *png != ultima_foto).and_then(|png| {
                 let imagem = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()?;
@@ -1765,6 +1833,24 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
     if abas.is_empty() {
         *travar(&centro.processo) = None;
     }
+}
+
+/// As ferramentas que deixam a página diferente (ou em outro ponto): o passo delas ganha um quadro
+/// na conversa. A leitura e a medida veem a mesma página do passo anterior, e a captura já entrega a
+/// foto dela.
+fn muda_a_vista(nome: &str) -> bool {
+    matches!(nome, "navegador_abrir" | "navegador_clicar" | "navegador_digitar" | "navegador_rolar" | "navegador_navegar")
+}
+
+/// A foto da página no tamanho e no peso de um quadro da conversa.
+fn jpeg_do_quadro(png: &[u8]) -> Option<Vec<u8>> {
+    let mut imagem = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    if imagem.width().max(imagem.height()) > LADO_DO_QUADRO {
+        imagem = imagem.thumbnail(LADO_DO_QUADRO, LADO_DO_QUADRO);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78).encode_image(&imagem.to_rgb8()).ok()?;
+    Some(jpeg)
 }
 
 /// Atende um pedido. O erro é o que mostrar na tela (um endereço que não abre); a ligação que
@@ -1815,11 +1901,11 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
             let codigo = format!("({INSPECIONAR_AREA})({x}, {y}, {largura}, {altura})");
             responder(cdp.avaliar(&codigo).ok().as_ref().and_then(inspecao_lida));
         }
-        Pedido::Ferramenta { nome, argumentos, liberados, responder } => {
+        Pedido::Ferramenta { nome, argumentos, liberados, responder, .. } => {
             cdp.avisos.clear();
             if let Some(tipo) = TipoDeAcao::da_ferramenta(&nome) {
-                let alvo = ["url", "alvo"].iter().find_map(|chave| argumentos[*chave].as_str()).unwrap_or_default().trim().to_string();
-                let acao = Acao { tipo, alvo, quando: crate::modelo::agora(), em_curso: true, caixa: None, terminou: None };
+                let alvo = ["url", "alvo", "para"].iter().find_map(|chave| argumentos[*chave].as_str()).unwrap_or_default().trim().to_string();
+                let acao = Acao { tipo, alvo, quando: crate::modelo::agora(), em_curso: true, caixa: None, terminou: None, falhou: false };
                 let mut agora = travar(estado);
                 agora.acao = Some(acao.clone());
                 agora.passos.push(acao);
@@ -1833,6 +1919,7 @@ fn atender(cdp: &mut Cdp, pedido: Pedido, centro: &Centro, estado: &Mutex<Estado
                 if let Some(acao) = agora.acao.as_mut().filter(|a| a.em_curso) {
                     acao.em_curso = false;
                     acao.terminou = Some(Instant::now());
+                    acao.falhou = resultado.is_err();
                     let feita = acao.clone();
                     if let Some(ultimo) = agora.passos.last_mut() {
                         *ultimo = feita;
@@ -1876,6 +1963,10 @@ fn mostrar_o_alvo(estado: &Mutex<Estado>, alvo: &Alvo, assistido: bool) {
     let mut agora = travar(estado);
     if let Some(acao) = agora.acao.as_mut() {
         acao.caixa = Some(alvo.caixa);
+        // O agente cita o número da leitura; quem acompanha lê o nome do que ele clicou.
+        if !alvo.nome.is_empty() {
+            acao.alvo = alvo.nome.clone();
+        }
     }
     let acao = agora.acao.clone();
     if let (Some(acao), Some(ultimo)) = (acao, agora.passos.last_mut()) {
@@ -2313,7 +2404,7 @@ mod testes {
         let (pronto, espera) = mpsc::channel();
         for (dono, titulo) in [("", "minha"), ("chat1", "dobot")] {
             let pronto = pronto.clone();
-            navegador.pedir(dono, Pedido::Ferramenta { nome: "navegador_abrir".into(), argumentos: json!({ "url": format!("https://example.com/?{titulo}") }), liberados: None, responder: Box::new(move |r| { let _ = pronto.send(r); }) });
+            navegador.pedir(dono, Pedido::Ferramenta { nome: "navegador_abrir".into(), argumentos: json!({ "url": format!("https://example.com/?{titulo}") }), liberados: None, responder: Box::new(move |r| { let _ = pronto.send(r); }), quadro: None });
         }
         let _ = (espera.recv_timeout(Duration::from_secs(40)), espera.recv_timeout(Duration::from_secs(40)));
         assert_eq!(navegador.donos(), ["", "chat1"]);

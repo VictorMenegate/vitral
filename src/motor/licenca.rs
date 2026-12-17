@@ -20,7 +20,7 @@ use crate::navegador::{Pedido, endereco_completo, site_do_endereco, so_do_aparel
 pub(super) enum AcaoGuardada {
     /// Uma ferramenta `navegador_*`: o site de que ela trata e os que o chat já tem liberados
     /// (`None`: o chat roda sem perguntar).
-    Navegador { chat: String, ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
+    Navegador { chat: String, chamada: Option<String>, ferramenta: String, argumentos: Value, site: Option<String>, liberados: Option<Vec<String>>, resposta: Sender<Resposta> },
     /// `pedir_ao_bot` de um chat que pergunta para um bot que roda sem perguntar.
     PedirAoBot { chat: String, bot: String, pedido: String, espera: bool, resposta: Sender<Resposta> },
     /// `falar_no_canal` de um chat que pergunta, citando um bot que roda sem perguntar.
@@ -59,7 +59,9 @@ impl Motor {
     /// Uma ferramenta `navegador_*` de um chat: roda já se o site está liberado (ou o chat não
     /// pergunta), senão pede a você.
     pub(super) fn ferramenta_do_navegador(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) {
-        let Chamada { ferramenta, argumentos, resposta, .. } = chamada;
+        let Chamada { ferramenta, mut argumentos, resposta, .. } = chamada;
+        // Qual chamada da conversa é esta (o quadro da página vai nela).
+        let id = argumentos.as_object_mut().and_then(|a| a.remove(mcp::ID_DA_CHAMADA)).and_then(|id| id.as_str().map(str::to_string));
         // Você assumiu a página: o agente não mexe nela até você devolver (como no OpenBot, a
         // ação é recusada, não guardada para depois).
         if self.paginas_com_voce.contains(&chat.id) {
@@ -104,7 +106,7 @@ impl Motor {
         let nome = format!("mcp__vitral__{ferramenta}");
         // A lista ganha o item do navegador enquanto um chat o usa.
         cx.notify();
-        let acao = AcaoGuardada::Navegador { chat: chat.id.clone(), ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
+        let acao = AcaoGuardada::Navegador { chat: chat.id.clone(), chamada: id, ferramenta, argumentos, site, liberados: (!sem_perguntar).then_some(liberados), resposta };
         if precisa {
             self.pedir_licenca(chat, &nome, entrada, acao, cx);
         } else {
@@ -241,18 +243,64 @@ impl Motor {
                         Err(erro) => format!("O usuário disse que terminou, mas a página não foi lida ({erro}). Use navegador_ler."),
                     }));
                 });
-                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: "navegador_ler".into(), argumentos: json!({}), liberados: None, responder });
+                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: "navegador_ler".into(), argumentos: json!({}), liberados: None, responder, quadro: None });
             }
-            AcaoGuardada::Navegador { chat, ferramenta, argumentos, liberados, resposta, .. } => {
+            AcaoGuardada::Navegador { chat, chamada, ferramenta, argumentos, liberados, resposta, .. } => {
                 let responder: crate::navegador::AoResponder = Box::new(move |resultado| {
                     let _ = resposta.try_send(match resultado {
                         Ok(texto) => Resposta::ok(mcp::cortar_resposta(texto)),
                         Err(erro) => Resposta::erro(erro),
                     });
                 });
-                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: ferramenta, argumentos, liberados, responder });
+                let quadro = self.ao_fotografar_o_passo(&chat, chamada, &ferramenta, cx);
+                self.navegador().pedir(&chat, Pedido::Ferramenta { nome: ferramenta, argumentos, liberados, responder, quadro: Some(quadro) });
             }
         }
+    }
+}
+
+impl Motor {
+    /// Quem recebe a foto da página depois de um passo do agente: ela vai para as imagens do chat e
+    /// para a chamada dele na conversa, com o nome do que foi clicado no lugar do número (17/12/2026,
+    /// "útil para ver o que está fazendo").
+    fn ao_fotografar_o_passo(&self, chat: &str, chamada: Option<String>, ferramenta: &str, cx: &mut Context<Self>) -> crate::navegador::AoFotografar {
+        let (entrega, chega) = smol::channel::bounded::<crate::navegador::Quadro>(1);
+        let (chat, ferramenta) = (chat.to_string(), ferramenta.to_string());
+        cx.spawn(async move |motor, cx| {
+            // Sem foto (a ação falhou, a página caiu), o canal fecha e não há o que guardar.
+            let Ok(quadro) = chega.recv().await else { return };
+            let _ = motor.update(cx, |m, cx| m.guardar_o_quadro(&chat, chamada, &ferramenta, quadro, cx));
+        })
+        .detach();
+        Box::new(move |quadro| {
+            let _ = entrega.try_send(quadro);
+        })
+    }
+
+    fn guardar_o_quadro(&mut self, chat: &str, chamada: Option<String>, ferramenta: &str, quadro: crate::navegador::Quadro, cx: &mut Context<Self>) {
+        let pasta = self.dados.pasta_imagens(chat);
+        let Some(c) = self.chat_mut(chat) else { return };
+        let nome = format!("mcp__vitral__{ferramenta}");
+        // Só o Claude Code diz qual é a chamada; nos outros, é a última dessa ferramenta.
+        let Some(id) = chamada.or_else(|| {
+            c.itens.iter().rev().find_map(|item| match item {
+                Item::Ferramenta { id, nome: n, .. } if *n == nome => Some(id.clone()),
+                _ => None,
+            })
+        }) else {
+            return;
+        };
+        let imagem = crate::imagens_recebidas::ImagemRecebida { extensao: "jpg", bytes: quadro.jpeg };
+        if !crate::imagens_recebidas::guardar_na_chamada(&mut c.itens, &id, &pasta, &[imagem]) {
+            return;
+        }
+        if !quadro.alvo.is_empty()
+            && let Some(Item::Ferramenta { resumo, .. }) = c.itens.iter_mut().rev().find(|item| matches!(item, Item::Ferramenta { id: i, .. } if *i == id))
+        {
+            *resumo = crate::navegacao::com_o_nome_do_alvo(resumo, &quadro.alvo);
+        }
+        self.chats_sujos.insert(chat.to_string());
+        cx.notify();
     }
 }
 
@@ -260,12 +308,12 @@ impl AcaoGuardada {
     /// A ação depois do seu "Permitir": o site dela vale para esta chamada.
     fn permitida(self) -> Self {
         match self {
-            AcaoGuardada::Navegador { chat, ferramenta, argumentos, site, liberados, resposta } => {
+            AcaoGuardada::Navegador { chat, chamada, ferramenta, argumentos, site, liberados, resposta } => {
                 let liberados = liberados.map(|mut l| {
                     l.extend(site.clone());
                     l
                 });
-                AcaoGuardada::Navegador { chat, ferramenta, argumentos, site, liberados, resposta }
+                AcaoGuardada::Navegador { chat, chamada, ferramenta, argumentos, site, liberados, resposta }
             }
             outra => outra,
         }

@@ -165,9 +165,10 @@ fn responder(
             let (envia, recebe) = bounded(1);
             let ferramenta: String = mensagem["params"]["name"].as_str().unwrap_or_default().into();
             let mut argumentos = mensagem["params"]["arguments"].clone();
-            // A interface aparece na conversa no lugar da chamada que a criou: o Claude Code diz
-            // qual é no `_meta` do pedido (`claudecode/toolUseId`).
-            if ferramenta == "mostrar_interface"
+            // A interface aparece na conversa no lugar da chamada que a criou, e o passo do navegador
+            // ganha o quadro da página: o Claude Code diz qual é a chamada no `_meta` do pedido
+            // (`claudecode/toolUseId`).
+            if (ferramenta == "mostrar_interface" || ferramenta.starts_with("navegador_"))
                 && let (Some(id), Some(campos)) = (mensagem["params"]["_meta"]["claudecode/toolUseId"].as_str(), argumentos.as_object_mut())
             {
                 campos.insert(ID_DA_CHAMADA.into(), json!(id));

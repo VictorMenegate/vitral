@@ -596,6 +596,7 @@ gpui_kit::assets::icon_assets!(
         Calendar,
         CalendarDays,
         Check,
+        ChevronsDown,
         CircleAlert,
         CircleQuestionMark,
         CreditCard,

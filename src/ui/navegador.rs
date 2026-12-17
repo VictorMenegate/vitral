@@ -189,6 +189,8 @@ pub(super) fn acao_curta(acao: &Acao) -> SharedString {
         TipoDeAcao::Digitar => tr!("escrevendo em “{alvo}”…", alvo = crate::bots::uma_linha(&acao.alvo, 40)),
         TipoDeAcao::Foto => tr!("tirando uma foto…"),
         TipoDeAcao::Rolar => tr!("rolando a página…"),
+        TipoDeAcao::Navegar => tr!("navegando…"),
+        TipoDeAcao::Medir => tr!("medindo a página…"),
     }
 }
 
@@ -200,7 +202,19 @@ pub(super) fn alvo_a_mostrar(acao: &Acao) -> Option<[f32; 4]> {
 
 /// Um passo do agente na lista, no passado ou em curso.
 pub(super) fn texto_do_passo(acao: &Acao) -> SharedString {
-    let alvo = crate::bots::uma_linha(&acao.alvo, 48);
+    // O endereço sem o "https://": ele só empurrava o resto para fora da linha.
+    let alvo = if acao.tipo == TipoDeAcao::Abrir { crate::navegacao::endereco_curto(&acao.alvo) } else { acao.alvo.clone() };
+    let alvo = crate::bots::uma_linha(&alvo, 48);
+    if acao.falhou {
+        return match acao.tipo {
+            TipoDeAcao::Abrir => tr!("Não abriu {alvo}", alvo = alvo),
+            TipoDeAcao::Clicar => tr!("Não clicou em “{alvo}”", alvo = alvo),
+            TipoDeAcao::Digitar => tr!("Não escreveu em “{alvo}”", alvo = alvo),
+            TipoDeAcao::Rolar => tr!("Não rolou a página"),
+            TipoDeAcao::Navegar => tr!("Não saiu da página"),
+            TipoDeAcao::Ler | TipoDeAcao::Foto | TipoDeAcao::Medir => tr!("Não leu a página"),
+        };
+    }
     match (acao.tipo, acao.em_curso) {
         (TipoDeAcao::Abrir, true) => tr!("Abrindo {alvo}", alvo = alvo),
         (TipoDeAcao::Abrir, false) => tr!("Abriu {alvo}", alvo = alvo),
@@ -213,18 +227,26 @@ pub(super) fn texto_do_passo(acao: &Acao) -> SharedString {
         (TipoDeAcao::Foto, _) => tr!("Tirou uma foto da página"),
         (TipoDeAcao::Rolar, true) => tr!("Rolando a página"),
         (TipoDeAcao::Rolar, false) => tr!("Rolou a página"),
+        (TipoDeAcao::Navegar, true) => tr!("Navegando"),
+        (TipoDeAcao::Navegar, false) if acao.alvo == "recarregar" => tr!("Recarregou a página"),
+        (TipoDeAcao::Navegar, false) if acao.alvo == "voltar" => tr!("Voltou uma página"),
+        (TipoDeAcao::Navegar, false) => tr!("Avançou uma página"),
+        (TipoDeAcao::Medir, true) => tr!("Medindo a página"),
+        (TipoDeAcao::Medir, false) => tr!("Mediu a página"),
     }
 }
 
 /// O símbolo de cada tipo de passo.
-fn icone_do_passo(tipo: TipoDeAcao) -> Lucide {
+pub(super) fn icone_do_passo(tipo: TipoDeAcao) -> Lucide {
     match tipo {
         TipoDeAcao::Abrir => Lucide::Compass,
         TipoDeAcao::Ler => Lucide::Eye,
         TipoDeAcao::Clicar => Lucide::MousePointerClick,
         TipoDeAcao::Digitar => Lucide::Keyboard,
         TipoDeAcao::Foto => Lucide::Camera,
-        TipoDeAcao::Rolar => Lucide::ChevronDown,
+        TipoDeAcao::Rolar => Lucide::ChevronsDown,
+        TipoDeAcao::Navegar => Lucide::RotateCw,
+        TipoDeAcao::Medir => Lucide::Gauge,
     }
 }
 
@@ -835,6 +857,7 @@ impl TelaDoNavegador {
         let (quem, bot) = quem_e(self.motor.read(cx), &self.dono);
         let alvo = crate::bots::uma_linha(&acao.alvo, 60);
         let texto = match (acao.tipo, acao.em_curso) {
+            _ if acao.falhou => format!("{quem} · {}", texto_do_passo(acao)).into(),
             (TipoDeAcao::Abrir, true) => tr!("{quem} está abrindo {alvo}", quem = quem, alvo = alvo),
             (TipoDeAcao::Abrir, false) => tr!("{quem} abriu {alvo}", quem = quem, alvo = alvo),
             (TipoDeAcao::Ler, true) => tr!("{quem} está lendo a página", quem = quem),
@@ -846,6 +869,10 @@ impl TelaDoNavegador {
             (TipoDeAcao::Foto, _) => tr!("{quem} tirou uma foto da página", quem = quem),
             (TipoDeAcao::Rolar, true) => tr!("{quem} está rolando a página", quem = quem),
             (TipoDeAcao::Rolar, false) => tr!("{quem} rolou a página", quem = quem),
+            (TipoDeAcao::Navegar, true) => tr!("{quem} está navegando", quem = quem),
+            (TipoDeAcao::Navegar, false) => tr!("{quem} navegou", quem = quem),
+            (TipoDeAcao::Medir, true) => tr!("{quem} está medindo a página", quem = quem),
+            (TipoDeAcao::Medir, false) => tr!("{quem} mediu a página", quem = quem),
         };
         Some(
             div()
@@ -897,7 +924,7 @@ impl TelaDoNavegador {
                     .items_start()
                     .gap(esp::E8)
                     .py(esp::E6)
-                    .child(div().flex_none().pt(r(2.)).text_color(if passo.em_curso { Cores::destaque_texto() } else { Cores::tenue() }).child(super::componentes::icone(icone_do_passo(passo.tipo), 14., window)))
+                    .child(div().flex_none().pt(r(2.)).text_color(if passo.em_curso { Cores::destaque_texto() } else if passo.falhou { Cores::vermelho() } else { Cores::tenue() }).child(super::componentes::icone(icone_do_passo(passo.tipo), 14., window)))
                     .child(
                         v_flex()
                             .flex_1()
@@ -1310,6 +1337,8 @@ impl Janela {
         // A aba da janela flutuante também manda vídeo (o painel não se refaz por ela).
         let flutuante = self.aba_flutuante(cx);
         donos.extend(flutuante.filter(|d| !donos.contains(d)));
+        // E a página ao vivo em cima da caixa de cada chat à vista que a usa agora.
+        donos.extend(self.acompanhar_faixas(&navegador, cx).into_iter().filter(|d| !donos.contains(d)).collect::<Vec<_>>());
         navegador.miniaturas(donos);
         if marca != self.marca_das_miniaturas {
             self.marca_das_miniaturas = marca;
@@ -1436,70 +1465,6 @@ impl Janela {
             div().id("paginas-do-navegador").flex_1().min_h_0().overflow_y_scroll().child(v_flex().px(esp::E8).py(esp::E8).gap(esp::E4).children(cartoes)).into_any_element()
         };
         v_flex().size_full().child(cabecalho).child(acoes).child(corpo).into_any_element()
-    }
-
-    /// A faixa em cima da caixa de um chat que abriu uma página no navegador (estudo do OpenBot,
-    /// 30/11/2026: lá a conversa avisa "abriu tal página", com Abrir e Ocultar): a miniatura da
-    /// página, o título, o que o agente faz nela agora, e o Ver, que abre o navegador na aba dele.
-    pub(super) fn faixa_do_navegador(&self, motor: &Motor, chat: &str, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        // Com as páginas já à vista na direita, a faixa não repete.
-        if self.navegador_no_painel && self.aba_visivel(motor) == super::abas_direita::AbaDireita::Navegador && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita)) {
-            return None;
-        }
-        let navegador = motor.navegador_aberto()?;
-        if !navegador.donos().iter().any(|d| d == chat) {
-            return None;
-        }
-        let estado = navegador.estado(chat);
-        if estado.url.is_empty() || estado.url == "about:blank" {
-            return None;
-        }
-        let chave = format!("{chat}|{}", estado.url);
-        if self.faixas_do_navegador_fechadas.contains(&chave) {
-            return None;
-        }
-        let titulo = if estado.titulo.trim().is_empty() { crate::navegador::site_do_endereco(&estado.url).unwrap_or_else(|| estado.url.clone()) } else { estado.titulo.clone() };
-        let agora: Option<SharedString> = estado.acao.as_ref().filter(|a| a.em_curso).map(acao_curta);
-        let miniatura = estado.foto.clone().map(|foto| {
-            canvas(
-                |_, _, _| {},
-                move |limites, _, window, cx| {
-                    metal::pintar_imagem_guardada(limites, (foto.largura, foto.altura, 0x0b08), (foto.versao, None, 0), window, cx, || foto.bgra.as_ref().clone());
-                },
-            )
-            .flex_none()
-            .w(r(48.))
-            .h(r(30.))
-            .rounded(raio::de(12.))
-        });
-        let (para_ver, para_flutuar, para_fechar) = (chat.to_string(), chat.to_string(), chave);
-        Some(
-            h_flex()
-                .flex_none()
-                .mx(esp::E16)
-                .mb(esp::E6)
-                .px(esp::E8)
-                .py(esp::E6)
-                .gap(esp::E8)
-                .rounded(raio::cartao())
-                .bg(Cores::cartao_elevado())
-                .children(miniatura)
-                .children(estado.foto.is_none().then(|| div().flex_none().text_color(Cores::tenue()).child(super::componentes::icone(Lucide::Compass, 16., window))))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().min_w_0().truncate().text_size(r(12.5)).text_color(Cores::texto()).child(tr!("{titulo} aberta no navegador", titulo = titulo)))
-                        .children(agora.map(|a| div().min_w_0().truncate().text_size(r(12.)).text_color(Cores::destaque_texto()).child(a))),
-                )
-                .child(botao_fantasma("ver-pagina-do-chat", Some(Lucide::Compass.into()), tr!("Ver"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.ver_pagina_do_chat(&para_ver.clone(), window, cx))))
-                .child(botao_icone("flutuar-pagina-do-chat", Lucide::PictureInPicture2, tr!("Deixar flutuando"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_flutuante(para_flutuar.clone(), window, cx))))
-                .child(botao_icone("fechar-faixa-do-navegador", Lucide::X, tr!("Ocultar"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.faixas_do_navegador_fechadas.insert(para_fechar.clone());
-                    cx.notify();
-                })))
-                .into_any_element(),
-        )
     }
 
     /// Abre a página de um chat no navegador da janela inteira (o Ver da faixa, uma miniatura, ou

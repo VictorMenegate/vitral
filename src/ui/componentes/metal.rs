@@ -372,6 +372,20 @@ pub fn pintar_imagem_guardada(
     cx: &mut App,
     fazer: impl FnOnce() -> Vec<u8>,
 ) {
+    pintar_imagem_com_cantos(limites, Corners::default(), tamanho, estado, window, cx, fazer);
+}
+
+/// Como `pintar_imagem_guardada`, com os cantos arredondados (o recorte do GPUI é reto: uma
+/// imagem dentro de uma caixa redonda saía com as quinas para fora).
+pub fn pintar_imagem_com_cantos(
+    limites: Bounds<Pixels>,
+    cantos: Corners<Pixels>,
+    tamanho: (u32, u32, u32),
+    estado: (u64, Option<(u32, u32)>, u32),
+    window: &mut Window,
+    cx: &mut App,
+    fazer: impl FnOnce() -> Vec<u8>,
+) {
     let guardada = cx
         .default_global::<ImagensGuardadas>()
         .0
@@ -379,13 +393,13 @@ pub fn pintar_imagem_guardada(
         .find(|m| m.tamanho == tamanho && m.estado == estado)
         .map(|m| m.imagem.clone());
     if let Some(imagem) = guardada {
-        let _ = window.paint_image(limites, limites, Corners::default(), imagem, 0, false);
+        let _ = window.paint_image(limites, limites, cantos, imagem, 0, false);
         return;
     }
     let Some(nova) = imagem_de_bgra(tamanho.0, tamanho.1, &fazer(), cx.svg_renderer()) else {
         return;
     };
-    let _ = window.paint_image(limites, limites, Corners::default(), nova.clone(), 0, false);
+    let _ = window.paint_image(limites, limites, cantos, nova.clone(), 0, false);
     let guardadas = &mut cx.default_global::<ImagensGuardadas>().0;
     if let Some(velha) = guardadas.iter().position(|m| m.tamanho == tamanho) {
         let velha = guardadas.remove(velha);

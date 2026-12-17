@@ -32,6 +32,7 @@ mod edicao;
 mod editor_arquivo;
 mod enviadas;
 mod falas;
+mod figuras;
 mod fila;
 mod git_da_pasta;
 mod imagens;
@@ -57,6 +58,7 @@ mod bots;
 mod interface;
 mod navegador;
 mod navegador_flutuante;
+mod navegador_na_conversa;
 mod quadro_ideias;
 mod ramo;
 pub(crate) mod paineis;
@@ -843,6 +845,8 @@ pub struct Janela {
     navegador_no_painel: bool,
     /// As faixas "abriu tal página no navegador" que você fechou (o chat e o endereço).
     faixas_do_navegador_fechadas: std::collections::HashSet<String>,
+    /// O que a faixa da página de cada painel (pelo id) mostrou por último, e quando.
+    faixas_ao_vivo: std::collections::HashMap<u64, (navegador_na_conversa::Mostrado, std::time::Instant)>,
     /// A soma das versões das miniaturas à vista no painel da direita: quando muda, o painel se
     /// refaz (o vídeo da página chega por conta própria, sem o motor avisar).
     marca_das_miniaturas: u64,
@@ -1149,6 +1153,7 @@ impl Janela {
             navegador: None,
             navegador_no_painel: false,
             faixas_do_navegador_fechadas: std::collections::HashSet::new(),
+            faixas_ao_vivo: std::collections::HashMap::new(),
             marca_das_miniaturas: 0,
             marca_do_time: 0,
             interfaces: std::collections::HashMap::new(),
@@ -1955,6 +1960,18 @@ impl Janela {
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
+        }
+        // `VITRAL_TELA=visor:<segundos>`: o visor abre na última imagem do chat à vista.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(segundos) = tela.strip_prefix("visor:").and_then(|s| s.parse().ok())
+        {
+            self.visor_da_bancada(segundos, window, cx);
+        }
+        // `VITRAL_TELA=diff:<segundos>`: o diff das edições dele se abre na conversa.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(segundos) = tela.strip_prefix("diff:").and_then(|s| s.parse().ok())
+        {
+            self.diffs_da_bancada(segundos, window, cx);
         }
         // `VITRAL_TELA=flutuante:<endereço>`: a página abre na aba do chat à vista e vai para a
         // janela flutuante.
