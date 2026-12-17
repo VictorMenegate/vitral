@@ -3,6 +3,27 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.11
+
+Dá para ver o que o agente faz no navegador sem sair da conversa, e a troca de conta funciona
+quando o uso acaba.
+
+- **Navegador na conversa.** Enquanto o agente usa uma página, ela aparece ao vivo em cima da caixa
+  de mensagem, com o cursor dele e os últimos passos. Parada, fica numa linha.
+- **Um quadro por passo.** Cada passo no navegador guarda uma foto pequena da página. O ponteiro em
+  cima a mostra maior, e o clique a abre.
+- **Passos com nome.** “Clicou em Comprar” no lugar do nome da ferramenta, e o passo que falhou diz
+  que falhou.
+- **Imagens em tamanho de ver.** As da resposta, as dos agentes e as que você manda deixaram de ser
+  pílulas. A citada na resposta aparece no ponto em que é citada.
+- **Visor de imagens.** Uma tira de miniaturas embaixo leva a qualquer imagem do chat.
+- **Edições com cores.** O que mudou num arquivo aparece com as cores da linguagem.
+- **Troca de conta no limite.** Quando o uso de uma conta acaba, os turnos vão para a de mais folga
+  e voltam a ela quando o limite renova, com um aviso na conversa.
+- **Conta sem login.** Escolher uma conta desconectada abre o login dela. Antes nada acontecia.
+- **Limite com hora marcada.** A faixa do limite diz quando ele volta, e um clique agenda o turno para
+  esse momento.
+
 ## 0.15.10
 
 A voz mais firme no Windows e no macOS, e acabamento no app inteiro.
