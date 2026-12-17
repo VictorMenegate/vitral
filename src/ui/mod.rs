@@ -26,6 +26,7 @@ mod configuracoes;
 mod conversa;
 mod copias;
 mod dialogos;
+mod escolha_de_conta;
 mod este_chat;
 mod edicao;
 mod editor_arquivo;
@@ -3339,6 +3340,32 @@ fn grupo_botoes_janela(botoes: Vec<WindowButton>, separar: bool) -> Div {
                     })
                 })
         }))
+}
+
+/// Quando algo volta, na língua da interface: "às 15:42", "amanhã às 09:00", "em 19/12 às 09:00".
+pub fn quando(instante: u64) -> String {
+    let hora = modelo::hora_local(instante);
+    match dias_ate(instante) {
+        0 => tr!("às {hora}", hora = hora).to_string(),
+        1 => tr!("amanhã às {hora}", hora = hora).to_string(),
+        _ => tr!("em {data} às {hora}", data = modelo::data_curta(instante), hora = hora).to_string(),
+    }
+}
+
+/// O mesmo para um botão: "Às 15:42", "Amanhã 09:00", "19/12 09:00".
+pub fn quando_curto(instante: u64) -> String {
+    let hora = modelo::hora_local(instante);
+    match dias_ate(instante) {
+        0 => tr!("Às {hora}", hora = hora).to_string(),
+        1 => tr!("Amanhã {hora}", hora = hora).to_string(),
+        _ => format!("{} {hora}", modelo::data_curta(instante)),
+    }
+}
+
+/// Quantos dias do calendário faltam, no fuso local (negativo no passado).
+fn dias_ate(instante: u64) -> i64 {
+    let dia = |s: u64| modelo::no_fuso_local(s as i64).date_naive();
+    (dia(instante) - dia(modelo::agora())).num_days()
 }
 
 /// "agora", "22 min", "3 h", "5 d". Entre o número e a unidade vai o espaço fino inseparável

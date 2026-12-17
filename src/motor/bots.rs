@@ -64,13 +64,10 @@ fn origem_da_entrada(de: &str) -> Option<Origem<'_>> {
     de.starts_with("pedido ").then_some(Origem::Pedido)
 }
 
-/// O erro é o plano no limite, e não um erro qualquer do turno: as mesmas frases de
-/// `ui::mensagens::erros::tipo_do_cru`. O limite de requisições ("rate limit") é sobrecarga
-/// passageira e não conta.
+/// O erro é o plano no limite, e não um erro qualquer do turno (`contas::limite`). O limite de
+/// requisições ("rate limit") é sobrecarga passageira e não conta.
 fn erro_de_limite(erro: &str) -> bool {
-    let baixo = erro.to_lowercase();
-    let tem = |trechos: &[&str]| trechos.iter().any(|t| baixo.contains(t));
-    !tem(&["rate limit", "rate_limit"]) && tem(&["usage limit", "hit your limit", "limit reached", "out of extra usage", "weekly limit", "quota"])
+    crate::contas::limite::limite_no_erro(erro).is_some()
 }
 
 /// O que um chat deve a quem lhe pediu: de onde veio o pedido e, no pedido de outro chat, para
@@ -1201,7 +1198,7 @@ impl Motor {
         let renova = match chat.agente {
             Agente::Claude => {
                 let conta = self.conta_do_turno.get(&chat.id).cloned().unwrap_or_else(|| self.conta_para(chat).id.clone());
-                self.limite_ate.get(&conta).copied()
+                self.limite_para(&conta, &self.modelo_no_plano(chat))
             }
             Agente::Codex => {
                 let uso = self.codex.as_ref()?.uso;

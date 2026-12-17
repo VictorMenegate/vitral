@@ -535,6 +535,9 @@ pub struct Chat {
     /// Conta do Codex (id em `contas_codex`); `None` segue a configuração (`Config.conta_codex`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conta_codex: Option<String>,
+    /// Parado no limite do plano, o chat continua sozinho neste instante (segundos Unix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continua_em: Option<u64>,
     /// O bot dono deste chat (id em `crate::bots`): as instruções dele vão no prompt de sistema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
@@ -634,6 +637,7 @@ impl Chat {
             esforco: None,
             conta: None,
             conta_codex: None,
+            continua_em: None,
             bot: None,
             titulo_antes: None,
             titulo_desfeito: false,

@@ -126,6 +126,16 @@ tool_result no stream. E, sem precisar pedir:
 - o Mestre não escreve arquivo nenhum; o ajudante escreve em notas-do-t<N>.md (o nome da cópia dele),
   para dois ajudantes não mexerem no mesmo arquivo. A anotação vem antes das ferramentas: um
   criar_tarefa ou aprovar_tarefa na mesma vez já encontra a pasta com o que ela anotou.
+Contas de mentira: com um `falso-conta.json` na pasta da conta (a do CLAUDE_CONFIG_DIR ou, na
+principal, `~/.claude`, sempre com um HOME de mentira), cada conta responde pelo que está nele:
+- `"sem_login": true`: o turno falha com "OAuth token revoked", como o 2.1.346;
+- `"limite": "weekly"` (ou "session", "fable"...) com `"volta": <segundos Unix>`: até essa hora o turno
+  manda o `rate_limit_event` recusado e falha com "You've hit your weekly limit · resets Dec 19, 9am",
+  as frases do 2.1.346; com `"frase"`, o erro é ela;
+- `auth login` mostra o endereço e espera o código na entrada (o código "errado" falha); ao entrar, grava
+  um `.credentials.json` sem a permissão de ler o uso (o Vitral não vai à rede) e tira o `sem_login`;
+  `auth status --json` diz o `"email"` e o `"plano"`; `auth logout` apaga o login.
+Sem o arquivo, o `auth` sai com 1, como antes.
 `claude update` também é de mentira, para ver o Atualizar das Configurações sem mexer na
 instalação de verdade: CLAUDE_FALSO_UPDATE escolhe a resposta (nova, em-dia, sem-permissao,
 sem-rede, npm, path, calado; "demora:" na frente leva 6 s, que é o tempo de ver o spinner) e as
@@ -164,8 +174,47 @@ def versao_falsa():
 if "--version" in args:
     print(versao_falsa() + " (Claude Code)")
     sys.exit(0)
+PASTA_DA_CONTA = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+ARQUIVO_DA_CONTA = os.path.join(PASTA_DA_CONTA, "falso-conta.json")
+
+
+def conta_falsa():
+    try:
+        with open(ARQUIVO_DA_CONTA) as arquivo:
+            return json.load(arquivo)
+    except (OSError, ValueError):
+        return None
+
+
+def autenticar(acao):
+    conta = conta_falsa()
+    credencial = os.path.join(PASTA_DA_CONTA, ".credentials.json")
+    if conta is None:
+        return 1
+    if acao == "login":
+        print("If the browser didn't open, visit: https://claude.example/oauth/authorize?code=true", flush=True)
+        if sys.stdin.readline().strip() in ("", "errado"):
+            print("Login failed: Invalid code", file=sys.stderr)
+            return 1
+        # Sem `user:profile`, o Vitral não busca o uso na Anthropic com este token de mentira.
+        with open(credencial, "w") as arquivo:
+            json.dump({"claudeAiOauth": {"accessToken": "falso", "scopes": ["user:inference"]}}, arquivo)
+        conta.pop("sem_login", None)
+        with open(ARQUIVO_DA_CONTA, "w") as arquivo:
+            json.dump(conta, arquivo)
+        print("Login successful.")
+        return 0
+    if acao == "logout":
+        if os.path.exists(credencial):
+            os.remove(credencial)
+        return 0
+    logado = os.path.exists(credencial) and not conta.get("sem_login")
+    print(json.dumps({"loggedIn": logado, "email": conta.get("email", ""), "subscriptionType": conta.get("plano", "max")}))
+    return 0 if logado else 1
+
+
 if args[:1] == ["auth"]:
-    sys.exit(1)
+    sys.exit(autenticar(args[1] if len(args) > 1 else ""))
 # `claude update` de mentira, para ver o Atualizar das Configurações sem mexer na instalação de
 # verdade: CLAUDE_FALSO_UPDATE escolhe a resposta (as frases são as do Claude Code 2.1.318).
 # Com "demora:" na frente (ex.: demora:nova), leva 6 s, que é o tempo de ver o spinner.
@@ -610,6 +659,7 @@ if "--fork-session" in args and config and valor_de("--resume") and valor_de("--
 anotar({
     "cwd": os.getcwd(),
     "args": args,
+    "conta": os.path.basename(PASTA_DA_CONTA.rstrip("/")),
     "VITRAL_PORT": os.environ.get("VITRAL_PORT"),
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"),
     "prompt": open(prompt).read()[:600] if prompt else None,
@@ -681,6 +731,30 @@ for comando_aberto in re.findall(r"\[abre ([^\]]+)\]", texto):
     import subprocess
     subprocess.Popen(comando_aberto, shell=True, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# A conta de mentira no limite, ou sem login (o `falso-conta.json` da pasta dela).
+da_conta = conta_falsa() or {}
+
+
+def cair(erro):
+    emitir({"type": "result", "subtype": "success", "is_error": True, "result": erro, "total_cost_usd": 0.0})
+    sys.exit(0)
+
+
+if da_conta.get("sem_login"):
+    cair("Failed to authenticate: OAuth token revoked")
+if da_conta.get("limite") and da_conta.get("volta", 0) > time.time():
+    qual, volta = da_conta["limite"], int(da_conta["volta"])
+    janela = {"session": "five_hour", "weekly": "seven_day"}.get(qual, f"seven_day_{qual}")
+    info = {"status": "rejected", "rateLimitType": janela, "utilization": 1.0, "resetsAt": volta}
+    if not janela.startswith("seven_day_"):
+        info["unifiedWindows"] = {janela: {"utilization": 1.0, "resetsAt": volta}}
+    emitir({"type": "rate_limit_event", "rate_limit_info": info})
+    quando = datetime.datetime.fromtimestamp(volta)
+    hora = quando.strftime("%I").lstrip("0") + (f":{quando.minute:02}" if quando.minute else "") + quando.strftime("%p").lower()
+    if quando.date() != datetime.date.today():
+        hora = f"{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][quando.month - 1]} {quando.day}, {hora}"
+    nome = qual if qual in ("session", "weekly") else qual.capitalize()
+    cair(da_conta.get("frase") or f"You've hit your {nome} limit \u00b7 resets {hora} (America/Sao_Paulo)")
 # `[limite]`: a primeira vez, o turno cai no limite do plano, que volta em 60 s (o formato
 # "...|<segundos>" do Claude Code); a seguinte (a retomada) passa.
 marca_do_limite = os.path.join(os.environ.get("XDG_STATE_HOME", "/tmp"), "claude-falso-limite")

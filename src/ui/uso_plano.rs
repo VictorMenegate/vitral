@@ -23,7 +23,8 @@ use super::{
         LarguraPopover, Marca, Selo, Simbolo, TamanhoBotao, Tom, botao_fantasma, botao_icone, botao_primario,
         cor_da_faixa, icone, popover, resumo_uso,
     },
-    painel_contas::{confirmar_desconectar, escolher_conta, limite_atingido},
+    escolha_de_conta::{self, Alvo},
+    painel_contas::{confirmar_desconectar, limite_atingido},
 };
 use crate::{
     agente_gemini::{GrupoDoGemini, UsoGemini},
@@ -474,11 +475,13 @@ struct Leitura {
 }
 
 impl Leitura {
-    /// O número curto da pílula da barra de baixo: "42%", "até 12:30" no limite, "–" sem leitura.
+    /// O número curto da pílula da barra de baixo: "42%", "até 12:30" (ou "até 19/12") no limite, "–" sem leitura.
     fn curto(&self) -> String {
         if self.bloqueado {
             return match self.volta {
-                Some(v) => tr!("até {hora}", hora = crate::modelo::no_fuso_local(v as i64).format("%H:%M")).to_string(),
+                // Noutro dia, a data: "até 09:00" de um limite que volta depois de amanhã enganava.
+                Some(v) if crate::modelo::dia_local(v) == crate::modelo::dia_local(crate::modelo::agora()) => tr!("até {hora}", hora = crate::modelo::hora_local(v)).to_string(),
+                Some(v) => tr!("até {hora}", hora = crate::modelo::data_curta(v)).to_string(),
                 None => tr!("no limite").to_string(),
             };
         }
@@ -661,6 +664,9 @@ fn detalhes_claude(
     let plano_em_uso = nome_do_plano(Some(&plano), &conta);
     let contexto = if motor.config.conta == contas::AUTOMATICA {
         tr!("Conta {nome} · automática", nome = conta.nome).to_string()
+    } else if motor.escolhida_padrao().desvio.is_some() {
+        // A padrão está sem login ou no limite: o uso mostrado é o da que roda no lugar dela.
+        tr!("Conta {nome} · no lugar da {padrao}", nome = conta.nome, padrao = motor.nome_da_conta(motor.escolha_padrao())).to_string()
     } else {
         tr!("Conta {nome}", nome = conta.nome).to_string()
     };
@@ -674,6 +680,7 @@ fn detalhes_claude(
             rotulo: if c.email.is_empty() { c.nome.clone() } else { c.email.clone() },
             uso: motor.uso_da_conta(&c.id),
             volta: motor.limite_vence(&c.id),
+            sem_login: motor.conta_desconectada(&c.id),
         })
         .collect();
     let medido_em = uso.medido_em;
@@ -921,6 +928,8 @@ struct LinhaConta {
     uso: Uso,
     /// Quando ela sai do limite (só com `uso.bloqueado`).
     volta: Option<u64>,
+    /// Desconectada: o clique abre o login dela.
+    sem_login: bool,
 }
 
 /// "Conta padrão": a automática e uma linha por conta, com o check na escolhida. Clicar numa
@@ -935,7 +944,7 @@ fn secao_contas(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let automatica = marcada.as_deref() == Some(contas::AUTOMATICA);
-    let escolher = motor.clone();
+    let escolher = (janela.clone(), motor.clone());
     let entrar = popover.clone();
     // Como os itens de menu do kit: o realce do hover a 8 da borda, e o símbolo e o texto na guia
     // de 16 do cabeçalho (o "Entrar com outra conta…" também, pelo padding dele).
@@ -948,11 +957,11 @@ fn secao_contas(
                 .simbolo(Simbolo::Elemento(circulo_automatica(window)))
                 .subtitulo(tr!("a de menor uso em cada turno"))
                 .acao_fixa(marca(automatica))
-                .on_click(move |_, _, cx| escolher_conta(&escolher, contas::AUTOMATICA, cx)),
+                .on_click(move |_, window, cx| escolha_de_conta::escolher(&escolher.0, &escolher.1, Alvo::Padrao, contas::AUTOMATICA, window, cx)),
         )
         .children(linhas.into_iter().map(|linha| {
             let escolhida = marcada.as_deref() == Some(linha.id.as_str());
-            linha_conta(linha, escolhida, motor.clone(), popover.clone(), window, cx)
+            linha_conta(linha, escolhida, motor.clone(), janela.clone(), popover.clone(), window, cx)
         }))
         .child(
             h_flex().pt(r(4.)).child(
@@ -987,18 +996,21 @@ fn linha_conta(
     linha: LinhaConta,
     escolhida: bool,
     motor: Entity<Motor>,
+    janela: WeakEntity<Janela>,
     popover: WeakEntity<PopoverState>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let id = linha.id.clone();
-    let escolher = motor.clone();
+    let escolher = (janela, motor.clone(), popover.clone());
     let uso = linha.uso;
     let anel = AnelDeUso::new(SharedString::from(format!("uso-conta-anel-{}", linha.id)), Marca::Claude, uso.cinco_horas.map(|f| f as f32))
         .semana(uso.semana.map(|f| f as f32))
         .diametro(30.)
         .bloqueado(uso.bloqueado);
-    let meta = if uso.bloqueado {
+    let meta = if linha.sem_login {
+        div().text_color(Cores::espera()).child(tr!("sem login"))
+    } else if uso.bloqueado {
         div().text_color(Cores::vermelho()).child(limite_atingido(linha.volta))
     } else {
         div().child(resumo_conta(&uso))
@@ -1020,7 +1032,14 @@ fn linha_conta(
                 }))
                 .child(marca(escolhida)),
         )
-        .on_click(move |_, _, cx| escolher_conta(&escolher, &id, cx))
+        .on_click(move |_, window, cx| {
+            let (janela, motor, popover) = &escolher;
+            // Sem login, o popover sai para o login entrar no lugar.
+            if motor.read(cx).conta_sem_login(&id) {
+                let _ = popover.update(cx, |p, cx| p.dismiss(window, cx));
+            }
+            escolha_de_conta::escolher(janela, motor, Alvo::Padrao, &id, window, cx)
+        })
 }
 
 /// O "…" de uma conta extra: desconectar (com a confirmação). Abre para cima, por dentro do

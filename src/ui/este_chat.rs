@@ -263,11 +263,8 @@ impl Janela {
         }
         // A conta é do Claude: o Codex e o Gemini usam a deles.
         if chat.agente == Agente::Claude {
-            let conta = chat
-                .conta
-                .as_ref()
-                .and_then(|id| motor.contas.iter().find(|c| &c.id == id).cloned())
-                .unwrap_or_else(|| motor.conta_padrao());
+            // A que roda de fato: a escolhida pode estar sem login ou no limite.
+            let conta = motor.conta_para(chat);
             linhas.push(
                 linha_da_direita(id("conta"))
                     .child(simbolo_da_linha(super::componentes::icone(Lucide::CircleUserRound, 15., window)).text_color(Cores::tenue()))

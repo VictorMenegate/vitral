@@ -430,6 +430,8 @@ pub enum Evento {
         bloqueado: bool,
         /// Quando o plano volta a aceitar pedidos (segundos Unix).
         bloqueado_ate: Option<u64>,
+        /// A recusa é só de um modelo ("fable"): a conta segue rodando os outros.
+        de_modelo: Option<String>,
     },
     Saiu {
         stderr: String,
@@ -2240,6 +2242,11 @@ fn interpretar(valor: &Value) -> Vec<Evento> {
                 renova_semana,
                 bloqueado: info["status"] == "rejected" && !de_um_modelo && !gerais_com_folga,
                 bloqueado_ate: info["resetsAt"].as_f64().map(|s| s as u64),
+                de_modelo: tipo
+                    .filter(|_| info["status"] == "rejected")
+                    .and_then(|t| t.strip_prefix("seven_day_"))
+                    .filter(|familia| ["fable", "opus", "sonnet", "haiku"].contains(familia))
+                    .map(str::to_string),
             }]
         }
         _ => Vec::new(),

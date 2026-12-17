@@ -441,11 +441,16 @@ impl Janela {
         // "Entrar de novo" em cada conta, para escolher (dono, 16/11/2026: "só abre a tela mas faz
         // nada nela").
         let escolher = conta.is_none();
-        self.abrir_contas_em(false, conta, escolher, window, cx);
+        self.abrir_contas_em(false, conta, escolher, None, window, cx);
+    }
+
+    /// O login de uma conta sem ele, com o que fazer quando terminar (`escolha_de_conta`).
+    pub(super) fn entrar_para(&mut self, conta: String, depois: super::escolha_de_conta::DepoisDoLogin, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_contas_em(false, Some(conta), false, Some(depois), window, cx);
     }
 
     pub(super) fn abrir_contas(&mut self, entrar: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.abrir_contas_em(entrar, None, false, window, cx);
+        self.abrir_contas_em(entrar, None, false, None, window, cx);
     }
 
     fn abrir_contas_em(
@@ -453,20 +458,24 @@ impl Janela {
         entrar: bool,
         de_novo: Option<String>,
         escolher_onde_entrar: bool,
+        depois: Option<super::escolha_de_conta::DepoisDoLogin>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(motor) = self.motor.clone() else {
             return;
         };
-        let painel = cx.new(|cx| PainelContas::new(motor.clone(), window, cx));
-        // "Onde o uso foi" fica embaixo das contas; no diálogo aberto direto no login, não.
         let janela = cx.entity().downgrade();
-        let onde = (!entrar).then(|| cx.new(|cx| super::onde_uso::OndeOUsoFoi::new(motor.clone(), janela, cx)));
+        let painel = cx.new(|cx| PainelContas::new(motor.clone(), janela.clone(), window, cx));
+        // "Onde o uso foi" fica embaixo das contas; no diálogo aberto direto no login, não.
+        let onde = (!entrar && depois.is_none()).then(|| cx.new(|cx| super::onde_uso::OndeOUsoFoi::new(motor.clone(), janela, cx)));
         if entrar {
             painel.update(cx, |p, cx| p.entrar(window, cx));
         } else if let Some(conta) = de_novo {
-            painel.update(cx, |p, cx| p.entrar_de_novo(conta, window, cx));
+            painel.update(cx, |p, cx| match depois {
+                Some(depois) => p.entrar_para(conta, depois, true, window, cx),
+                None => p.entrar_de_novo(conta, window, cx),
+            });
         } else if escolher_onde_entrar {
             painel.update(cx, |p, cx| p.escolher_onde_entrar(cx));
         }

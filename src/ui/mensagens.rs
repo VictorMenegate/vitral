@@ -1881,14 +1881,17 @@ impl Janela {
             }
             // As Contas já no login da conta que caiu, e não na lista (rodada de uso, item 8.3).
             (TipoDeErro::Login, Agente::Claude) => {
-                let conta = conta_que_caiu(contexto.motor, chat);
+                let (conta, id_chat) = (conta_que_caiu(contexto.motor, chat), chat.id.clone());
                 acoes.push(
                     fantasma(
                         id("entrar"),
                         Some(Lucide::KeyRound),
                         crate::tr!("Entrar de novo"),
                         TamanhoBotao::Linha,
-                        cx.listener(move |this, _, window, cx| this.entrar_de_novo_na_conta(conta.clone(), window, cx)),
+                        cx.listener(move |this, _, window, cx| match conta.clone() {
+                            Some(conta) => this.entrar_e_continuar(conta, id_chat.clone(), window, cx),
+                            None => this.entrar_de_novo_na_conta(None, window, cx),
+                        }),
                         window,
                         cx,
                     )
@@ -5121,6 +5124,9 @@ enum Situacao {
     Rodando { desde: u64, fila: usize, dirigidas: usize },
     Parada { motivo: String, atencao: bool },
     Falhou,
+    /// Parado no limite do plano, continua sozinho neste instante (também depois de reabrir o
+    /// Vitral, quando o erro do turno já se perdeu).
+    Agendada { quando: u64 },
     /// A pasta onde o chat trabalha sumiu.
     OrigemSumiu { pasta: PathBuf },
     Fila(usize),
@@ -5138,6 +5144,7 @@ impl Situacao {
             Situacao::Rodando { .. } => "rodando",
             Situacao::Parada { .. } => "parada",
             Situacao::Falhou => "falhou",
+            Situacao::Agendada { .. } => "agendada",
             Situacao::OrigemSumiu { .. } => "sumiu",
             Situacao::Fila(_) => "fila",
             Situacao::Fria { .. } => "fria",
@@ -5242,6 +5249,9 @@ fn situacao_do_turno(motor: &Motor, chat: &str) -> Option<Situacao> {
     }
     if let Some(motivo) = motor.parada(chat) {
         return Some(Situacao::Parada { atencao: motor.precisa_retomar(chat), motivo });
+    }
+    if let Some(quando) = motor.retomada_agendada(chat) {
+        return Some(Situacao::Agendada { quando });
     }
     if motor.pode_tentar_de_novo(chat) {
         return Some(Situacao::Falhou);
@@ -5537,82 +5547,86 @@ impl Janela {
                 let (mut icone, mut cor, mut rotulo) = erros::na_faixa(&cru, chat.agente);
                 let (tipo, agente) = erros::tipo_da_execucao(&cru, chat.agente);
                 let conta = motor.conta_do_ultimo_turno(&chat.id).cloned();
-                let tentar_de_novo = || {
-                    botao_fantasma("faixa-tentar", Some(Lucide::RotateCw.into()), crate::tr!("Tentar de novo"), TamanhoBotao::Barra, window, cx)
-                        .track_focus(&foco_faixa)
-                        .on_click(tentar)
-                        .into_any_element()
-                };
-                // No limite: o instante em que ele volta, para "Continuar às 14:20".
+                let do_claude = agente == Agente::Claude;
+                // No limite: o instante em que ele volta, para o "Às 14:20" (ou "Amanhã 09:00").
                 let volta = (tipo == erros::TipoDeErro::Limite)
                     .then(|| {
                         conta
                             .as_ref()
-                            .filter(|_| agente == Agente::Claude)
-                            .and_then(|c| motor.limite_vence(&c.id))
-                            .or_else(|| erros::segundos_de_volta(&cru, crate::modelo::agora()))
+                            .filter(|_| do_claude)
+                            .and_then(|c| motor.limite_do_chat(chat, &c.id))
+                            .or_else(|| {
+                                let agora = crate::modelo::agora();
+                                crate::contas::limite::volta_no_erro(&cru, agora)?.segundos(agora).filter(|t| *t > agora)
+                            })
                     })
                     .flatten();
-                let agendada = motor.retomada_agendada(&chat.id);
-                let acao = match (tipo, agente) {
-                    // No limite de uma conta escolhida à mão, com outra com login e folga: um clique
-                    // troca a conta do chat e repete o turno (eram 4 passos por painel).
-                    (erros::TipoDeErro::Limite, Agente::Claude) => match (conta.as_ref(), motor.outra_conta_com_folga(chat)) {
-                        (Some(atual), Some(outra)) => {
-                            let volta = erros::hora_de_volta(&cru).map(|h| crate::tr!(" · volta {hora}", hora = h).to_string()).unwrap_or_default();
-                            rotulo = crate::tr!("Limite da {conta}{volta}", conta = atual.nome, volta = volta).to_string();
-                            let (motor_e, id, destino) = (self.motor.clone(), chat.id.clone(), outra.id.clone());
-                            let dica = crate::tr!("A conta deste chat passa a ser a {conta}; volta-se pelo seletor de modelo.", conta = outra.nome);
-                            botao_fantasma("faixa-outra-conta", Some(Lucide::Shuffle.into()), crate::tr!("Continuar na {conta}", conta = outra.nome), TamanhoBotao::Barra, window, cx)
-                                .track_focus(&foco_faixa)
-                                .tooltip(dica)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(m) = &motor_e {
-                                        m.update(cx, |m, cx| m.continuar_em_outra_conta(&id, &destino, cx));
-                                    }
-                                })
-                                .into_any_element()
-                        }
-                        _ => tentar_de_novo(),
-                    },
-                    // O login da conta caiu: "Entrar de novo" abre as Contas já no login dela (8.3).
-                    (erros::TipoDeErro::Login, Agente::Claude) => {
-                        let id_conta = conta_que_caiu(motor, chat);
-                        if let Some(c) = id_conta.as_ref().and_then(|id| motor.contas.iter().find(|c| &c.id == id)) {
-                            (icone, cor, rotulo) = (Lucide::KeyRound, Some(Cores::espera()), crate::tr!("Login da {conta} caiu", conta = c.nome).to_string());
-                        }
-                        botao_fantasma("faixa-entrar", Some(Lucide::KeyRound.into()), crate::tr!("Entrar de novo"), TamanhoBotao::Barra, window, cx)
-                            .track_focus(&foco_faixa)
-                            .on_click(cx.listener(move |this, _, window, cx| this.entrar_de_novo_na_conta(id_conta.clone(), window, cx)))
-                            .into_any_element()
-                    }
-                    _ => tentar_de_novo(),
+                let botao = |nome: &'static str, icone: Lucide, texto: SharedString| {
+                    botao_fantasma(nome, Some(icone.into()), texto, TamanhoBotao::Barra, window, cx).track_focus(&foco_faixa)
                 };
-                // A volta sozinha: com ela agendada, a faixa diz a hora e o botão a cancela; sem
-                // ela, o botão "Às 14:20" vai ao lado da outra saída.
-                let acao = match (agendada, volta) {
-                    (Some(quando), _) => {
-                        rotulo = crate::tr!("Continua sozinho às {hora}", hora = crate::modelo::hora_local(quando)).to_string();
+                if let (erros::TipoDeErro::Limite, true, Some(conta)) = (tipo, do_claude && motor.contas.len() > 1, conta.as_ref()) {
+                    rotulo = match volta {
+                        Some(volta) => crate::tr!("Limite da {conta} · volta {quando}", conta = conta.nome, quando = super::quando(volta)).to_string(),
+                        None => crate::tr!("Limite da {conta}", conta = conta.nome).to_string(),
+                    };
+                }
+                let acao = match tipo {
+                    // A conta do próximo turno já é outra, que pode rodar (a pessoa entrou nela, ou
+                    // a escolhida mudou): repetir basta, e a escolha do chat não muda.
+                    erros::TipoDeErro::Limite | erros::TipoDeErro::Login if do_claude && motor.continua_noutra_conta(chat).is_some() => {
+                        let outra = motor.continua_noutra_conta(chat).map(|c| c.nome).unwrap_or_default();
+                        botao("faixa-outra-conta", Lucide::Shuffle, crate::tr!("Continuar na {conta}", conta = outra)).on_click(tentar).into_any_element()
+                    }
+                    // Com a troca sozinha desligada e outra conta com folga: um clique troca a conta
+                    // do chat e repete o turno (eram 4 passos por painel).
+                    erros::TipoDeErro::Limite if do_claude && motor.outra_conta_com_folga(chat).is_some() => {
+                        let outra = motor.outra_conta_com_folga(chat);
+                        let (id_outra, nome) = outra.map(|c| (c.id, c.nome)).unwrap_or_default();
                         let (motor_e, id) = (self.motor.clone(), chat.id.clone());
-                        botao_fantasma("faixa-cancelar-volta", Some(Lucide::X.into()), crate::tr!("Cancelar"), TamanhoBotao::Barra, window, cx)
-                            .track_focus(&foco_faixa)
-                            .tooltip(crate::tr!("Não continuar sozinho quando o limite voltar"))
+                        botao("faixa-outra-conta", Lucide::Shuffle, crate::tr!("Continuar na {conta}", conta = nome))
+                            .tooltip(crate::tr!("A conta deste chat passa a ser a {conta}; volta-se pelo seletor de modelo.", conta = nome))
                             .on_click(move |_, _, cx| {
                                 if let Some(m) = &motor_e {
-                                    m.update(cx, |m, cx| m.cancelar_retomada(&id, cx));
+                                    m.update(cx, |m, cx| m.continuar_em_outra_conta(&id, &id_outra, cx));
                                 }
                             })
                             .into_any_element()
                     }
-                    (None, Some(quando)) => {
-                        let hora = crate::modelo::hora_local(quando);
+                    // A outra conta só está sem login: entrar nela continua este chat.
+                    erros::TipoDeErro::Limite if do_claude && motor.conta_para_entrar(chat).is_some() => {
+                        let outra = motor.conta_para_entrar(chat);
+                        let (id_outra, nome) = outra.map(|c| (c.id, c.nome)).unwrap_or_default();
+                        let id = chat.id.clone();
+                        botao("faixa-entrar-na-outra", Lucide::KeyRound, crate::tr!("Entrar na {conta}", conta = nome))
+                            .on_click(cx.listener(move |this, _, window, cx| this.entrar_e_continuar(id_outra.clone(), id.clone(), window, cx)))
+                            .into_any_element()
+                    }
+                    // O login da conta caiu: "Entrar de novo" abre as Contas já no login dela (8.3).
+                    erros::TipoDeErro::Login if do_claude => {
+                        let id_conta = conta_que_caiu(motor, chat);
+                        if let Some(c) = id_conta.as_ref().and_then(|id| motor.contas.iter().find(|c| &c.id == id)) {
+                            (icone, cor, rotulo) = (Lucide::KeyRound, Some(Cores::espera()), crate::tr!("Login da {conta} caiu", conta = c.nome).to_string());
+                        }
+                        let id = chat.id.clone();
+                        botao("faixa-entrar", Lucide::KeyRound, crate::tr!("Entrar de novo"))
+                            .on_click(cx.listener(move |this, _, window, cx| match id_conta.clone() {
+                                Some(conta) => this.entrar_e_continuar(conta, id.clone(), window, cx),
+                                None => this.entrar_de_novo_na_conta(None, window, cx),
+                            }))
+                            .into_any_element()
+                    }
+                    _ => botao("faixa-tentar", Lucide::RotateCw, crate::tr!("Tentar de novo")).on_click(tentar).into_any_element(),
+                };
+                // A volta sozinha, ao lado da outra saída.
+                let acao = match volta {
+                    Some(quando) => {
                         let (motor_e, id) = (self.motor.clone(), chat.id.clone());
                         h_flex()
                             .flex_none()
                             .gap(esp::E4)
                             .child(
-                                botao_fantasma("faixa-agendar-volta", Some(Lucide::Clock.into()), crate::tr!("Às {hora}", hora = hora), TamanhoBotao::Barra, window, cx)
-                                    .tooltip(crate::tr!("Continuar este turno sozinho quando o limite voltar, às {hora}", hora = hora))
+                                botao_fantasma("faixa-agendar-volta", Some(Lucide::Clock.into()), super::quando_curto(quando), TamanhoBotao::Barra, window, cx)
+                                    .tooltip(crate::tr!("Continuar este turno sozinho quando o limite voltar, {quando}", quando = super::quando(quando)))
                                     .on_click(move |_, _, cx| {
                                         if let Some(m) = &motor_e {
                                             m.update(cx, |m, cx| m.agendar_retomada(&id, quando, cx));
@@ -5622,7 +5636,7 @@ impl Janela {
                             .child(acao)
                             .into_any_element()
                     }
-                    (None, None) => acao,
+                    None => acao,
                 };
                 let dica = SharedString::from(if cru.trim().is_empty() { rotulo.clone() } else { cru.trim().to_string() });
                 (
@@ -5643,6 +5657,29 @@ impl Janela {
                         )
                         .into_any_element(),
                     Some(acao),
+                )
+            }
+            Situacao::Agendada { quando } => {
+                let (motor_e, id) = (self.motor.clone(), chat.id.clone());
+                (
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(r(8.))
+                        .child(icone_de(Lucide::Clock, 14.).text_color(Cores::tenue()))
+                        .child(texto(crate::tr!("Continua sozinho {quando}", quando = super::quando(quando)).to_string()))
+                        .into_any_element(),
+                    Some(
+                        botao_fantasma("faixa-cancelar-volta", Some(Lucide::X.into()), crate::tr!("Cancelar"), TamanhoBotao::Barra, window, cx)
+                            .track_focus(&foco_faixa)
+                            .tooltip(crate::tr!("Não continuar sozinho quando o limite voltar"))
+                            .on_click(move |_, _, cx| {
+                                if let Some(m) = &motor_e {
+                                    m.update(cx, |m, cx| m.cancelar_retomada(&id, cx));
+                                }
+                            })
+                            .into_any_element(),
+                    ),
                 )
             }
             Situacao::OrigemSumiu { pasta } => (

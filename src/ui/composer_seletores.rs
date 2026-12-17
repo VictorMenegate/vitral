@@ -664,7 +664,7 @@ fn pe_da_conta(motor: &Motor, chat: &Chat) -> Option<PeDaConta> {
     let escolha = motor.escolha_de_conta(chat);
     let uso_de = |id: &str| {
         if motor.conta_sem_login(id) {
-            tr!("Sem login: entre de novo em Contas do Claude").to_string()
+            tr!("Sem login: escolha para entrar").to_string()
         } else {
             com_maiuscula(&descricao_da_conta(&motor.uso_da_conta(id)))
         }
@@ -695,7 +695,7 @@ fn pe_da_conta_codex(motor: &Motor, chat: &Chat) -> Option<PeDaConta> {
         .iter()
         .map(|c| LinhaDeModelo {
             em_uso: c.id == usada.id,
-            ..LinhaDeModelo::new(format!("{DA_CONTA_CODEX}{}", c.id), c.nome.clone(), if c.logada() { tr!("Com login").to_string() } else { tr!("Sem login: entre em Configurações, Agentes, Codex").to_string() })
+            ..LinhaDeModelo::new(format!("{DA_CONTA_CODEX}{}", c.id), c.nome.clone(), if c.logada() { tr!("Com login").to_string() } else { tr!("Sem login: escolha para entrar").to_string() })
         })
         .collect();
     Some(PeDaConta { rotulo: tr!("{conta} · {estado}", conta = usada.nome, estado = if usada.logada() { tr!("com login") } else { tr!("sem login") }).to_string(), contas })
@@ -1136,9 +1136,11 @@ impl Janela {
                                     return;
                                 }
                                 if let Some(conta) = valor.strip_prefix(DA_CONTA) {
-                                    let conta = conta.to_string();
-                                    mudar(&motor_e, &chat_id, cx, move |c| c.conta = Some(conta));
                                     abrir_ou_fechar(&janela, painel, PopCaixa::Modelo, false, cx);
+                                    if let Some(m) = &motor_e {
+                                        let alvo = crate::ui::escolha_de_conta::Alvo::Chat(chat_id.clone());
+                                        crate::ui::escolha_de_conta::escolher(&janela, m, alvo, conta, window, cx);
+                                    }
                                     return;
                                 }
                                 // A linha escolhida diz também quem responde: as do grupo do Codex

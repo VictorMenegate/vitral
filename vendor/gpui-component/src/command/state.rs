@@ -302,6 +302,13 @@ impl CommandState {
         self.matched.len()
     }
 
+    /// Vitral: diz antes do primeiro desenho se há campo de busca. O modelo só chega ao desenhar, e
+    /// uma lista sem busca focava, na primeira vez que abria, um campo que não aparece: as setas e o
+    /// Enter não faziam nada.
+    pub fn set_searchable(&mut self, searchable: bool) {
+        self.model.searchable = searchable;
+    }
+
     /// Move focus to the palette's active control.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if self.model.searchable {

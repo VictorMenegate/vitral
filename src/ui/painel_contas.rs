@@ -20,11 +20,14 @@ use super::{
         PilulaDeEstado, Simbolo, TamanhoBotao, Tom, TomConfirmacao, aviso, botao_fantasma, botao_icone, botao_primario,
         confirmar, dica_uso, icone, largura, resumo_uso,
     },
+    Janela,
     dialogos::estreito,
+    escolha_de_conta::{self, Alvo, DepoisDoLogin},
+    quando,
 };
 use crate::{
     contas::{self, Conta, Login},
-    modelo::{novo_id, quando_local},
+    modelo::novo_id,
     motor::Motor,
     tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, r},
 };
@@ -38,6 +41,7 @@ enum EstadoLogin {
 
 pub struct PainelContas {
     motor: Entity<Motor>,
+    janela: WeakEntity<Janela>,
     estado: EstadoLogin,
     codigo: Entity<InputState>,
     erro: Option<String>,
@@ -46,9 +50,16 @@ pub struct PainelContas {
     /// O login em andamento é o "Entrar de novo" desta conta, que já existe (item 8.3): o fim não
     /// cria conta nova, e a falha não apaga a pasta dela.
     refazendo: Option<String>,
+    /// A conta cujo login está abrindo: o que chega de um login já largado não conta.
+    abrindo: Option<String>,
     /// Aberto pelo "Entrar de novo" de um erro sem saber qual conta caiu: toda linha mostra o
     /// "Entrar de novo", para escolher em qual entrar.
     entrar_em_todas: bool,
+    /// O login veio de uma escolha (a conta clicada estava sem login) ou de um chat parado: o que
+    /// fazer quando ele terminar.
+    depois: Option<DepoisDoLogin>,
+    /// O diálogo abriu só para esse login: ao terminar, ou no Cancelar, ele fecha.
+    so_para_entrar: bool,
     /// "Copiar endereço" acabou de copiar: o botão diz "Copiado" por um instante.
     copiado: bool,
     _copiado: Task<()>,
@@ -56,7 +67,7 @@ pub struct PainelContas {
 }
 
 impl PainelContas {
-    pub fn new(motor: Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let codigo = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Código da página de login")));
         let assinaturas = vec![
             cx.observe(&motor, |_, _, cx| cx.notify()),
@@ -68,12 +79,16 @@ impl PainelContas {
         ];
         Self {
             motor,
+            janela,
             estado: EstadoLogin::Parado,
             codigo,
             erro: None,
             lista_recolhida: false,
             refazendo: None,
+            abrindo: None,
             entrar_em_todas: false,
+            depois: None,
+            so_para_entrar: false,
             copiado: false,
             _copiado: Task::ready(()),
             _assinaturas: assinaturas,
@@ -88,7 +103,9 @@ impl PainelContas {
 
     /// Começa o login de uma conta nova.
     pub(super) fn adicionar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.largar_login();
         self.refazendo = None;
+        self.depois = None;
         self.comecar_login(novo_id(), window, cx);
     }
 
@@ -96,8 +113,29 @@ impl PainelContas {
     /// refaz o login nessa mesma conta (na principal, o login padrão do Claude Code), em vez de
     /// criar uma conta nova com o mesmo e-mail e deixar a velha para limpar à mão.
     pub(super) fn entrar_de_novo(&mut self, conta: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Um login por vez: o que esperava (de outra conta) cai.
+        self.largar_login();
         self.refazendo = Some(conta.clone());
+        self.depois = None;
         self.comecar_login(conta, window, cx);
+    }
+
+    /// O login da conta clicada que está sem ele: a escolha (ou a continuação do chat) vale quando
+    /// ele terminar. `so_para_entrar`: o diálogo abriu para isto, com a lista recolhida.
+    pub(super) fn entrar_para(&mut self, conta: String, depois: DepoisDoLogin, so_para_entrar: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.entrar_de_novo(conta, window, cx);
+        self.depois = Some(depois);
+        self.so_para_entrar = so_para_entrar;
+        self.lista_recolhida = so_para_entrar;
+    }
+
+    /// O clique numa linha: passa a ser a conta padrão. Sem login, entra nela antes, aqui mesmo.
+    fn escolher(&mut self, conta: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if conta != contas::AUTOMATICA && self.motor.read(cx).conta_sem_login(conta) {
+            self.entrar_para(conta.to_string(), DepoisDoLogin::Usar(Alvo::Padrao), false, window, cx);
+            return;
+        }
+        escolha_de_conta::escolher(&self.janela, &self.motor, Alvo::Padrao, conta, window, cx);
     }
 
     /// Vindo do "Entrar de novo" de um erro sem saber qual conta caiu: o botão em todas as linhas.
@@ -108,14 +146,16 @@ impl PainelContas {
 
     /// O "Tentar de novo" do erro: o mesmo login que falhou.
     fn de_novo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.refazendo.clone() {
-            Some(conta) => self.entrar_de_novo(conta, window, cx),
-            None => self.adicionar(window, cx),
+        match (self.refazendo.clone(), self.depois.clone()) {
+            (Some(conta), Some(depois)) => self.entrar_para(conta, depois, self.so_para_entrar, window, cx),
+            (Some(conta), None) => self.entrar_de_novo(conta, window, cx),
+            (None, _) => self.adicionar(window, cx),
         }
     }
 
     fn comecar_login(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.estado = EstadoLogin::Abrindo;
+        self.abrindo = Some(id.clone());
         self.erro = None;
         cx.notify();
         let tarefa = cx.background_spawn(async move { Login::iniciar(&id) });
@@ -124,6 +164,10 @@ impl PainelContas {
             let _ = this.update_in(cx, |this, window, cx| {
                 match resultado {
                     Ok((login, endereco)) => {
+                        // Cancelado (ou trocado por outro login) enquanto este abria.
+                        if !matches!(this.estado, EstadoLogin::Abrindo) || this.abrindo.as_deref() != Some(login.id.as_str()) {
+                            return;
+                        }
                         this.estado = EstadoLogin::EsperandoCodigo { endereco, login };
                         let foco = this.codigo.read(cx).focus_handle(cx);
                         window.focus(&foco, cx);
@@ -181,8 +225,16 @@ impl PainelContas {
                         );
                     } else {
                         self.refazendo = None;
+                        self.lista_recolhida = false;
                         self.motor.update(cx, |m, cx| m.login_refeito(&id, plano, cx));
-                        window.push_notification(aviso(Tom::Pronto, tr!("Login da {conta} refeito", conta = conta.nome)), cx);
+                        if std::mem::take(&mut self.so_para_entrar) {
+                            window.close_dialog(cx);
+                        }
+                        // Fora deste `update`: continuar um chat redesenha a janela inteira.
+                        let (motor, depois) = (self.motor.clone(), self.depois.take());
+                        window.defer(cx, move |window, cx| escolha_de_conta::depois_do_login(&motor, &id, depois, window, cx));
+                        cx.notify();
+                        return;
                     }
                 }
                 // A pasta de uma conta que já existe nunca é apagada aqui.
@@ -251,7 +303,22 @@ impl PainelContas {
         .detach();
     }
 
-    fn cancelar(&mut self, cx: &mut Context<Self>) {
+    /// O Cancelar: nada muda, nem a escolha que esperava este login.
+    fn cancelar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.largar_login();
+        self.refazendo = None;
+        self.depois = None;
+        self.erro = None;
+        self.lista_recolhida = false;
+        if std::mem::take(&mut self.so_para_entrar) {
+            window.close_dialog(cx);
+        }
+        cx.notify();
+    }
+
+    /// Encerra o login em andamento, se há um.
+    fn largar_login(&mut self) {
+        self.abrindo = None;
         if let EstadoLogin::EsperandoCodigo { login, .. } = std::mem::replace(&mut self.estado, EstadoLogin::Parado) {
             let id = login.id.clone();
             drop(login);
@@ -260,8 +327,6 @@ impl PainelContas {
                 contas::apagar_pasta(&id);
             }
         }
-        self.refazendo = None;
-        cx.notify();
     }
 
     fn copiar_endereco(&mut self, endereco: String, cx: &mut Context<Self>) {
@@ -305,11 +370,11 @@ impl PainelContas {
         } else if uso.bloqueado {
             let mut pilula = PilulaDeEstado::new(Estado::Erro).rotulo(tr!("no limite"));
             if let Some(fim) = m.limite_vence(&conta.id) {
-                pilula = pilula.detalhe(tr!("volta {quando}", quando = quando_local(fim)));
+                pilula = pilula.detalhe(tr!("volta {quando}", quando = quando(fim)));
             }
             pilula.into_any_element()
         } else {
-            let renova = |t: Option<i64>| t.map(|t| tr!("renova {quando}", quando = quando_local(t.max(0) as u64)).to_string());
+            let renova = |t: Option<i64>| t.map(|t| tr!("renova {quando}", quando = quando(t.max(0) as u64)).to_string());
             let (renova_5h, renova_semana) = (renova(uso.renova_5h), renova(uso.renova_semana));
             let dica: SharedString =
                 dica_uso(Marca::Claude.nome(), cinco_h, renova_5h.as_deref(), semana, renova_semana.as_deref()).into();
@@ -320,7 +385,7 @@ impl PainelContas {
                 .into_any_element()
         };
         let menu = self.menu_conta(ix, conta, escolhida, window, cx);
-        let escolher = (self.motor.clone(), conta.id.clone());
+        let escolher = conta.id.clone();
         let entrar = (sem_login || self.entrar_em_todas).then(|| {
             let id = conta.id.clone();
             let refazendo = self.refazendo.as_deref() == Some(conta.id.as_str()) && !matches!(self.estado, EstadoLogin::Parado);
@@ -336,7 +401,7 @@ impl PainelContas {
             .subtitulo(subtitulo)
             .meta(meta)
             .acao_fixa(div().flex().items_center().gap(esp::E6).children(entrar).child(acoes_da_linha(Some(menu), escolhida)))
-            .on_click(move |_, _, cx| escolher_conta(&escolher.0, &escolher.1, cx))
+            .on_click(cx.listener(move |this, _, window, cx| this.escolher(&escolher, window, cx)))
     }
 
     /// O "…" de uma conta: tornar padrão, entrar de novo, copiar o e-mail e, nas extras,
@@ -346,12 +411,14 @@ impl PainelContas {
         let painel = cx.entity().downgrade();
         botao_icone(("conta-menu", ix), Lucide::Ellipsis, tr!("Opções da conta"), TamanhoBotao::Linha, window, cx)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let (padrao, sair) = ((motor.clone(), id.clone()), (motor.clone(), id.clone()));
+                let (padrao, sair) = ((painel.clone(), id.clone()), (motor.clone(), id.clone()));
                 let (copiar, de_novo, painel) = (email.clone(), id.clone(), painel.clone());
                 menu.item(
                     PopupMenuItem::new(tr!("Usar como padrão"))
                         .checked(escolhida)
-                        .on_click(move |_, _, cx| escolher_conta(&padrao.0, &padrao.1, cx)),
+                        .on_click(move |_, window, cx| {
+                            let _ = padrao.0.update(cx, |p, cx| p.escolher(&padrao.1, window, cx));
+                        }),
                 )
                 // Refaz o login a qualquer hora, sem esperar o erro de um turno.
                 .item(PopupMenuItem::new(tr!("Entrar de novo")).icon(Lucide::KeyRound).on_click(move |_, window, cx| {
@@ -374,6 +441,19 @@ impl PainelContas {
                 })
             })
             .into_any_element()
+    }
+
+    /// O que este login destrava, em cima dos passos: quem clicou numa conta sem login vê por que a
+    /// troca não foi na hora.
+    fn o_que_espera_o_login(&self, cx: &Context<Self>) -> Option<Alerta> {
+        let (depois, conta) = (self.depois.as_ref()?, self.refazendo.as_ref()?);
+        let nome = self.motor.read(cx).nome_da_conta(conta);
+        let texto = match depois {
+            DepoisDoLogin::Usar(Alvo::Chat(_)) => tr!("Ao entrar, este chat passa a usar ela."),
+            DepoisDoLogin::Usar(Alvo::Padrao) => tr!("Ao entrar, ela passa a ser a conta padrão."),
+            DepoisDoLogin::Continuar(_) => tr!("Ao entrar, o chat continua de onde parou."),
+        };
+        Some(Alerta::new(Tom::Atencao, texto).titulo(tr!("A {conta} está sem login", conta = nome)))
     }
 
     /// "Entrar com outra conta": os dois passos (o navegador e o código) num grupo.
@@ -427,16 +507,31 @@ impl PainelContas {
             .gap(r(8.))
             .child(div().flex_1().min_w_0().child(Input::new(&self.codigo).font_family(FONTE_MONO)))
             .child(entrar);
-        GrupoDeOpcoes::new(Some(tr!("Entrar com outra conta").into()))
+        // O login de uma conta que já existe diz qual é; o de uma nova pede a janela anônima.
+        let conta = self.refazendo.as_ref().and_then(|id| self.motor.read(cx).contas.iter().find(|c| &c.id == id).cloned());
+        let titulo = match &conta {
+            Some(c) => tr!("Entrar na {conta}", conta = c.nome),
+            None => tr!("Entrar com outra conta"),
+        };
+        let no_navegador = match &conta {
+            Some(c) if !c.email.is_empty() => tr!("Entre com {email} no navegador", email = c.email),
+            Some(_) => tr!("Entre com a conta no navegador"),
+            None => tr!("Entre com a outra conta no navegador"),
+        };
+        let explicacao = match &conta {
+            Some(_) => tr!("A página de login abriu. Se o navegador estiver noutra conta, use uma janela anônima."),
+            None => tr!("A página de login abriu. Se o navegador já estiver na conta principal, use uma janela anônima."),
+        };
+        GrupoDeOpcoes::new(Some(titulo.into()))
             .linha(passo(
                 1,
                 primeiro,
                 if primeiro == EstadoPasso::Rodando {
                     tr!("Abrindo o login no navegador…")
                 } else {
-                    tr!("Entre com a outra conta no navegador")
+                    no_navegador
                 },
-                tr!("A página de login abriu. Se o navegador já estiver na conta principal, use uma janela anônima."),
+                explicacao,
                 botoes_do_navegador.map(IntoElement::into_any_element),
                 window,
             ))
@@ -539,7 +634,10 @@ impl Render for PainelContas {
         let contas = motor.contas.clone();
         let ids: Vec<&str> = contas.iter().map(|c| c.id.as_str()).collect();
         let marcada = linha_marcada(&motor.config.conta, &ids);
-        let lista = if self.lista_recolhida {
+        let lista = if self.so_para_entrar {
+            // Aberto só para o login de uma conta: a lista ficaria entre a pessoa e o código.
+            div().into_any_element()
+        } else if self.lista_recolhida {
             div()
                 .flex()
                 .items_center()
@@ -557,7 +655,6 @@ impl Render for PainelContas {
                 .into_any_element()
         } else {
             let automatica = marcada.as_deref() == Some(contas::AUTOMATICA);
-            let escolher = self.motor.clone();
             let linha_automatica = CartaoDeLista::new("conta-automatica", tr!("Automática"))
                 .simbolo(Simbolo::Elemento(
                     div()
@@ -573,7 +670,7 @@ impl Render for PainelContas {
                 ))
                 .subtitulo(tr!("A de menor uso; troca sozinha se uma chegar ao limite"))
                 .acao_fixa(acoes_da_linha(None, automatica))
-                .on_click(move |_, _, cx| escolher_conta(&escolher, contas::AUTOMATICA, cx));
+                .on_click(cx.listener(|this, _, window, cx| this.escolher(contas::AUTOMATICA, window, cx)));
             let mut grupo = GrupoDeOpcoes::new(Some(tr!("Conta padrão").into())).linha(linha_automatica);
             for (ix, conta) in contas.iter().enumerate() {
                 let escolhida = marcada.as_deref() == Some(conta.id.as_str());
@@ -605,11 +702,12 @@ impl Render for PainelContas {
                 .flex()
                 .flex_col()
                 .gap(r(8.))
+                .children(self.o_que_espera_o_login(cx))
                 .child(self.passos_do_login(estreito, window, cx))
                 .child(
                     div().flex().justify_end().child(
                         botao_fantasma("login-cancelar", None, tr!("Cancelar"), TamanhoBotao::Controle, window, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.cancelar(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.cancelar(window, cx))),
                     ),
                 )
                 .into_any_element(),
@@ -620,7 +718,7 @@ impl Render for PainelContas {
                     .on_click(cx.listener(|this, _, window, cx| this.de_novo(window, cx))),
             )
         });
-        div().flex().flex_col().gap(r(16.)).child(lista).children(erro).child(login)
+        div().flex().flex_col().gap(r(16.)).when(!self.so_para_entrar, |s| s.child(lista)).children(erro).child(login)
     }
 }
 
@@ -634,20 +732,9 @@ fn linha_marcada(config: &str, ids: &[&str]) -> Option<String> {
 /// "limite atingido, volta às 15:42": a hora em que a conta no limite volta, quando se sabe.
 pub(super) fn limite_atingido(volta: Option<u64>) -> String {
     match volta {
-        Some(fim) => tr!("limite atingido, volta {quando}", quando = quando_local(fim)).to_string(),
+        Some(fim) => tr!("limite atingido, volta {quando}", quando = quando(fim)).to_string(),
         None => tr!("limite atingido").to_string(),
     }
-}
-
-/// Passa a usar a escolha (uma conta ou a automática) como conta padrão da pasta; grava a
-/// config só se mudou.
-pub(super) fn escolher_conta(motor: &Entity<Motor>, escolha: &str, cx: &mut App) {
-    let valor = valor_da_config(escolha);
-    motor.update(cx, |m, cx| {
-        if m.config.conta != valor {
-            m.mudar_config(|c| c.conta = valor, cx);
-        }
-    });
 }
 
 /// Como a escolha fica guardada na config: a principal é o vazio.

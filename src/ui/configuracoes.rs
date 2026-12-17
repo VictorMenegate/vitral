@@ -1314,7 +1314,8 @@ impl Configuracoes {
             let (id, logada) = (conta.id.clone(), conta.logada());
             let principal = id == crate::contas_codex::PRINCIPAL;
             let mut botoes: Vec<AnyElement> = Vec::new();
-            if padrao != id {
+            // Sem login, o botão é o Entrar: usá-la nos novos só daria erro.
+            if padrao != id && logada {
                 let (motor_e, valor) = (self.motor.clone(), if principal { String::new() } else { id.clone() });
                 botoes.push(
                     botao_fantasma(SharedString::from(format!("cfg-codex-padrao-{id}")), None, tr!("Usar nos novos"), TamanhoBotao::Barra, window, cx)
@@ -1389,11 +1390,18 @@ impl Configuracoes {
         for conta in &motor.contas {
             let uso = motor.uso_da_conta(&conta.id);
             let porcento = |f: Option<f64>| f.map_or("–".to_string(), |f| format!("{}%", (f * 100.).round() as u32));
-            linhas.push((conta.id.clone(), conta.nome.clone(), Some(tr!("5 h {cinco} · semana {semana}", cinco = porcento(uso.cinco_horas), semana = porcento(uso.semana)).to_string())));
+            let detalhe = if motor.conta_desconectada(&conta.id) {
+                tr!("sem login").to_string()
+            } else if uso.bloqueado {
+                super::painel_contas::limite_atingido(motor.limite_vence(&conta.id))
+            } else {
+                tr!("5 h {cinco} · semana {semana}", cinco = porcento(uso.cinco_horas), semana = porcento(uso.semana)).to_string()
+            };
+            linhas.push((conta.id.clone(), conta.nome.clone(), Some(detalhe)));
         }
         let padrao = linhas.into_iter().fold(GrupoDeOpcoes::new(Some(tr!("Conta padrão").into())), |g, (id, nome, detalhe)| {
             let marcado = escolha == id;
-            let motor_e = self.motor.clone();
+            let (motor_e, janela) = (self.motor.clone(), self.janela.clone());
             // Toda conta de verdade se desconecta aqui, a principal também (dono, 27/11/2026: "tem
             // que dar pra desconectar a conta que tá usando ... aqui também").
             let sair = (id != crate::contas::AUTOMATICA).then(|| {
@@ -1413,7 +1421,13 @@ impl Configuracoes {
                             .descricao(detalhe.unwrap_or_default())
                             .controle(h_flex().gap(esp::E8).items_center().children(sair).child(radio(marcado))),
                     )
-                    .on_click(move |_, _, cx| super::painel_contas::escolher_conta(&motor_e, &id, cx)),
+                    .on_click(move |_, window, cx| {
+                        // Sem login, as Configurações saem para o login dela entrar no lugar.
+                        if motor_e.read(cx).conta_sem_login(&id) {
+                            window.close_dialog(cx);
+                        }
+                        super::escolha_de_conta::escolher(&janela, &motor_e, super::escolha_de_conta::Alvo::Padrao, &id, window, cx)
+                    }),
             )
         });
         let janela = self.janela.clone();
@@ -1428,9 +1442,9 @@ impl Configuracoes {
         let outra = outra.linha(
             LinhaDeOpcao::new("cfg-trocar-no-limite", tr!("Trocar sozinho no limite"))
                 .info(
-                    tr!("Um chat com uma conta escolhida à mão que bate no limite do plano passa para a conta com mais \
-                     folga, repete o turno nela e fica nela. Desligado, só a Automática troca; nas outras aparece o \
-                     “Continuar na…”."),
+                    tr!("Quando a conta do chat chega ao limite do plano, os turnos vão para a que tem mais folga e voltam \
+                     a ela quando o limite renova. Desligado, só a Automática troca; nas outras aparece o “Continuar \
+                     na…”."),
                 )
                 .interruptor(ligada, move |v, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.trocar_conta_no_limite = v, cx))),
         );

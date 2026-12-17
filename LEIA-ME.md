@@ -335,12 +335,12 @@ componentes do GPUI Kit.
   resumida aqui", que vem do arquivo dela (`src/importar.rs`).
 - **Conta do Claude e login perdido.** Com mais de uma conta, a escolha fica no seletor de modelo,
   numa linha no pé da aba do Claude, "Conta: tecnologia · semana 44%", que abre as contas no lugar
-  (`pe_da_conta`, em `src/ui/composer_seletores.rs`; as chaves são `conta:<id>`). Quando um turno termina com erro de login ("OAuth token revoked",
+  (`pe_da_conta`, em `src/ui/composer_seletores.rs`; as chaves são `conta:<id>`).Quando um turno termina com erro de login ("OAuth token revoked",
   "OAuth session expired and could not be refreshed"; `motor::falha_de_login`), a conta entra em
-  `Motor.sem_login`, sai da escolha (`conta_da_escolha` passa a pular até a conta escolhida à mão)
-  e o turno é repetido em outra conta com login, com o aviso de qual (`Motor::login_perdido`). Sem
-  outra, o aviso diz onde entrar de novo. A conta volta quando um turno nela dá certo ou quando a
-  pessoa entra de novo (`adicionar_conta`).
+  `Motor.sem_login`, os turnos passam a ir para outra conta com login (até os da conta escolhida à
+  mão, que não muda) e o mesmo turno se repete nela, com o aviso de qual (`Motor::login_perdido`).
+  Sem outra, o aviso diz onde entrar de novo. A conta volta quando o login dela é refeito, pelo
+  Vitral ou por fora (`reler_logins_que_faltam` olha a credencial antes de cada turno).
   **A conta que amanhecia sem login (11/12/2026, dono: "tem como não ter que todo dia entrar na
   conta de novo?").** O token de acesso do Claude Code dura 8 horas; o primeiro `claude` aberto de
   manhã numa conta o renova, e o servidor troca o refresh token na hora. As consultas rápidas do
@@ -901,12 +901,14 @@ componentes do GPUI Kit.
   modelo" ou, no resto, a primeira linha do erro), com o texto inteiro na dica e **Tentar de
   novo**, e com a janela em segundo plano vem a notificação "Parou com erro: <primeira linha>"
   (com urgência: fica na tela do GNOME até o clique). Duas causas ganham saída própria na faixa.
-  No limite de uma conta escolhida à mão, se outra conta tem login e folga, a faixa diz "Limite da
-  <conta> · volta 15:42" e oferece **Continuar na <outra>**: a conta do chat passa a ser a outra
-  (o seletor de modelo mostra, e é por lá que se volta) e o mesmo turno roda de novo, sem o
-  Ultracode. Sem outra conta com folga, fica "Limite do plano · volta às 15:42" com Tentar de
-  novo. No login perdido, a faixa diz "Login da <conta> caiu" e oferece **Entrar de novo**, que
-  abre as Contas do Claude já refazendo o login dessa conta. Nada tenta de novo sozinho. Na conversa, o erro vira o **cartão de erro**
+  No limite do plano (com **Trocar sozinho no limite** desligada, ou sem outra conta que possa), a
+  faixa diz "Limite da <conta> · volta às 15:42" (ou "amanhã às 09:00", "em 19/12 às 09:00") e
+  oferece a saída que existe: **Continuar na <outra>**, que repete o turno nela; **Entrar na
+  <outra>**, quando ela só está sem login (o diálogo abre direto no login, e o chat continua
+  sozinho ao entrar); e o botão da volta ("Amanhã 09:00"), que deixa o turno agendado para quando
+  o limite renovar. O agendamento fica no estado (`Chat.continua_em`): fechar o Vitral não o perde,
+  e um horário que passou com ele fechado se cumpre ao abrir. No login perdido, a faixa diz "Login
+  da <conta> caiu" e oferece **Entrar de novo**. Sem esse clique, nada tenta de novo sozinho. Na conversa, o erro vira o **cartão de erro**
   (`src/ui/mensagens/erros.rs` lê o texto; `CartaoDeErro` desenha): o ícone na cor do assunto
   (vermelho quando o turno não pôde seguir, azul-claro quando precisa de você, âmbar quando seguiu
   com ressalva, neutro na rede e no serviço sobrecarregado) num véu de 6%, o título em português,
@@ -2050,10 +2052,31 @@ Trocar a conta de um chat (26/11/2026, no jeito do Zerosub do Paseo): o seletor 
 antes, ou **`/conta`** na caixa, que o Vitral resolve sem mandar ao Claude Code. Sozinho, diz as
 contas, a em uso e como está cada uma (livre, 5 h em N%, no limite, sem login); com um nome (ou o
 começo dele), **`/conta automática`** ou **`/conta padrão`** (volta a seguir a padrão), troca a
-deste chat, e vale no próximo turno. **Trocar sozinho no limite** (Configurações > Agentes >
-Claude Code, ligada de fábrica): um chat com a conta escolhida à mão que bate no limite passa para
-a conta com mais folga, repete o turno nela e fica nela, com o aviso na conversa; desligada, só a
-Automática troca, e as outras mostram o **Continuar na…**.
+deste chat, e vale no próximo turno. Uma conta
+sem login não se escolhe por ali: ele diz isso e aponta onde entrar.
+
+**Quando a conta acaba** (17/12/2026; `src/contas/escolha.rs`, puro e com testes, e
+`src/motor/contas_do_claude.rs`). Com **Trocar sozinho no limite** (Configurações > Agentes >
+Claude Code, ligada de fábrica), a escolha do chat não muda: no limite, ou sem login, os turnos vão
+para a conta com mais folga, a que bateu repete o turno nela, e tudo volta à conta escolhida quando
+o limite renova. A conversa ganha uma linha quando o desvio começa e outra quando acaba, e o canto,
+o seletor e **Este chat** dizem a conta que roda de fato ("no lugar da Principal"). Desligada, só a
+Automática troca; nas outras aparece o **Continuar na…**. O que a conta tem de limite vem de três
+lugares, e vale o mais novo: o aviso do Claude Code durante o turno, a frase do erro
+(`src/contas/limite.rs` lê "resets 3pm", "resets Dec 19, 9am" e o número depois do "|", sem
+confundir o limite de um modelo, como o do Opus, com o da conta inteira) e a leitura do uso, que
+solta a conta antes da hora se ela já voltou.
+
+Escolher uma conta **sem login**, em qualquer lugar (seletor de modelo, popover do uso,
+Configurações), abre o login dela com a escolha guardada (`src/ui/escolha_de_conta.rs`): ao entrar,
+a troca acontece, um aviso diz qual conta vale e, se outros chats pararam à espera dela, oferece
+**Continuar**. Escolher uma conta no limite avisa quando ela volta e quem roda até lá.
+
+**O aceite das contas:** `ferramentas/aceite-das-contas.sh <binario>` abre o Vitral num compositor
+sem tela com duas contas de mentira (o `falso-conta.json` na pasta da conta diz se ela está sem
+login ou no limite, e até quando) e confere, em uns quatro minutos, a troca, a volta, o login pela
+faixa e pela escolha, o turno agendado que sobrevive a fechar o app e o login que cai no meio.
+`FOTOS=<pasta>` guarda a tela de cada momento e `SO_O_LOGIN=1` roda só a parte do login.
 
 **Contas do Codex** (26/11/2026; `src/contas_codex.rs` e `src/motor/contas_do_codex.rs`): em
 Configurações > Agentes > Codex, **Contas do Codex** lista a principal (o login normal, em
@@ -2067,7 +2090,8 @@ no seletor de modelo (a linha da conta, com mais de uma) ou com `/conta <nome>` 
 O Codex não continua uma conversa noutra conta: com a sessão já aberta, a troca começa uma sessão
 nova, e a conversa até ali, exportada num arquivo, vai como nota junto da próxima mensagem. Com
 **Trocar sozinho no limite**, o limite do plano numa conta passa o chat para outra conta do Codex
-com login e repete o turno nela. O anel de uso do Codex continua um só (as sessões são as mesmas).
+com login e fora do limite e repete o turno nela. Escolher uma conta sem login abre o login dela no
+terminal, e o chat passa a usá-la quando ele terminar. O anel de uso do Codex continua um só (as sessões são as mesmas).
 **No Windows** (27/11/2026; `src/ligacoes.rs`) as contas extras do Claude e do Codex funcionam
 sem administrador e sem o Modo de Desenvolvedor: as pastas ligadas (`projects`, skills, sessões)
 viram junções do NTFS, e os arquivos (`settings.json`, `CLAUDE.md`, `config.toml`, `AGENTS.md`),

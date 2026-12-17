@@ -21,7 +21,15 @@ impl Motor {
     /// Troca a conta do Codex do chat. Se o Codex já tinha uma conversa aberta nele, ela não
     /// continua na outra conta: a sessão recomeça, e a conversa até aqui vai num arquivo anexado,
     /// como nota, à próxima mensagem. `None` volta a seguir a padrão.
+    ///
+    /// A conta sem login abre o login dela no terminal, e a troca acontece quando ele termina: antes
+    /// o chat passava a ela calado, e o turno seguinte falhava (dono, 17/12/2026).
     pub fn definir_conta_codex(&mut self, chat_id: &str, conta: Option<String>, cx: &mut Context<Self>) {
+        let sem_login = conta.as_ref().and_then(|id| self.contas_codex.iter().find(|c| &c.id == id)).filter(|c| !c.logada()).cloned();
+        if let Some(sem) = sem_login {
+            self.entrar_e_usar_conta_codex(chat_id, sem, cx);
+            return;
+        }
         let Some(chat) = self.chat_gravado(chat_id) else {
             return;
         };
@@ -41,6 +49,35 @@ impl Motor {
             self.avisar(chat_id, &format!("O Codex deste chat passa a usar a conta {}.", nova.nome), false);
         }
         self.salvar();
+        cx.notify();
+    }
+
+    /// Abre o login da conta no terminal e, quando ela entrar (por até dez minutos), passa o chat a
+    /// ela.
+    fn entrar_e_usar_conta_codex(&mut self, chat_id: &str, conta: ContaCodex, cx: &mut Context<Self>) {
+        self.entrar_conta_codex(&conta.id);
+        self.avisar(chat_id, &format!("A conta {} do Codex está sem login. Entre nela no terminal que abriu: o chat passa a ela em seguida.", conta.nome), false);
+        let chat = chat_id.to_string();
+        cx.spawn(async move |motor, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                let seguir = motor.update(cx, |m, cx| {
+                    // A conta foi tirada enquanto isso.
+                    let Some(conta) = m.contas_codex.iter().find(|c| c.id == conta.id).cloned() else {
+                        return false;
+                    };
+                    if !conta.logada() {
+                        return true;
+                    }
+                    m.definir_conta_codex(&chat, Some(conta.id), cx);
+                    false
+                });
+                if !seguir.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -157,18 +194,22 @@ impl Motor {
 
     /// Depois de um erro de limite num turno do Codex: passa o chat para outra conta do Codex com
     /// login e repete o turno nela, numa sessão nova (com a conversa junto). Só com a opção
-    /// `trocar_conta_no_limite` e mais de uma conta logada. Diz se trocou.
+    /// `trocar_conta_no_limite` e mais de uma conta logada. Diz se trocou. A que bateu no limite fica
+    /// marcada até ele renovar: com as duas no limite, o turno ia de uma para a outra sem parar.
     pub(super) fn trocar_conta_codex_no_limite(&mut self, chat_id: &str, erro: &str, cx: &mut Context<Self>) -> bool {
         let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return false;
         };
-        let texto = erro.to_lowercase();
-        let limite = texto.contains("usage limit") || texto.contains("usage_limit") || texto.contains("limite de uso") || texto.contains("out of credits");
+        let limite = crate::contas::limite::limite_no_erro(erro).is_some() || erro.to_lowercase().contains("limite de uso");
         if chat.agente != Agente::Codex || !limite || !self.config.trocar_conta_no_limite {
             return false;
         }
         let atual = self.conta_codex_para(&chat);
-        let Some(outra) = self.contas_codex.iter().find(|c| c.id != atual.id && c.logada()).cloned() else {
+        let agora = agora();
+        let volta = crate::contas::limite::volta_no_erro(erro, agora).and_then(|v| v.segundos(agora));
+        self.limite_codex_ate.insert(atual.id.clone(), fim_do_limite(volta, None, agora));
+        let no_limite = |id: &str| self.limite_codex_ate.get(id).is_some_and(|fim| *fim > agora);
+        let Some(outra) = self.contas_codex.iter().find(|c| c.id != atual.id && c.logada() && !no_limite(&c.id)).cloned() else {
             return false;
         };
         if let Some(c) = self.chat_mut(chat_id) {

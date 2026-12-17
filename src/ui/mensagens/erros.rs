@@ -7,6 +7,7 @@
 
 use gpui_kit::Hsla;
 
+use crate::contas::limite::{Limite, Volta, limite_no_erro, volta_no_erro};
 use crate::modelo::{Agente, Item};
 use crate::motor::{falha_de_login, nome_curto_do_agente};
 use crate::tema::{Cores, Lucide};
@@ -24,8 +25,11 @@ const AGENTES: &str = "Os agentes em segundo plano não terminaram";
 const ULTRACODE: &str = "O Claude Code não ligou o Ultracode";
 const ULTRACODE_ANTIGO: &str = "Este Claude Code (";
 const CICLO: &str = "Muitas mensagens seguidas entre";
-const TODAS_NO_LIMITE: &str = "Todas as contas chegaram ao limite do plano";
-const PRIMEIRA_VOLTA: &str = "a primeira volta ";
+const TODAS_NO_LIMITE: &str = "Todas as contas chegaram ao limite do ";
+const PRIMEIRA_VOLTA: &str = "; a primeira volta ";
+/// O aviso do limite com a outra conta sem login (`motor/contas_do_claude.rs`, `sem_outra_conta`).
+const NO_LIMITE_E: &str = " chegou ao limite do plano, e a ";
+const SEM_LOGIN_ENTRE: &str = " está sem login. Entre nela para continuar.";
 
 /// Os textos de erro que o Vitral escreve: a faixa não os lê como texto do agente.
 const PREFIXOS_DO_VITRAL: [&str; 8] = [PASTA_SUMIU, SEM_CODEX, SEM_GEMINI, ABRIR, AGENTES, ULTRACODE, ULTRACODE_ANTIGO, CICLO];
@@ -58,7 +62,7 @@ pub(super) struct ErroLido {
     pub cru: Option<String>,
     /// O cru começa fechado atrás de "Detalhes" (erro conhecido) ou aberto (desconhecido).
     pub recolhido: bool,
-    /// "12:30": quando o limite volta, na hora local de 24 h.
+    /// Quando o limite volta: "às 12:30", "em 19/12 às 09:00" (`quando_volta`).
     pub volta: Option<String>,
     /// A URL do texto que mostra o uso (a primeira com "usage" no caminho); nunca a de assinar.
     pub url_de_uso: Option<String>,
@@ -114,15 +118,19 @@ pub(super) fn ler_erro(texto: &str, agente_do_chat: Agente, antes: Option<&str>)
     };
     match lido.tipo {
         TipoDeErro::Limite => {
-            lido.titulo = match agente {
+            lido.titulo = match (agente, limite_no_erro(cru)) {
+                // O limite de um modelo só: os outros seguem.
+                (_, Some(Limite::Modelo(nome))) => crate::tr!("O {modelo} chegou ao limite do plano", modelo = nome).to_string(),
+                (agente, _) => match agente {
                 Agente::Codex => crate::tr!("O Codex chegou ao limite de uso").to_string(),
                 Agente::Gemini => crate::tr!("O Gemini chegou ao limite da cota").to_string(),
                 Agente::Claude => crate::tr!("O Claude chegou ao limite do plano").to_string(),
                 outro => crate::tr!("O {nome} chegou ao limite de uso", nome = outro.nome()).to_string(),
+                },
             };
-            lido.volta = hora_de_volta(cru);
+            lido.volta = quando_volta(cru);
             lido.frase = Some(match &lido.volta {
-                Some(hora) => crate::tr!("Volta às {hora}.", hora = hora).to_string(),
+                Some(quando) => crate::tr!("Volta {quando}.", quando = quando).to_string(),
                 None => crate::tr!("Volta quando o limite renovar.").to_string(),
             });
             lido.url_de_uso = urls(cru).into_iter().find(|u| caminho_da_url(u).to_ascii_lowercase().contains("usage")).map(str::to_string);
@@ -259,12 +267,24 @@ fn dobrado(antes: &str, cru: &str) -> ErroLido {
         lido.frase = Some(crate::tr!("Entre nela de novo e tente outra vez.").to_string());
     } else {
         lido.tipo = TipoDeErro::Limite;
-        lido.titulo = crate::i18n::traduzir(TODAS_NO_LIMITE).into_owned();
-        let quando = antes.find(PRIMEIRA_VOLTA).map(|p| antes[p + PRIMEIRA_VOLTA.len()..].trim().trim_end_matches('.'));
-        lido.frase = Some(match quando {
-            Some(quando) if !quando.is_empty() => crate::tr!("A primeira volta {quando}.", quando = quando).to_string(),
-            _ => crate::tr!("Volta quando o limite renovar.").to_string(),
-        });
+        lido.volta = quando_volta(cru);
+        if let Some((no_limite, sem_login)) = limite_e_sem_login(antes) {
+            lido.titulo = crate::tr!("A conta {nome} chegou ao limite do plano", nome = no_limite).to_string();
+            lido.frase = Some(match &lido.volta {
+                Some(quando) => crate::tr!("A {outra} está sem login: entre nela para continuar. A {nome} volta {quando}.", outra = sem_login, nome = no_limite, quando = quando).to_string(),
+                None => crate::tr!("A {outra} está sem login: entre nela para continuar.", outra = sem_login).to_string(),
+            });
+        } else {
+            let (de_que, quando) = antes.strip_prefix(TODAS_NO_LIMITE).and_then(|r| r.split_once(PRIMEIRA_VOLTA)).unwrap_or(("plano", ""));
+            lido.titulo = match de_que {
+                "plano" => crate::tr!("Todas as contas chegaram ao limite do plano").to_string(),
+                modelo => crate::tr!("Todas as contas chegaram ao limite do {modelo}", modelo = modelo).to_string(),
+            };
+            lido.frase = Some(match quando.trim().trim_end_matches('.') {
+                "" => crate::tr!("Volta quando o limite renovar.").to_string(),
+                quando => crate::tr!("A primeira volta {quando}.", quando = quando).to_string(),
+            });
+        }
         lido.url_de_uso = urls(cru).into_iter().find(|u| caminho_da_url(u).to_ascii_lowercase().contains("usage")).map(str::to_string);
     }
     lido
@@ -277,15 +297,19 @@ fn conta_sem_login(texto: &str) -> Option<&str> {
     Some(&resto[..fim])
 }
 
+/// As contas no aviso "A conta {no limite} chegou ao limite do plano, e a {outra} está sem login…".
+fn limite_e_sem_login(texto: &str) -> Option<(&str, &str)> {
+    texto.strip_prefix("A conta ")?.strip_suffix(SEM_LOGIN_ENTRE)?.split_once(NO_LIMITE_E)
+}
+
 /// Só as regras do texto do agente, nesta ordem: login, limite, contexto, rede, sobrecarga.
 pub(super) fn tipo_do_cru(cru: &str) -> TipoDeErro {
     let t = cru.to_ascii_lowercase();
     let tem = |trechos: &[&str]| trechos.iter().any(|x| t.contains(x));
-    // O limite de requisições ("rate limit") é sobrecarga passageira, nunca o limite do plano.
-    let por_minuto = tem(&["rate limit", "rate_limit"]);
     if falha_de_login(cru) || tem(&["not logged in", "codex login", "please log in", "login required", "authentication required"]) {
         TipoDeErro::Login
-    } else if !por_minuto && tem(&["usage limit", "hit your limit", "limit reached", "out of extra usage", "weekly limit", "quota"]) {
+    // O limite de requisições ("rate limit") é sobrecarga passageira, nunca o limite do plano.
+    } else if limite_no_erro(cru).is_some() {
         TipoDeErro::Limite
     } else if tem(&[
         "prompt is too long",
@@ -345,70 +369,13 @@ pub(super) fn agente_do_erro(cru: &str, agente_do_chat: Agente) -> Agente {
     }
 }
 
-/// Quando o limite volta, sempre "HH:MM" em 24 h: depois de "try again at " ou "resets " (com
-/// "at " opcional), ou os segundos Unix depois de "|" no fim (formato antigo do Claude Code). Uma
-/// data depois de "resets" ("Nov 18") dá `None`: a frase fica a genérica e o cru mostra o resto.
-pub(super) fn hora_de_volta(cru: &str) -> Option<String> {
-    let baixo = cru.to_ascii_lowercase();
-    for gatilho in ["try again at ", "resets "] {
-        if let Some(p) = baixo.find(gatilho) {
-            let resto = &baixo[p + gatilho.len()..];
-            return hora_no_comeco(resto.strip_prefix("at ").unwrap_or(resto));
-        }
-    }
-    let (_, fim) = cru.trim_end().rsplit_once('|')?;
-    let segundos: u64 = fim.parse().ok().filter(|_| fim.len() >= 9 && fim.bytes().all(|b| b.is_ascii_digit()))?;
-    Some(crate::modelo::hora_local(segundos))
-}
-
-/// O instante (em segundos) em que o limite do erro volta: o número depois do "|" ou, pela hora
-/// local do texto, a próxima vez que ela chega (hoje ou amanhã). Sem hora no texto, nenhum.
-pub(super) fn segundos_de_volta(cru: &str, agora: u64) -> Option<u64> {
-    if let Some((_, fim)) = cru.trim_end().rsplit_once('|')
-        && fim.len() >= 9
-        && fim.bytes().all(|b| b.is_ascii_digit())
-    {
-        return fim.parse().ok();
-    }
-    let hora = hora_de_volta(cru)?;
-    let (h, m) = hora.split_once(':')?;
-    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
-    let local = crate::modelo::no_fuso_local(agora as i64);
-    let hoje = local.date_naive().and_hms_opt(h, m, 0)?;
-    let alvo = hoje.and_local_timezone(chrono::Local).earliest()?.timestamp().max(0) as u64;
-    Some(if alvo > agora { alvo } else { alvo + 24 * 3600 })
-}
-
-/// "3pm", "3:30 pm", "12:05 AM" ou "15:00" no começo de `t` (em minúsculas), em 24 h. Sem am/pm,
-/// só com os minutos ("15:00"): um número solto não é hora.
-fn hora_no_comeco(t: &str) -> Option<String> {
-    let digitos = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
-    let n = digitos(t);
-    if n == 0 || n > 2 {
-        return None;
-    }
-    let hora: u32 = t[..n].parse().ok()?;
-    let mut resto = &t[n..];
-    let mut minutos = None;
-    if let Some(depois) = resto.strip_prefix(':') {
-        if digitos(depois) != 2 {
-            return None;
-        }
-        minutos = Some(depois[..2].parse::<u32>().ok()?);
-        resto = &depois[2..];
-    }
-    let resto = resto.strip_prefix(' ').unwrap_or(resto);
-    let meridiano = ["am", "pm"]
-        .into_iter()
-        .find(|m| resto.starts_with(m) && !resto[2..].starts_with(|c: char| c.is_ascii_alphabetic()));
-    let hora = match meridiano {
-        Some(m) if (1..=12).contains(&hora) => hora % 12 + if m == "pm" { 12 } else { 0 },
-        Some(_) => return None,
-        None if minutos.is_some() && hora < 24 => hora,
-        None => return None,
-    };
-    let minutos = minutos.unwrap_or(0);
-    (minutos < 60).then(|| format!("{hora:02}:{minutos:02}"))
+/// Quando o limite volta, pelo texto do erro, do jeito que o cartão diz: "às 15:00" quando o texto
+/// só traz a hora (o cartão pode ser de dias atrás), "em 19/12 às 09:00" quando traz a data.
+pub(super) fn quando_volta(cru: &str) -> Option<String> {
+    Some(match volta_no_erro(cru, crate::modelo::agora())? {
+        Volta::AsHoras(h, m) => crate::tr!("às {hora}", hora = format!("{h:02}:{m:02}")).to_string(),
+        Volta::Em(instante) => crate::ui::quando(instante),
+    })
 }
 
 /// As URLs de um texto, com a pontuação do fim devolvida ao texto: começam em "http://" ou
@@ -539,9 +506,9 @@ pub(super) fn erro_vivo(itens: &[Item], indice: usize) -> bool {
 }
 
 /// O aviso do Vitral que vem colado no erro do turno e diz o mesmo problema: o login perdido sem
-/// outra conta e todas as contas no limite.
+/// outra conta, o limite com a outra sem login e todas as contas no limite.
 pub(super) fn precede_o_erro(texto: &str) -> bool {
-    conta_sem_login(texto).is_some() || texto.starts_with(&format!("{TODAS_NO_LIMITE}; {PRIMEIRA_VOLTA}"))
+    conta_sem_login(texto).is_some() || limite_e_sem_login(texto).is_some() || (texto.starts_with(TODAS_NO_LIMITE) && texto.contains(PRIMEIRA_VOLTA))
 }
 
 /// O ícone, a cor e o rótulo curto da faixa acima da caixa, do texto da execução (o cru, sem
@@ -557,8 +524,8 @@ pub(super) fn na_faixa(texto_da_execucao: &str, agente_do_chat: Agente) -> (Luci
                 Agente::Claude => crate::tr!("Limite do plano"),
                 _ => crate::tr!("Limite de uso"),
             };
-            let rotulo = match hora_de_volta(texto) {
-                Some(hora) => crate::tr!("{limite} · volta às {hora}", limite = base, hora = hora).to_string(),
+            let rotulo = match quando_volta(texto) {
+                Some(quando) => crate::tr!("{limite} · volta {quando}", limite = base, quando = quando).to_string(),
                 None => base.to_string(),
             };
             (Lucide::Gauge, Some(Cores::vermelho()), rotulo)
@@ -638,30 +605,19 @@ mod testes {
         assert_eq!(agente_do_erro("algo", Agente::Codex), Agente::Codex);
     }
 
+    /// A hora sozinha fica sozinha (o cartão pode ser de dias atrás); com a data, ela vai junto.
     #[test]
-    fn a_volta_do_limite_e_o_proximo_horario() {
-        assert_eq!(segundos_de_volta("Claude AI usage limit reached|1789000000", 0), Some(1_789_000_000));
-        let agora = 1_793_450_000;
-        let volta = segundos_de_volta("You've hit your limit · resets 3pm", agora).unwrap();
-        assert!(volta > agora && volta <= agora + 24 * 3600, "{volta}");
-        assert_eq!(crate::modelo::hora_local(volta), "15:00");
-        assert_eq!(segundos_de_volta("falhou", agora), None);
-    }
-
-    #[test]
-    fn hora_de_volta_em_24_horas() {
-        assert_eq!(hora_de_volta("try again at 12:30 PM").as_deref(), Some("12:30"));
-        assert_eq!(hora_de_volta("try again at 12:05 AM").as_deref(), Some("00:05"));
-        assert_eq!(hora_de_volta("You've hit your limit · resets 3pm").as_deref(), Some("15:00"));
-        assert_eq!(hora_de_volta("resets 3:30pm (America/Sao_Paulo)").as_deref(), Some("15:30"));
-        assert_eq!(hora_de_volta("resets at 15:00").as_deref(), Some("15:00"));
-        assert_eq!(
-            hora_de_volta("Claude AI usage limit reached|1789000000"),
-            Some(crate::modelo::hora_local(1789000000))
-        );
-        assert_eq!(hora_de_volta("resets Nov 18, 9am"), None);
-        assert_eq!(hora_de_volta("resets 3"), None);
-        assert_eq!(hora_de_volta("limit reached|123"), None);
+    fn quando_o_limite_volta() {
+        assert_eq!(quando_volta("You've hit your limit · resets 3pm").as_deref(), Some("às 15:00"));
+        let longe = quando_volta("Claude AI usage limit reached|1789000000").unwrap();
+        assert!(longe.starts_with("em ") && longe.ends_with(&crate::modelo::hora_local(1_789_000_000)), "{longe}");
+        assert_eq!(quando_volta("falhou"), None);
+        let lido = ler_erro(&do_turno("You've hit your Fable limit · resets Nov 28, 9am"), Agente::Claude, None);
+        assert_eq!(lido.titulo, "O Fable chegou ao limite do plano");
+        assert_eq!(lido.frase.as_deref(), Some("Volta em 28/11 às 09:00."));
+        // O limite de 5 h e o da semana, que caíam em "O Claude parou com um erro".
+        let lido = ler_erro(&do_turno("You've hit your session limit · resets 2pm (America/Sao_Paulo)"), Agente::Claude, None);
+        assert_eq!((lido.tipo, lido.titulo.as_str()), (TipoDeErro::Limite, "O Claude chegou ao limite do plano"));
     }
 
     #[test]
@@ -793,6 +749,18 @@ mod testes {
         assert_eq!(lido.tipo, TipoDeErro::Limite);
         assert_eq!(lido.titulo, "Todas as contas chegaram ao limite do plano");
         assert_eq!(lido.frase.as_deref(), Some("A primeira volta às 15:00."));
+        let antes = "Todas as contas chegaram ao limite do Fable; a primeira volta às 15:00.";
+        assert!(precede_o_erro(antes));
+        assert_eq!(ler_erro(&do_turno("You've hit your Fable limit"), Agente::Claude, Some(antes)).titulo, "Todas as contas chegaram ao limite do Fable");
+
+        // 17/12/2026: com a outra conta só sem login, o aviso dizia "Todas as contas chegaram ao
+        // limite do plano", e o cartão não dizia que bastava entrar nela.
+        let antes = "A conta Pessoal chegou ao limite do plano, e a Trabalho está sem login. Entre nela para continuar.";
+        assert!(precede_o_erro(antes));
+        let lido = ler_erro(&do_turno("You've hit your weekly limit · resets 9am"), Agente::Claude, Some(antes));
+        assert_eq!(lido.tipo, TipoDeErro::Limite);
+        assert_eq!(lido.titulo, "A conta Pessoal chegou ao limite do plano");
+        assert_eq!(lido.frase.as_deref(), Some("A Trabalho está sem login: entre nela para continuar. A Pessoal volta às 09:00."));
         assert!(!precede_o_erro("A conta Pessoal chegou ao limite do plano; continuando na conta Trabalho."));
     }
 

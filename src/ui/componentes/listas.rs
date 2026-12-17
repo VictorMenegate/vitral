@@ -1067,7 +1067,9 @@ impl ListaDeEscolha {
     pub fn abrir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filtrados = None;
         let escolhido = self.cursor.clone().or_else(|| self.escolhido.clone()).and_then(|chave| posicao(&self.grupos, &chave));
+        let com_busca = !self.sem_busca;
         self.estado.update(cx, |estado, cx| {
+            estado.set_searchable(com_busca);
             estado.set_query("", window, cx);
             estado.set_selected_index(escolhido, window, cx);
         });

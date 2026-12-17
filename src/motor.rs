@@ -35,6 +35,7 @@ pub mod fundo;
 pub mod passos;
 mod ajustes;
 mod cli_fora;
+mod contas_do_claude;
 mod contas_do_codex;
 pub use ideias::SituacaoDoLinear;
 
@@ -328,6 +329,12 @@ pub struct Motor {
     motivos_de_hook: pedidos_de_hook::MotivosDeHook,
     /// Até quando cada conta que bateu no limite fica de fora (segundos Unix).
     limite_ate: HashMap<String, u64>,
+    /// O mesmo para o limite de um modelo só: (conta, família em minúsculas).
+    limite_de_modelo: HashMap<(String, String), u64>,
+    /// O mesmo para as contas do Codex.
+    limite_codex_ate: HashMap<String, u64>,
+    /// As contas com uma janela em 100% em que o plano continuou aceitando (créditos extras).
+    cobertas: HashSet<String>,
     /// As contas em que o Claude Code disse que o login se perdeu (token revogado ou vencido sem
     /// renovar): ficam fora da escolha até um turno nelas dar certo ou a pessoa entrar de novo.
     /// Gravadas em `contas-sem-login.json`, para a marca sobreviver ao fechar o Vitral.
@@ -374,9 +381,9 @@ pub struct Motor {
     /// Quando chegou o último evento do processo de cada chat (texto, ferramenta, progresso): um
     /// turno que fica calado muito tempo pode ter travado (`silencio`).
     ultimo_sinal: HashMap<String, std::time::Instant>,
-    /// Os chats parados no limite que continuam sozinhos quando ele volta: o instante (segundos)
-    /// de tentar de novo. Some ao começar outro turno no chat.
-    retomar_as: HashMap<String, u64>,
+    /// Os chats cujo último turno foi numa conta que não a escolhida (ela estava sem login ou no
+    /// limite), com a escolha de então: quando o turno volta a ela, a conversa diz.
+    desviados: HashMap<String, String>,
     /// Os avisos de "outro chat também editou" já dados nesta sessão: (chat, arquivo, outro chat).
     avisos_de_arquivo: HashSet<(String, PathBuf, String)>,
     /// As chamadas que esperaram uma permissão sua, por (chat, id da chamada): quando você
@@ -646,6 +653,7 @@ impl Motor {
                 let volta = motor.update(cx, |m, cx| {
                     m.rotina_uso(cx);
                     m.entregar_agendadas(cx);
+                    m.retomar_na_hora(cx);
                     m.fluxos_da_hora(cx);
                 });
                 if volta.is_err() {
@@ -768,6 +776,9 @@ impl Motor {
             uso_por_conta: HashMap::new(),
             historico_uso: HashMap::new(),
             limite_ate: HashMap::new(),
+            limite_de_modelo: HashMap::new(),
+            limite_codex_ate: HashMap::new(),
+            cobertas: HashSet::new(),
             sem_login: contas::ler_sem_login(),
             com_login: HashSet::new(),
             recusadas: HashSet::new(),
@@ -785,7 +796,7 @@ impl Motor {
             trava_de_suspensao: None,
             trava_pedida_em: None,
             ultimo_sinal: HashMap::new(),
-            retomar_as: HashMap::new(),
+            desviados: HashMap::new(),
             avisos_de_arquivo: HashSet::new(),
             passos: HashMap::new(),
             comandos_no_fundo: HashMap::new(),
@@ -2260,40 +2271,6 @@ impl Motor {
         cx.notify();
     }
 
-    /// Quando o chat parado no limite vai continuar sozinho (None se não foi pedido).
-    pub fn retomada_agendada(&self, chat: &str) -> Option<u64> {
-        self.retomar_as.get(chat).copied()
-    }
-
-    /// "Continuar às 14:20": na hora em que o limite volta (com meio minuto de folga, para o plano
-    /// já ter renovado), o último turno é repetido, como no Tentar de novo.
-    pub fn agendar_retomada(&mut self, chat: &str, quando: u64, cx: &mut Context<Self>) {
-        self.retomar_as.insert(chat.to_string(), quando);
-        let espera = std::time::Duration::from_secs(quando.saturating_sub(agora()) + 30);
-        let id = chat.to_string();
-        cx.spawn(async move |motor, cx| {
-            cx.background_executor().timer(espera).await;
-            let _ = motor.update(cx, |m, cx| {
-                if m.retomar_as.get(&id) != Some(&quando) {
-                    return;
-                }
-                m.retomar_as.remove(&id);
-                if m.pode_tentar_de_novo(&id) {
-                    m.tentar_de_novo(&id, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub fn cancelar_retomada(&mut self, chat: &str, cx: &mut Context<Self>) {
-        if self.retomar_as.remove(chat).is_some() {
-            cx.notify();
-        }
-    }
-
     pub fn pode_tentar_de_novo(&self, chat: &str) -> bool {
         matches!(self.execucao(chat), Execucao::Erro(_)) && self.ultima_entrada.contains_key(chat)
     }
@@ -2697,8 +2674,17 @@ impl Motor {
             cx.notify();
             return;
         };
-        let conta = self.conta_para(&chat);
-        let mut opcoes = self.opcoes(&chat, servidor.url(&chat.id));
+        let url = servidor.url(&chat.id);
+        // A conta escolhida sem login ou no limite: o turno já vai noutra, com o aviso.
+        if claude {
+            self.reler_logins_que_faltam();
+        }
+        let escolhida = self.escolhida_para(&chat);
+        let conta = self.conta_do_id(&escolhida.id);
+        if claude {
+            self.anunciar_conta(&chat, &escolhida);
+        }
+        let mut opcoes = self.opcoes(&chat, url);
         opcoes.pasta_conta = conta.pasta();
         opcoes.ambiente_codex = crate::contas_codex::ambiente(&self.conta_codex_para(&chat));
         // A revisão pelo outro agente só lê: Planejar no Claude, que no Codex é o sandbox
@@ -2766,8 +2752,6 @@ impl Motor {
                 }
                 self.liberadas.retain(|(chat, _), _| chat != chat_id);
                 self.ultimo_sinal.insert(chat_id.to_string(), std::time::Instant::now());
-                // Um turno começou (mandado por você ou pela retomada): a volta agendada cai.
-                self.retomar_as.remove(chat_id);
                 self.acertar_trava();
                 self.fundo.remove(chat_id);
                 self.esquecer_subagentes(chat_id);
@@ -2781,6 +2765,8 @@ impl Motor {
                     .insert(chat_id.to_string(), Execucao::Rodando { desde: agora() });
                 if let Some(c) = self.chat_mut(chat_id) {
                     c.turno_aberto = true;
+                    // Um turno começou (mandado por você ou pela retomada): a volta agendada cai.
+                    c.continua_em = None;
                 }
             }
             Err(erro) => {
@@ -3245,59 +3231,7 @@ impl Motor {
             .unwrap_or_else(|| self.config.permissao.clone())
     }
 
-    // ---------- contas ----------
-
-    /// Escolha de conta que vale para o chat: a dele, senão a padrão da pasta.
-    pub fn escolha_de_conta(&self, chat: &Chat) -> String {
-        chat.conta.clone().unwrap_or_else(|| {
-            if self.config.conta.is_empty() {
-                contas::PRINCIPAL.to_string()
-            } else {
-                self.config.conta.clone()
-            }
-        })
-    }
-
-    /// A conta que roda o próximo turno do chat. Na automática, a que tem mais folga no plano.
-    pub fn conta_para(&self, chat: &Chat) -> Conta {
-        self.conta_da_escolha(&self.escolha_de_conta(chat))
-    }
-
-    /// A conta que um chat sem escolha própria usaria agora (a que o trilho mostra).
-    pub fn conta_padrao(&self) -> Conta {
-        let escolha = if self.config.conta.is_empty() {
-            contas::PRINCIPAL
-        } else {
-            &self.config.conta
-        };
-        self.conta_da_escolha(escolha)
-    }
-
-    fn conta_da_escolha(&self, escolha: &str) -> Conta {
-        // A conta escolhida vale enquanto tem login; sem ele, cai na escolha automática.
-        if escolha != contas::AUTOMATICA
-            && let Some(conta) = self.contas.iter().find(|c| c.id == escolha)
-            && !self.sem_login.contains(&conta.id)
-        {
-            return conta.clone();
-        }
-        let folga = |c: &&Conta| {
-            let uso = self.uso_da_conta(&c.id);
-            // Com todas no limite, vai a que volta primeiro.
-            let volta = if uso.bloqueado {
-                self.limite_ate.get(&c.id).copied().unwrap_or(u64::MAX)
-            } else {
-                0
-            };
-            // Conta sem login só entra se não houver outra.
-            (self.sem_login.contains(&c.id), uso.bloqueado, volta, (uso.cinco_horas.unwrap_or(0.0) * 1000.0) as i64)
-        };
-        self.contas
-            .iter()
-            .min_by_key(folga)
-            .cloned()
-            .unwrap_or_else(|| self.contas[0].clone())
-    }
+    // ---------- contas (a escolha, o limite e o login: `motor/contas_do_claude.rs`) ----------
 
     /// Há conta do Claude conectada: alguma com o login guardado e não perdido. Sem nenhuma, o
     /// anel de uso do Claude some do canto (dono, 23/11/2026).
@@ -3310,263 +3244,6 @@ impl Motor {
     /// O Codex está com a conta dele (o `auth.json`).
     pub fn codex_conectado(&self) -> bool {
         self.codex.as_ref().is_some_and(|c| c.logado)
-    }
-
-    /// A conta perdeu o login num turno e ainda não voltou (`login_perdido`).
-    pub fn conta_sem_login(&self, id: &str) -> bool {
-        self.sem_login.contains(id)
-    }
-
-    /// A conta aparece desconectada nas Contas: perdeu o login num turno ou a Anthropic recusou o
-    /// token dela na busca do uso (dono, 16/11/2026: "tem que ter como ver se a conta
-    /// desconectou e dar pra conectar de novo").
-    pub fn conta_desconectada(&self, id: &str) -> bool {
-        self.sem_login.contains(id) || self.recusadas.contains(id)
-    }
-
-    /// Marca (ou desmarca) a conta sem login e grava a lista quando ela muda.
-    fn marcar_sem_login(&mut self, id: &str, sem: bool) -> bool {
-        let mudou = if sem { self.sem_login.insert(id.to_string()) } else { self.sem_login.remove(id) };
-        if mudou {
-            contas::salvar_sem_login(&self.sem_login);
-        }
-        mudou
-    }
-
-    /// A conta que rodou o último turno do chat (a que bateu no limite ou perdeu o login).
-    pub fn conta_do_ultimo_turno(&self, chat: &str) -> Option<&Conta> {
-        let id = self.conta_do_turno.get(chat)?;
-        self.contas.iter().find(|c| &c.id == id)
-    }
-
-    /// No limite de uma conta escolhida à mão: outra conta com login e folga, a de menor uso
-    /// (rodada de uso, item 3.2). Na Automática a troca já é sozinha (`trocar_de_conta`).
-    pub fn outra_conta_com_folga(&self, chat: &Chat) -> Option<Conta> {
-        if chat.agente != Agente::Claude {
-            return None;
-        }
-        let atual = self.conta_do_turno.get(&chat.id)?;
-        self.contas
-            .iter()
-            .filter(|c| &c.id != atual && !self.sem_login.contains(&c.id) && !self.uso_da_conta(&c.id).bloqueado)
-            .min_by_key(|c| (self.uso_da_conta(&c.id).cinco_horas.unwrap_or(0.0) * 1000.0) as i64)
-            .cloned()
-    }
-
-    /// `/conta` na caixa (como o `/account` do Zerosub): sem nome, diz as contas e qual este chat
-    /// usa; com um nome (ou o começo dele), "automática" ou "padrão", troca a conta deste chat.
-    fn comando_conta(&mut self, chat_id: &str, argumento: &str, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
-            return;
-        };
-        if chat.agente == Agente::Codex {
-            self.comando_conta_codex(chat_id, argumento, cx);
-            return;
-        }
-        if chat.agente != Agente::Claude {
-            self.avisar(chat_id, "Este agente ainda tem uma conta só.", false);
-            cx.notify();
-            return;
-        }
-        let alvo = crate::ui::acentos_normalizados(argumento);
-        if alvo.is_empty() {
-            let escolha = self.escolha_de_conta(&chat);
-            let usada = self.conta_para(&chat);
-            let linhas: Vec<String> = self
-                .contas
-                .iter()
-                .map(|c| {
-                    let marca = if c.id == usada.id { " (em uso)" } else { "" };
-                    let estado = if self.sem_login.contains(&c.id) {
-                        "sem login".to_string()
-                    } else if self.uso_da_conta(&c.id).bloqueado {
-                        "no limite".to_string()
-                    } else {
-                        match self.uso_da_conta(&c.id).cinco_horas {
-                            Some(f) => format!("5 h em {}%", (f * 100.).round() as u32),
-                            None => "livre".to_string(),
-                        }
-                    };
-                    format!("{}{marca}: {estado}", c.nome)
-                })
-                .collect();
-            let modo = if escolha == contas::AUTOMATICA { " A escolha deste chat é a Automática." } else { "" };
-            self.avisar(chat_id, &format!("Contas do Claude: {}.{modo} Troque com /conta <nome>, /conta automática ou /conta padrão.", linhas.join("; ")), false);
-            cx.notify();
-            return;
-        }
-        let (nova, nome): (Option<String>, String) = if ["automatica", "auto"].contains(&alvo.as_str()) {
-            (Some(contas::AUTOMATICA.to_string()), "Automática (a com mais folga)".to_string())
-        } else if ["padrao", "default"].contains(&alvo.as_str()) {
-            (None, "a padrão".to_string())
-        } else {
-            match self.contas.iter().find(|c| crate::ui::acentos_normalizados(&c.nome) == alvo).or_else(|| {
-                self.contas.iter().find(|c| crate::ui::acentos_normalizados(&c.nome).starts_with(&alvo))
-            }) {
-                Some(c) => (Some(c.id.clone()), c.nome.clone()),
-                None => {
-                    let nomes: Vec<&str> = self.contas.iter().map(|c| c.nome.as_str()).collect();
-                    self.avisar(chat_id, &format!("Não há conta \u{201c}{argumento}\u{201d}. As contas: {}.", nomes.join(", ")), true);
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-        if let Some(c) = self.chat_mut(chat_id) {
-            c.conta = nova;
-        }
-        self.avisar(chat_id, &format!("Este chat passa a usar a conta {nome}; vale no próximo turno."), false);
-        self.salvar();
-        cx.notify();
-    }
-
-    /// "Continuar na <outra>" da faixa: a conta do chat passa a ser `conta` (o seletor de modelo
-    /// mostra, e é por lá que se volta) e o mesmo turno roda de novo nela, sem o Ultracode, como a
-    /// troca automática (rodada de uso, item 3.2).
-    pub fn continuar_em_outra_conta(&mut self, chat_id: &str, conta: &str, cx: &mut Context<Self>) {
-        if self.com_turno(chat_id) || !self.pode_tentar_de_novo(chat_id) {
-            return;
-        }
-        let nome_de = |id: &str| self.contas.iter().find(|c| c.id == id).map_or_else(|| id.to_string(), |c| c.nome.clone());
-        let (nova, antiga) = (nome_de(conta), self.conta_do_turno.get(chat_id).map(|id| nome_de(id)).unwrap_or_default());
-        if let Some(c) = self.chat_mut(chat_id) {
-            c.conta = Some(conta.to_string());
-        }
-        self.avisar(chat_id, &format!("A conta {antiga} chegou ao limite do plano; continuando na conta {nova}."), false);
-        self.execucao.insert(chat_id.to_string(), Execucao::Parado);
-        if let Some(mensagens) = self.entrada_para_repetir(chat_id) {
-            self.comecar_turno_com(chat_id, mensagens, false, cx);
-        }
-        self.salvar();
-        cx.notify();
-    }
-
-    /// O login da conta foi refeito no diálogo das Contas (item 8.3): ela volta à escolha, com o
-    /// plano que o Claude Code disse.
-    pub fn login_refeito(&mut self, id: &str, plano: String, cx: &mut Context<Self>) {
-        self.marcar_sem_login(id, false);
-        self.recusadas.remove(id);
-        self.com_login.insert(id.to_string());
-        if let Some(conta) = self.contas.iter_mut().find(|c| c.id == id)
-            && !plano.is_empty()
-        {
-            conta.plano = plano;
-        }
-        if let Err(erro) = contas::salvar(&self.contas) {
-            eprintln!("vitral: não salvou as contas: {erro:#}");
-        }
-        cx.notify();
-    }
-
-    /// O Claude Code disse que o login da conta do turno se perdeu ("OAuth token revoked", "OAuth
-    /// session expired and could not be refreshed"). Tentar de novo na mesma conta falha igual, e
-    /// era o que o chat fazia (dono, 16/11/2026). A conta sai da escolha e, havendo outra com
-    /// login, o mesmo turno roda de novo nela, com o aviso de qual foi; sem outra, o aviso diz
-    /// onde entrar de novo e o erro segue o caminho normal. Devolve `true` se repetiu o turno.
-    fn login_perdido(&mut self, chat: &str, erro: &str, cx: &mut Context<Self>) -> bool {
-        if !falha_de_login(erro) {
-            return false;
-        }
-        let Some(c) = self.chat_mut(chat).map(Chat::copia_sem_itens) else {
-            return false;
-        };
-        let Some(atual) = self.conta_do_turno.get(chat).cloned().filter(|_| c.agente == Agente::Claude) else {
-            return false;
-        };
-        self.marcar_sem_login(&atual, true);
-        let nome = self.contas.iter().find(|x| x.id == atual).map_or_else(|| atual.clone(), |x| x.nome.clone());
-        let proxima = self.conta_para(&c);
-        if proxima.id == atual || self.sem_login.contains(&proxima.id) {
-            self.avisar(
-                chat,
-                &format!(
-                    "A conta {nome} perdeu o login no Claude Code. Entre nela de novo em Contas do Claude (menu do logo) e \
-                     use Tentar de novo."
-                ),
-                true,
-            );
-            return false;
-        }
-        self.execucao.insert(chat.to_string(), Execucao::Parado);
-        self.avisar(
-            chat,
-            &format!(
-                "A conta {nome} perdeu o login no Claude Code; continuando na conta {}. Para voltar a usar a {nome}, \
-                 entre nela de novo em Contas do Claude (menu do logo).",
-                proxima.nome
-            ),
-            false,
-        );
-        if let Some(mensagens) = self.entrada_para_repetir(chat) {
-            self.comecar_turno_com(chat, mensagens, false, cx);
-        }
-        true
-    }
-
-    /// Depois de um erro de limite na conta do turno, repete o turno em outra conta se houver uma
-    /// com folga: na escolha Automática, sempre; numa conta escolhida à mão, com a opção
-    /// `trocar_conta_no_limite` (ligada de fábrica), e o chat passa a usar a nova.
-    fn trocar_de_conta(&mut self, chat: &str, erro: &str, cx: &mut Context<Self>) -> bool {
-        let Some(c) = self.chat_mut(chat).map(Chat::copia_sem_itens) else {
-            return false;
-        };
-        if c.agente != Agente::Claude {
-            return false;
-        }
-        let Some(atual) = self.conta_do_turno.get(chat).cloned() else {
-            return false;
-        };
-        let limite = self.uso_da_conta(&atual).bloqueado || erro.to_lowercase().contains("limit");
-        let automatica = self.escolha_de_conta(&c) == contas::AUTOMATICA;
-        if !limite || (!automatica && !self.config.trocar_conta_no_limite) || self.contas.len() < 2 {
-            return false;
-        }
-        let mut uso = self.uso_da_conta(&atual);
-        uso.bloqueado = true;
-        self.uso_por_conta.insert(atual.clone(), uso);
-        let fim = fim_do_limite(None, self.limite_ate.get(&atual).copied(), agora());
-        self.limite_ate.insert(atual.clone(), fim);
-        // A de mais folga, como a Automática escolheria.
-        let proxima = self.conta_da_escolha(contas::AUTOMATICA);
-        if proxima.id == atual || self.uso_da_conta(&proxima.id).bloqueado {
-            if self.contas.len() > 1
-                && let Some(volta) = self.contas.iter().filter_map(|x| self.limite_ate.get(&x.id)).min()
-            {
-                let aviso = format!(
-                    "Todas as contas chegaram ao limite do plano; a primeira volta {}.",
-                    crate::modelo::quando_local(*volta)
-                );
-                self.avisar(chat, &aviso, false);
-            }
-            return false;
-        }
-        self.execucao.insert(chat.to_string(), Execucao::Parado);
-        let nome = self
-            .contas
-            .iter()
-            .find(|x| x.id == atual)
-            .map(|x| x.nome.clone())
-            .unwrap_or(atual);
-        // Numa conta escolhida à mão, o chat fica na nova (o seletor de modelo mostra, e é por lá
-        // que se volta); na Automática, a escolha continua automática.
-        if !automatica && let Some(c) = self.chat_mut(chat) {
-            c.conta = Some(proxima.id.clone());
-        }
-        self.avisar(
-            chat,
-            &format!(
-                "A conta {nome} chegou ao limite do plano; continuando na conta {}.",
-                proxima.nome
-            ),
-            false,
-        );
-        if let Some(mensagens) = self.entrada_para_repetir(chat) {
-            self.comecar_turno_com(chat, mensagens, false, cx);
-        }
-        if !automatica {
-            self.salvar();
-        }
-        true
     }
 
     /// Erro de sessão logo no começo do turno: ela existe e o Vitral achava que não (queda logo
@@ -3615,39 +3292,9 @@ impl Motor {
         true
     }
 
-    /// Guarda até quando a conta do turno fica de fora quando o plano recusa pedidos.
-    fn marcar_limite(&mut self, chat_id: &str, bloqueado: bool, ate: Option<u64>) {
-        let conta = self
-            .conta_do_turno
-            .get(chat_id)
-            .cloned()
-            .unwrap_or_else(|| contas::PRINCIPAL.to_string());
-        if bloqueado {
-            let fim = fim_do_limite(ate, self.limite_ate.get(&conta).copied(), agora());
-            self.limite_ate.insert(conta, fim);
-        } else {
-            self.limite_ate.remove(&conta);
-        }
-    }
-
-    pub fn uso_da_conta(&self, conta: &str) -> Uso {
-        let mut uso = self.uso_por_conta.get(conta).copied().unwrap_or_default();
-        // A conta no limite não recebe turno, então nenhum evento viria tirar a marca: ela vence
-        // sozinha na hora em que o plano renova.
-        if uso.bloqueado && self.limite_ate.get(conta).is_none_or(|&fim| fim <= agora()) {
-            uso.bloqueado = false;
-        }
-        uso
-    }
-
     /// No ritmo das últimas leituras, se cada janela da conta enche antes de renovar.
     pub fn previsao_da_conta(&self, conta: &str) -> contas::previsao::Previsoes {
         self.historico_uso.get(conta).map(|h| h.prever(agora() as i64)).unwrap_or_default()
-    }
-
-    /// Quando a conta no limite volta a receber turnos (None se ela não está no limite).
-    pub fn limite_vence(&self, conta: &str) -> Option<u64> {
-        self.uso_da_conta(conta).bloqueado.then(|| self.limite_ate.get(conta).copied()).flatten()
     }
 
     pub fn plano_da_conta(&self, conta: &str) -> Option<&Plano> {
@@ -3823,6 +3470,7 @@ impl Motor {
                 mudou = Mudanca::Numeros;
             }
             if let Busca::Lida(uso, plano) = busca {
+                self.soltar_pela_leitura(&id, &uso, &plano);
                 mudou = mudou.max(self.juntar_uso_da_conta(&id, uso, plano, agora as i64));
             }
             if self.uso_sem_atualizar(&id) != antes {
@@ -3830,68 +3478,6 @@ impl Motor {
             }
         }
         mudou == Mudanca::Numeros || (mudou == Mudanca::Hora && self.vendo_uso())
-    }
-
-    pub fn adicionar_conta(&mut self, conta: Conta, cx: &mut Context<Self>) {
-        // Entrar de novo numa conta devolve ela à escolha.
-        self.marcar_sem_login(&conta.id, false);
-        self.recusadas.remove(&conta.id);
-        self.com_login.insert(conta.id.clone());
-        self.contas.retain(|c| c.id != conta.id);
-        self.contas.push(conta);
-        let _ = contas::salvar(&self.contas);
-        cx.notify();
-    }
-
-    /// Sai do login da conta principal (`claude auth logout`, em segundo plano): com uma conta só,
-    /// é o jeito de trocar por outra (dono, 27/11/2026). O e-mail e o plano dela somem da tela, e
-    /// o próximo turno (ou o "Entrar de novo") pede o login.
-    pub fn sair_da_conta_principal(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |motor, cx| {
-            let saiu = cx
-                .background_spawn(async move {
-                    let mut comando = crate::processos::comando_leve(claude::binario_claude(), "logout");
-                    comando
-                        .args(["auth", "logout"])
-                        .env_remove("CLAUDE_CONFIG_DIR")
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null());
-                    let Ok((mut filho, _escopo)) = crate::processos::abrir(comando) else {
-                        return false;
-                    };
-                    filho.wait().is_ok_and(|s| s.success())
-                })
-                .await;
-            let _ = motor.update(cx, |m, cx| {
-                if saiu && let Some(c) = m.contas.iter_mut().find(|c| c.id == contas::PRINCIPAL) {
-                    c.email.clear();
-                    c.plano.clear();
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn remover_conta(&mut self, id: &str, cx: &mut Context<Self>) {
-        if id == contas::PRINCIPAL {
-            return;
-        }
-        self.contas.retain(|c| c.id != id);
-        let _ = contas::salvar(&self.contas);
-        contas::apagar_pasta(id);
-        for chat in &mut self.chats {
-            if chat.conta.as_deref() == Some(id) {
-                chat.conta = None;
-            }
-        }
-        if self.config.conta == id {
-            self.config.conta.clear();
-            self.gravar_config();
-        }
-        self.salvar();
-        cx.notify();
     }
 
     /// Muda uma opção da conversa (modelo, modo, esforço, conta). O modo, o modelo e o esforço
@@ -4422,8 +4008,10 @@ impl Motor {
                 renova_semana,
                 bloqueado,
                 bloqueado_ate,
+                de_modelo,
             } => {
-                self.marcar_limite(chat_id, bloqueado, bloqueado_ate);
+                let cheia = [uso_5h, uso_semana].into_iter().flatten().any(|f| f >= 1.0);
+                self.marcar_limite(chat_id, bloqueado, bloqueado_ate, de_modelo, cheia);
                 let conta = self
                     .conta_do_turno
                     .get(chat_id)
