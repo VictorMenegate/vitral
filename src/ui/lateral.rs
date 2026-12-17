@@ -375,8 +375,9 @@ fn arquivadas_que_casam<'a>(
     lista.into_iter().map(|(_, c)| c).collect()
 }
 
-/// Letras de contexto antes do termo, no recorte da prévia.
-const ANTES_DO_TERMO: usize = 24;
+/// Letras de contexto antes do termo, no recorte da prévia: poucas, para o termo caber na lista
+/// estreita (com 24, "loja · …" mais o contexto empurravam o termo para fora da linha).
+const ANTES_DO_TERMO: usize = 12;
 
 /// Numa linha só: cada sequência de espaços e quebras vira um espaço.
 fn uma_linha(texto: &str) -> String {
@@ -420,18 +421,33 @@ fn recorte(texto: &str, busca: &str) -> Option<(String, Range<usize>)> {
 /// Onde a busca casou numa conversa cujo título não casa: a fala mais recente com o termo ("Você:
 /// …", "chat a1b2 “Cupons”: …" numa mensagem de outro chat).
 fn achado_na_conversa(chat: &Chat, busca: &str) -> Option<(String, Range<usize>)> {
-    chat.itens.iter().rev().find_map(|item| {
-        let (quem, texto) = match item {
-            Item::Usuario { texto, .. } => (Some(tr!("Você").to_string()), texto),
-            Item::Entrega { de, texto, .. } => (Some(de.clone()), texto),
-            Item::Assistente { texto, .. } => (None, texto),
-            _ => return None,
-        };
-        let (pedaco, faixa) = recorte(texto, busca)?;
-        let prefixo = quem.map(|q| format!("{q}: ")).unwrap_or_default();
-        let deslocar = prefixo.len();
-        Some((prefixo + &pedaco, faixa.start + deslocar..faixa.end + deslocar))
+    let (ix, texto) = fala_com_o_termo(chat, busca)?;
+    let (pedaco, faixa) = recorte(texto, busca)?;
+    let prefixo = match &chat.itens[ix] {
+        Item::Usuario { .. } => format!("{}: ", tr!("Você")),
+        Item::Entrega { de, .. } => format!("{de}: "),
+        _ => String::new(),
+    };
+    let deslocar = prefixo.len();
+    Some((prefixo + &pedaco, faixa.start + deslocar..faixa.end + deslocar))
+}
+
+/// A fala mais recente com o termo: o item dela e o texto.
+fn fala_com_o_termo<'a>(chat: &'a Chat, busca: &str) -> Option<(usize, &'a str)> {
+    chat.itens.iter().enumerate().rev().find_map(|(ix, item)| match item {
+        Item::Usuario { texto, .. } | Item::Entrega { texto, .. } | Item::Assistente { texto, .. } => trecho(texto, busca).map(|_| (ix, texto.as_str())),
+        _ => None,
     })
+}
+
+/// Para onde o resultado da busca leva: o item da fala e o termo como está escrito nela (com
+/// várias palavras, a que casou). Nada quando o título já casa: aí o resultado é a conversa.
+fn destino_do_resultado(chat: &Chat, busca: &str) -> Option<(usize, String)> {
+    if busca.trim().is_empty() || trecho(&chat.titulo, busca).is_some() {
+        return None;
+    }
+    let (ix, texto) = fala_com_o_termo(chat, busca)?;
+    Some((ix, texto[trecho(texto, busca)?].to_string()))
 }
 
 /// Para a próxima posição do realce com `tecla`, numa lista de `n` cartões.
@@ -1049,7 +1065,8 @@ impl Janela {
         // faltando um monte de animações"): a linha dele foi medida no desenho anterior, e o
         // marcador anda até lá. Sem a medida (a linha não está na tela), a linha pinta o fundo.
         let medido = self.marcador_da_lista.replace(None);
-        let marcador_y = medido.map(|alvo| movimento::valor("marcador-dos-chats", alvo, movimento::DESLIZAR, movimento::Curva::Mover, window, cx));
+        // A altura vai junto: com duas linhas (na busca, num rascunho), ele cobria só a primeira.
+        let marcador_y = medido.map(|(alvo, alto)| (movimento::valor("marcador-dos-chats", alvo, movimento::DESLIZAR, movimento::Curva::Mover, window, cx), alto));
         let motor = motor_entidade.read(cx);
         let ctx = Contexto {
             marcador: marcador_y.is_some(),
@@ -1094,13 +1111,13 @@ impl Janela {
                         let topo = self.topo_da_lista.clone();
                         div().flex_none().h_0().on_prepaint(move |limites, _, _| topo.set(f32::from(limites.origin.y)))
                     })
-                    .children(marcador_y.map(|y| {
+                    .children(marcador_y.map(|(y, alto)| {
                         div()
                             .absolute()
                             .left_0()
                             .right_0()
                             .top(px(y))
-                            .h(r(ALTURA_DA_LINHA_DE_CHAT))
+                            .h(px(alto))
                             .rounded(raio::controle())
                             .bg(Cores::selecao_da_lista())
                     }))
@@ -1352,8 +1369,10 @@ impl Janela {
                     (Some(Execucao::Rodando { .. }), _) => (Olhar::Trabalhando, tr!("trabalhando…"), Cores::destaque_texto()),
                     (Some(Execucao::Erro(_)), _) => (Olhar::ComErro, tr!("com erro"), Cores::espera()),
                     _ => {
+                        // Sem conversa, o que ele faz; sem nem isso, o convite (a linha ficava vazia).
                         let fala = chat.and_then(ultima_fala).unwrap_or_else(|| crate::bots::uma_linha(&b.instrucoes, 140));
-                        (Olhar::Parado, fala.into(), Cores::tenue_da_lista())
+                        let fala = if fala.is_empty() { tr!("Diga o que ele faz") } else { fala.into() };
+                        (Olhar::Parado, fala, Cores::tenue_da_lista())
                     }
                 };
                 let hora = chat.filter(|c| !c.itens.is_empty()).map(|c| super::tempo_relativo_na_tela(c.atualizado_em)).unwrap_or_default();
@@ -1453,6 +1472,17 @@ impl Janela {
             .into_any_element()
     }
 
+    /// Abre o chat da linha. Com texto na busca da lista e o termo só numa fala, a conversa já
+    /// abre nela, com o termo marcado: antes o resultado mostrava o trecho e abria no fim.
+    fn abrir_resultado(&mut self, chat: String, window: &mut Window, cx: &mut Context<Self>) {
+        let busca = self.busca.read(cx).value().to_lowercase();
+        let destino = self.motor.as_ref().and_then(|m| m.read(cx).chat(&chat)).and_then(|c| destino_do_resultado(c, &busca));
+        match destino {
+            Some((item, termo)) => self.abrir_no_achado(chat, item, termo, window, cx),
+            None => self.selecionar(Some(chat), window, cx),
+        }
+    }
+
     /// Busca (↓ entra na lista, Esc limpa e depois volta à caixa) e o + de nova conversa.
     fn linha_da_busca(&self, montagem: &Montagem, ctx: &Contexto, window: &Window, cx: &Context<Self>) -> Div {
         let conversas = self.aba == AbaLateral::Conversas;
@@ -1520,7 +1550,7 @@ impl Janela {
                     if acao.secondary {
                         this.abrir_ao_lado(chat, None, window, cx);
                     } else {
-                        this.selecionar(Some(chat), window, cx);
+                        this.abrir_resultado(chat, window, cx);
                     }
                     this.focar_composer(window, cx);
                     cx.notify();
@@ -2120,7 +2150,7 @@ impl Janela {
                 } else if ev.modifiers().control {
                     this.abrir_ao_lado(id.clone(), None, window, cx);
                 } else {
-                    this.selecionar(Some(id.clone()), window, cx);
+                    this.abrir_resultado(id.clone(), window, cx);
                     if tem_pendencia {
                         this.focar_composer(window, cx);
                     }
@@ -2136,7 +2166,7 @@ impl Janela {
         // A linha escolhida diz onde está, para o marcador do próximo desenho.
         let (marcador, topo) = (self.marcador_da_lista.clone(), self.topo_da_lista.clone());
         div()
-            .on_prepaint(move |limites, _, _| marcador.set(Some(f32::from(limites.origin.y) - topo.get())))
+            .on_prepaint(move |limites, _, _| marcador.set(Some((f32::from(limites.origin.y) - topo.get(), f32::from(limites.size.height)))))
             .child(linha)
             .into_any_element()
     }
@@ -2638,7 +2668,7 @@ pub(super) fn avisar_arquivadas(motor: Entity<Motor>, ids: Vec<String>, texto: S
 #[cfg(test)]
 mod testes {
     use super::{
-        Aperto, Causa, Faixa, Motivo, MotivoDaPrevia, No, PendenciaDoMotor, achado_na_conversa,
+        Aperto, Causa, Faixa, Motivo, MotivoDaPrevia, No, PendenciaDoMotor, achado_na_conversa, destino_do_resultado,
         arquivadas_que_casam, meia_noite_local, milhar, montar_arvore,
         motivo, partes_da_previa, posicao_do_realce, texto_agentes, trecho,
     };
@@ -2819,8 +2849,13 @@ mod testes {
         // Fala longa: o recorte começa numa palavra, pouco antes do termo.
         let longa = conversa("c2", "Loja", &["Conferi o layout inteiro da página de produtos e o Frete ficou certo"]);
         let (texto, faixa) = achado_na_conversa(&longa, "frete").unwrap();
-        assert_eq!(texto, "…página de produtos e o Frete ficou certo");
+        assert_eq!(texto, "…e o Frete ficou certo");
         assert_eq!(&texto[faixa], "Frete");
+        // Abrir o resultado leva à fala, com o termo como está escrito nela; com o termo no título,
+        // abre a conversa.
+        assert_eq!(destino_do_resultado(&longa, "frete"), Some((0, "Frete".to_string())));
+        assert_eq!(destino_do_resultado(&longa, "loja"), None);
+        assert_eq!(destino_do_resultado(&longa, " "), None);
         // As arquivadas que casam aparecem só com busca.
         let mut antiga = conversa("c3", "Antiga", &["calculei o frete por CEP"]);
         antiga.arquivado = true;

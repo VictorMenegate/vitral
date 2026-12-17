@@ -270,6 +270,9 @@ fn orcamento(util: f32, escala: f32, n: usize, lista: bool, direita: bool) -> Or
             u(max)
         }
     };
+    // O arquivo e o navegador pedem mais largura que "Este chat": quando o mínimo deles não cabe ao
+    // lado das conversas, ficam com o que sobra, sem passar da borda da janela.
+    let sobra_da_direita = (util - largura_lista - n * min_conversa).max(u(DIREITA));
     Orcamento {
         util,
         escala,
@@ -280,7 +283,7 @@ fn orcamento(util: f32, escala: f32, n: usize, lista: bool, direita: bool) -> Or
         min_conversa,
         max_lista: maximo(LATERAL, FAIXA_LISTA),
         max_direita: maximo(DIREITA, FAIXA_DIREITA),
-        max_arquivo: maximo(ARQUIVO, FAIXA_ARQUIVO),
+        max_arquivo: if direita == Direita::Ancorada { maximo(ARQUIVO, FAIXA_ARQUIVO).min(sobra_da_direita) } else { maximo(ARQUIVO, FAIXA_ARQUIVO) },
         cabem: ((util / u(MIN_NOVO_PAINEL)).floor() as usize).clamp(1, paineis::MAX_PAINEIS),
     }
 }
@@ -375,7 +378,7 @@ impl Larguras {
         let lista = o.lista.then(|| u(self.lista).min(o.max_lista).max(u(LISTA_MINIMA)).floor());
         let (largura, minima, maxima) =
             if com_arquivo { (self.arquivo, FAIXA_ARQUIVO.0, o.max_arquivo) } else { (self.direita, FAIXA_DIREITA.0, o.max_direita) };
-        let direita = (o.direita == Direita::Ancorada).then(|| u(largura).min(maxima).max(u(minima)).floor());
+        let direita = (o.direita == Direita::Ancorada).then(|| u(largura).max(u(minima)).min(maxima).floor());
         let livre = o.util - lista.unwrap_or(0.) - direita.unwrap_or(0.);
         let conversas = if let Some(divisao) = self.divisao(n) {
             divisao.iter().map(|f| (livre * f).floor().max(o.min_conversa)).collect()
@@ -589,12 +592,12 @@ pub struct Janela {
     rolagem_lista: ScrollHandle,
     /// Seções da lista recolhidas ("Mais antigas" começa assim).
     secoes_recolhidas: HashSet<&'static str>,
-    /// Onde a linha do chat escolhido estava no último desenho da lista (do topo do conteúdo),
-    /// para o marcador que desliza atrás das linhas; e o topo do conteúdo, que a linha usa na
-    /// conta. `None` quando a linha não foi desenhada.
     /// Quando as Ideias fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
     voltou_do_quadro_em: Option<std::time::Instant>,
-    marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    /// Onde a linha do chat escolhido estava no último desenho da lista (do topo do conteúdo) e a
+    /// altura dela, para o marcador que desliza atrás das linhas; e o topo do conteúdo, que a linha
+    /// usa na conta. `None` quando a linha não foi desenhada.
+    marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
     topo_da_lista: std::rc::Rc<std::cell::Cell<f32>>,
     /// Arquivo aberto no painel da direita (a pasta e o caminho relativo a ela).
     arquivo_aberto: Option<(PathBuf, String)>,
@@ -1663,7 +1666,7 @@ impl Janela {
 
     /// Os ignorados de uma pasta e a lista da árvore com eles, quando o "Mostrar ignorados" está
     /// ligado e a leitura já chegou.
-    pub(super) fn ignorados_da_pasta(
+    fn ignorados_da_pasta(
         &self,
         pasta: &std::path::Path,
     ) -> Option<(std::rc::Rc<seletor_arquivos::Ignorados>, std::rc::Rc<Vec<String>>)> {
@@ -1896,6 +1899,13 @@ impl Janela {
             && tela.starts_with("bots")
         {
             self.tela_da_bancada(tela.split(':').nth(1).unwrap_or_default(), window, cx);
+        }
+        // `VITRAL_TELA=config:<n>` abre as Configurações na parte `n` da coluna.
+        if let Ok(tela) = std::env::var("VITRAL_TELA")
+            && let Some(n) = tela.strip_prefix("config:").and_then(|n| n.parse().ok())
+        {
+            // O diálogo só abre depois de a janela montar a raiz dela: no quadro seguinte.
+            cx.on_next_frame(window, move |this, window, cx| this.configuracoes_na_parte(n, window, cx));
         }
         // `VITRAL_TELA=navegador:<endereço>` abre o navegador embutido já numa página.
         if let Ok(tela) = std::env::var("VITRAL_TELA")
@@ -3184,7 +3194,7 @@ impl Janela {
             grupo = grupo.child(
                 resizable_panel()
                     .size(px(larguras.direita.unwrap_or(maxima)))
-                    .size_range(u(minima)..px(maxima))
+                    .size_range(u(minima).min(px(maxima))..px(maxima))
                     .fixed()
                     .child(div().size_full().map(|d| margem_do_cartao(d, false, true, folga_esquerda, folga_embaixo)).child(conteudo)),
             );
@@ -3507,6 +3517,22 @@ mod testes_orcamento {
                 ocupado += o.max_direita;
             }
             assert!(ocupado <= util, "{util} com {n}: {ocupado}");
+        }
+    }
+
+    /// Com duas conversas e o zoom em 120% numa janela de 1280, o navegador da direita pedia mais
+    /// que o mínimo dele (380) e saía pela borda da janela.
+    #[test]
+    fn o_arquivo_a_direita_nunca_passa_da_janela() {
+        for (util, escala, n) in [(1272., 1.2, 2), (INICIAL, 1., 2), (1100., 1., 2), (1500., 1.5, 1), (2412., 1.5, 2)] {
+            let o = orcamento(util, escala, n, true, true);
+            if o.direita != Direita::Ancorada {
+                continue;
+            }
+            let l = Larguras { arquivo: 640., ..Larguras::default() }.em_px_com(&o, n, true);
+            let soma = l.lista.unwrap_or(0.) + l.conversas.iter().sum::<f32>() + l.direita.unwrap();
+            assert!(soma <= util + 1., "{util} a {escala} com {n}: {soma}");
+            assert!(l.direita.unwrap() >= DIREITA * escala - 1.);
         }
     }
 

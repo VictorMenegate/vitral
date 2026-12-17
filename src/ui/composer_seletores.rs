@@ -25,7 +25,7 @@ use crate::ui::componentes::{
     BarrinhasDeSinal, CabecalhoPopover, Chip, ControleSegmentado, CorpoPopover, EventoEscolha,
     FaixaCaixa, GatilhoChip, GrupoDeEscolha, ItemDeEscolha, LarguraPopover, LinhaDeOpcao, ListaDeEscolha, Marca,
     Selo, Simbolo, TamanhoBotao, TamanhoChip, botao_icone,
-    desenho_teclas, fio_de_pontos, icone_do_modo, item_descrito, popover, resumo_uso,
+    icone_do_modo, item_descrito, popover, resumo_uso,
 };
 use crate::{
     agente_codex::{self, ModeloDoCodex},
@@ -99,36 +99,6 @@ pub(in crate::ui) fn rotulo_com_gatilho(rotulo: impl Into<SharedString>, gatilho
         .min_w_0()
         .child(div().flex_1().min_w_0().truncate().child(rotulo.into()))
         .child(div().flex_none().metadado().text_color(Cores::tenue()).child(gatilho.into()))
-}
-
-/// Uma tecla (ou um par) e o que ela faz, no desenho das teclas, como no rodapé da paleta.
-pub(super) fn dica_de_tecla(teclas: &[&'static str], texto: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(esp::E4)
-        .child(desenho_teclas(teclas.iter().map(|t| SharedString::from(*t)).collect()))
-        .child(texto.into())
-}
-
-/// O rodapé de teclas dos popovers da caixa (28, 12 tênue), com o fio de pontos em cima: as
-/// teclas que o popover aceita. Se não couber numa linha, quebra em vez de cortar.
-fn rodape_de_teclas(dicas: impl IntoIterator<Item = Div>, window: &Window) -> [AnyElement; 2] {
-    [
-        fio_de_pontos(Cores::fio(), window).into_any_element(),
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(esp::E8)
-            .gap_y(esp::E4)
-            .min_h(r(28.))
-            .metadado()
-            .text_color(Cores::tenue())
-            .children(dicas)
-            .into_any_element(),
-    ]
 }
 
 // ── Modo ────────────────────────────────────────────────────────────────
@@ -999,15 +969,7 @@ fn corpo_do_esforco(d: &Rc<DadosEsforco>, window: &Window) -> impl IntoElement +
                         // esforço desta mensagem para Extra, o mesmo que escolher o Extra aqui em
                         // cima (dono, 17/11/2026: "esse funciona mesmo? se não funcionar tira").
                         .child(linha_ultracode(d)),
-                )
-                .when(!d.estreita, |c| {
-                    let [linha, teclas] = rodape_de_teclas([
-                        dica_de_tecla(&["←", "→"], tr!("nível")),
-                        dica_de_tecla(&["U"], "Ultracode"),
-                        dica_de_tecla(&["Enter"], tr!("fecha")),
-                    ], window);
-                    c.rodape(linha).rodape(teclas)
-                }),
+                ),
         )
 }
 
@@ -1121,7 +1083,7 @@ impl Janela {
         let aba = self.aba_do_modelo.filter(|(p, _)| *p == painel).map_or(chat.agente, |(_, a)| a);
         let com_abas = com_abas_de_agente(chat);
         let agentes_das_abas = abas_de_agente(chat);
-        let (largura, estreita) = (b.largura_popover().px(), b.estreita());
+        let largura = b.largura_popover().px();
         // Numa conversa já grande, trocar o modelo do Claude custa uma releitura inteira.
         let aviso_de_troca: Option<SharedString> = aviso_de_troca(chat, aba).map(Into::into);
         popover(b.id("pop-modelo"))
@@ -1250,13 +1212,7 @@ impl Janela {
                     .clone()
                     .map(|a| div().px(esp::E12).pt(esp::E4).min_w_0().truncate().metadado().text_color(Cores::tenue()).child(a));
                 let corpo = h_flex().items_stretch().gap(esp::E6).children(abas).child(div().flex_1().min_w_0().child(lista.clone()));
-                div().w(largura).flex().flex_col().child(corpo).children(aviso).when(!estreita, |s| {
-                    let [linha, teclas] = rodape_de_teclas([
-                        dica_de_tecla(&["↑", "↓"], tr!("escolhe")),
-                        dica_de_tecla(&["Enter"], tr!("usa")),
-                    ], window);
-                    s.child(div().mt(esp::E4).child(linha)).child(div().px(esp::E12).child(teclas))
-                })
+                div().w(largura).flex().flex_col().child(corpo).children(aviso)
             })
             .into_any_element()
     }

@@ -139,6 +139,7 @@ pub struct Chip {
     so_icone: bool,
     alerta: Option<Hsla>,
     arco_iris: bool,
+    letra: Option<f32>,
     dica: Option<SharedString>,
     dica_acao: Option<(SharedString, Box<dyn Action>, Option<&'static str>)>,
     desabilitado: Option<SharedString>,
@@ -161,6 +162,7 @@ impl Chip {
             so_icone: false,
             alerta: None,
             arco_iris: false,
+            letra: None,
             dica: None,
             dica_acao: None,
             desabilitado: None,
@@ -242,6 +244,12 @@ impl Chip {
         self
     }
 
+    /// Outro tamanho para o rótulo (o das linhas das Configurações, por exemplo).
+    pub fn letra(mut self, px: f32) -> Self {
+        self.letra = Some(px);
+        self
+    }
+
     /// Desabilitado a 0,45, com o motivo na dica.
     pub fn desabilitado(mut self, motivo: impl Into<SharedString>) -> Self {
         self.desabilitado = Some(motivo.into());
@@ -301,7 +309,7 @@ impl Chip {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(r(if pequeno { 12. } else { 13. }))
+                        .text_size(r(self.letra.unwrap_or(if pequeno { 12. } else { 13. })))
                         .line_height(r(18.))
                         .font_weight(FontWeight::MEDIUM)
                         .map(|s| {

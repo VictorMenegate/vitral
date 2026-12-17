@@ -268,7 +268,7 @@ pub(crate) static TABULAR: std::sync::LazyLock<FontFeatures> =
     std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
 
 /// Tipografia da linguagem, em rem (cresce com o zoom). Duas vozes: a Inter, que conversa, e a
-/// JetBrains Mono miúda (`etiqueta`, `rotulo_secao`, as teclas), que põe à vista os fatos e as
+/// JetBrains Mono miúda (`etiqueta`, as teclas), que põe à vista os fatos e as
 /// medidas, como num aparelho de medição.
 pub trait Tipo: Styled + Sized {
     /// Dígitos de largura igual (já vem no `metadado`, no `micro` e no `numero`).
@@ -285,14 +285,10 @@ pub trait Tipo: Styled + Sized {
     fn titulo_cartao(self) -> Self {
         self.text_size(r(15.)).line_height(r(20.)).font_weight(FontWeight::SEMIBOLD)
     }
-    /// Rótulo de seção: mono de 11 apagado, como etiqueta técnica. A caixa alta e o tracinho na
-    /// frente ficam no desenho (`etiqueta_de_secao`, `CabecalhoDeSecao`), nunca no dado.
+    /// Rótulo de seção: 12 no tênue, como as seções da lista. Era mono de 11 em caixa alta com um
+    /// tracinho, e só ele falava assim depois do redesenho (polimento de 17/12/2026).
     fn rotulo_secao(self) -> Self {
-        self.font_family(FONTE_MONO)
-            .text_size(r(11.))
-            .line_height(r(16.))
-            .font_weight(FontWeight::NORMAL)
-            .text_color(Cores::apagado())
+        self.text_size(r(12.)).line_height(r(16.)).font_weight(FontWeight::MEDIUM).text_color(Cores::tenue())
     }
     /// A segunda voz: mono 11/14 regular, das etiquetas de fio, numerais e medidas.
     fn etiqueta(self) -> Self {
@@ -507,8 +503,12 @@ pub fn gradiente_da_doca() -> Background {
 /// opaco onde mora a caixa de mensagem (é onde os degradês da luz de baixo somem, e não pode
 /// haver emenda).
 pub fn gradiente_do_pe_do_cartao() -> Background {
-    let cartao = Cores::cartao_opaco();
-    linear_gradient(180., linear_color_stop(cartao.opacity(0.), 0.), linear_color_stop(cartao, 1.))
+    gradiente_do_pe(Cores::cartao_opaco())
+}
+
+/// Do transparente a `cor`, de cima para baixo: o pé de uma área que rola.
+pub fn gradiente_do_pe(cor: Hsla) -> Background {
+    linear_gradient(180., linear_color_stop(cor.opacity(0.), 0.), linear_color_stop(cor, 1.))
 }
 
 /// Logo abaixo da mensagem presa no alto da conversa: da cor do cartão (com a transparência dele)
@@ -962,8 +962,9 @@ fn tema_json() -> String {
         ("accent.background", v.selecao),
         ("sidebar.accent.background", v.selecao),
         ("tab.active.background", v.cartao_elevado),
-        // O anel de foco do kit (menus, campos) é neutro: o azul fica para a ação.
-        ("ring", 0xffffff40),
+        // O contorno de foco do kit (menus, campos) é neutro: o azul fica para a ação. Um fio só,
+        // sem a faixa de fora (ver `foco_num_fio`); a 40% passa de 3:1 sobre o cartão.
+        ("ring", 0xffffff66),
         ("primary.foreground", v.sobre_destaque),
         ("button.primary.foreground", v.sobre_destaque),
         ("sidebar.primary.foreground", v.sobre_destaque),
@@ -1007,9 +1008,16 @@ pub fn reaplicar_cores(cx: &mut App) {
         let (letra, mono, raio, raio_lg) = (tema.font_size, tema.mono_font_size, tema.radius, tema.radius_lg);
         let aviso = (tema.notification.placement, tema.notification.margins.top, tema.notification.width, tema.notification.max_items);
         tema.apply_config(&config);
+        foco_num_fio(tema);
         (tema.font_size, tema.mono_font_size, tema.radius, tema.radius_lg) = (letra, mono, raio, raio_lg);
         (tema.notification.placement, tema.notification.margins.top, tema.notification.width, tema.notification.max_items) = aviso;
     });
+}
+
+/// O foco de um campo é a borda dele mais clara, e não a faixa de 3 px em volta que o kit pinta de
+/// fábrica: cinza e grossa, ela destoava de tudo (17/12/2026, "faz um polimento em todo o Vitral").
+fn foco_num_fio(tema: &mut Theme) {
+    tema.focus_ring = false;
 }
 
 pub fn aplicar(cx: &mut App) {
@@ -1019,6 +1027,7 @@ pub fn aplicar(cx: &mut App) {
     let config = config_do_kit();
     Theme::update(cx, |tema| {
         tema.apply_config(&config);
+        foco_num_fio(tema);
         // Avisos no topo, no centro: o canto de cima à direita é o dos botões da janela.
         tema.notification.placement = Anchor::TopCenter;
         tema.notification.margins.top = px(12.);

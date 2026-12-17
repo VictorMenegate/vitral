@@ -12,8 +12,8 @@
 
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex,
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -56,8 +56,13 @@ pub fn modelo_pronto() -> bool {
     MODELO.iter().all(|a| std::fs::metadata(pasta.join(a.nome)).is_ok_and(|m| m.len() == a.tamanho))
 }
 
+/// Quantas vezes seguidas o download tenta de novo sem baixar nada antes de desistir.
+const TENTATIVAS: u32 = 6;
+
 /// Baixa o que falta do modelo. `progresso` recebe os bytes já no disco, do total de
-/// `tamanho_do_modelo()`. O erro é a frase para a pessoa ler.
+/// `tamanho_do_modelo()`. A rede que cai no meio não perde o que já veio: espera um pouco e
+/// continua de onde parou, e só desiste depois de `TENTATIVAS` seguidas sem um byte novo (aí o
+/// próximo clique continua dali). O erro é a frase para a pessoa ler.
 pub fn baixar_modelo(progresso: &mut dyn FnMut(u64)) -> Result<(), String> {
     let pasta = pasta_do_modelo().ok_or("Sem a pasta de dados do usuário.")?;
     std::fs::create_dir_all(&pasta).map_err(|e| format!("Não deu para criar a pasta do modelo de voz: {e}"))?;
@@ -67,21 +72,109 @@ pub fn baixar_modelo(progresso: &mut dyn FnMut(u64)) -> Result<(), String> {
         let destino = pasta.join(arquivo.nome);
         if !std::fs::metadata(&destino).is_ok_and(|m| m.len() == arquivo.tamanho) {
             let parcial = pasta.join(format!("{}.parcial", arquivo.nome));
-            let baixado = rede.arquivo(&format!("{ESPELHO}/{}", arquivo.nome), &parcial, arquivo.tamanho, arquivo.sha256, &mut |feito| progresso(antes + feito));
-            if let Err(erro) = baixado {
-                let _ = std::fs::remove_file(&parcial);
-                return Err(match erro {
-                    Baixar::Rede(e) => format!("O download do modelo de voz parou: {e}"),
-                    Baixar::Diferente => "O modelo de voz veio diferente do esperado. Tente de novo mais tarde.".to_string(),
-                    Baixar::Disco(e) => format!("Não deu para gravar o modelo de voz: {e}"),
-                });
-            }
+            let endereco = format!("{ESPELHO}/{}", arquivo.nome);
+            insistir(
+                |p| rede.retomar(&endereco, &parcial, arquivo.tamanho, arquivo.sha256, p),
+                &mut |feito| progresso(antes + feito),
+                |tentativa| std::thread::sleep(Duration::from_secs(1 << tentativa.min(4))),
+            )
+            .map_err(|erro| match erro {
+                Baixar::Rede(e) => format!("O download do modelo de voz parou ({e}). Clique no microfone de novo para continuar de onde parou."),
+                Baixar::Diferente => {
+                    let _ = std::fs::remove_file(&parcial);
+                    "O modelo de voz veio diferente do esperado. Tente de novo mais tarde.".to_string()
+                }
+                Baixar::Disco(e) => format!("Não deu para gravar o modelo de voz (ele pede 670 MB livres): {e}"),
+            })?;
             std::fs::rename(&parcial, &destino).map_err(|e| format!("Não deu para gravar o modelo de voz: {e}"))?;
         }
         antes += arquivo.tamanho;
         progresso(antes);
     }
     Ok(())
+}
+
+/// Repete `baixar` enquanto o erro for de rede, com uma espera entre as tentativas. Cada byte novo
+/// zera a conta: uma rede ruim que anda aos poucos chega ao fim.
+fn insistir(mut baixar: impl FnMut(&mut dyn FnMut(u64)) -> Result<(), Baixar>, progresso: &mut dyn FnMut(u64), mut esperar: impl FnMut(u32)) -> Result<(), Baixar> {
+    let (mut mais_longe, mut paradas) = (0u64, 0u32);
+    loop {
+        let antes = mais_longe;
+        let feito = baixar(&mut |feito| {
+            mais_longe = mais_longe.max(feito);
+            progresso(feito);
+        });
+        match feito {
+            Err(Baixar::Rede(erro)) => {
+                paradas = if mais_longe > antes { 1 } else { paradas + 1 };
+                if paradas >= TENTATIVAS {
+                    return Err(Baixar::Rede(erro));
+                }
+                esperar(paradas);
+            }
+            fim => return fim,
+        }
+    }
+}
+
+/// O download do modelo em curso, um só no app. Cancelar a voz não para o download, e clicar no
+/// microfone de novo volta a este em vez de começar outro: eram dois gravando no mesmo arquivo, e
+/// a soma não conferia (17/12/2026).
+pub struct Download {
+    feito: AtomicU64,
+    fim: Mutex<Option<Result<(), String>>>,
+    acabou: Condvar,
+}
+
+static EM_CURSO: Mutex<Option<Arc<Download>>> = Mutex::new(None);
+
+impl Download {
+    /// O em curso ou, sem nenhum, um novo, numa thread só dele.
+    pub fn do_modelo() -> Arc<Download> {
+        Self::com(|progresso| baixar_modelo(progresso))
+    }
+
+    fn com(baixar: impl FnOnce(&mut dyn FnMut(u64)) -> Result<(), String> + Send + 'static) -> Arc<Download> {
+        let mut em_curso = EM_CURSO.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(download) = em_curso.as_ref() {
+            return download.clone();
+        }
+        let download = Arc::new(Download { feito: AtomicU64::new(0), fim: Mutex::new(None), acabou: Condvar::new() });
+        *em_curso = Some(download.clone());
+        let deste = download.clone();
+        let abriu = std::thread::Builder::new().name("vitral-voz-modelo".into()).spawn(move || {
+            let fim = baixar(&mut |bytes| deste.feito.store(bytes, Ordering::Relaxed));
+            deste.encerrar(fim);
+        });
+        drop(em_curso);
+        if let Err(erro) = abriu {
+            download.encerrar(Err(format!("Não deu para começar o download: {erro}")));
+        }
+        download
+    }
+
+    fn encerrar(&self, fim: Result<(), String>) {
+        // Sai do lugar antes de avisar: quem esperava já pode começar outro.
+        *EM_CURSO.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.fim.lock().unwrap_or_else(|e| e.into_inner()) = Some(fim);
+        self.acabou.notify_all();
+    }
+
+    /// Os bytes já no disco.
+    pub fn feito(&self) -> u64 {
+        self.feito.load(Ordering::Relaxed)
+    }
+
+    /// Espera o fim. Bloqueia: chamar fora da thread da janela.
+    pub fn esperar(&self) -> Result<(), String> {
+        let mut fim = self.fim.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(fim) = fim.as_ref() {
+                return fim.clone();
+            }
+            fim = self.acabou.wait(fim).unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 /// O reconhecedor carregado (leva uns 2 s e uns 700 MB de memória): fica de pé depois da primeira
@@ -108,12 +201,33 @@ fn carregar() -> Result<OfflineRecognizer, String> {
     };
     config.model_config.tokens = caminho("tokens.txt");
     config.model_config.model_type = Some("nemo_transducer".into());
-    // Um quarto dos núcleos lógicos, de uma a quatro threads. Medido no notebook do dono (4
-    // núcleos, 8 lógicos, 27/11/2026): 12,6 s de fala levam 3,3 s com quatro threads e 3,8 s com
-    // duas, e com quatro a janela engasgava enquanto o modelo rodava.
-    config.model_config.num_threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 4)) as i32;
-    OfflineRecognizer::create(&config).ok_or_else(|| "O modelo de voz não carregou.".to_string())
+    config.model_config.num_threads = std::thread::available_parallelism().map_or(1, |n| threads_do_modelo(n.get())) as i32;
+    OfflineRecognizer::create(&config).ok_or_else(|| "O modelo de voz não carregou. Pode ser falta de memória (ele usa uns 700 MB).".to_string())
 }
+
+/// Quantas threads o modelo usa, pelos núcleos lógicos. Medido no notebook do dono (4 núcleos, 8
+/// lógicos, 27/11/2026): 12,6 s de fala levam 3,3 s com quatro threads e 3,8 s com duas, e com
+/// quatro a janela engasgava enquanto o modelo rodava. O computador de 4 a 7 núcleos lógicos ficava
+/// com uma só (um quarto deles), e a transcrição não acompanhava a fala: também usa duas.
+fn threads_do_modelo(logicos: usize) -> usize {
+    match logicos {
+        0..=3 => 1,
+        _ => (logicos / 4).clamp(2, 4),
+    }
+}
+
+/// O ritmo da última transcrição: quantos segundos de conta por segundo de áudio (0 antes da
+/// primeira).
+static RITMO: AtomicU32 = AtomicU32::new(0);
+
+/// O ritmo da última transcrição, para o registro da fala.
+pub fn ritmo() -> f32 {
+    f32::from_bits(RITMO.load(Ordering::Relaxed))
+}
+
+/// Daqui para cima o computador não dá conta de reler a frase a cada volta: cada volta relê até uns
+/// 7 s de áudio, e a transcrição ia ficando para trás da fala.
+const RITMO_LENTO: f32 = 0.45;
 
 /// O texto do que foi falado, de uma vez (os testes; a janela transcreve pelo `AoVivo`).
 #[cfg(test)]
@@ -152,8 +266,12 @@ fn decodificar(amostras: &[f32], taxa: u32) -> Result<Entendido, String> {
         sherpa_onnx::write(&destino, &amostras, gravado.taxa as i32);
     }
     // O sherpa-onnx reamostra para os 16 kHz do modelo.
+    let comeco = Instant::now();
     fluxo.accept_waveform(gravado.taxa as i32, &amostras);
     reconhecedor.decode(&fluxo);
+    if gravado.segundos() > 1. {
+        RITMO.store((comeco.elapsed().as_secs_f32() / gravado.segundos()).to_bits(), Ordering::Relaxed);
+    }
     let Some(resultado) = fluxo.get_result() else {
         return Ok(Entendido::default());
     };
@@ -357,9 +475,16 @@ impl Andamento {
             return;
         }
         // Fecha o que veio antes da última pausa; sem pausa e com o trecho longo, no ponto mais
-        // calmo da segunda metade dele.
-        let longo = trecho.len() as f32 > TRECHO_MAXIMO * taxa as f32;
+        // calmo da segunda metade dele. No computador lento o trecho é maior: cada ida ao modelo
+        // leva junto o contexto, que também custa.
+        let lento = ritmo() > RITMO_LENTO;
+        let longo = trecho.len() as f32 > TRECHO_MAXIMO * if lento { 1.6 } else { 1. } * taxa as f32;
         let fecha_em = pausa.or_else(|| longo.then(|| (ponto_calmo(&niveis) * quadro).min(trecho.len())));
+        // E o texto vem frase a frase, sem a prévia da frase em curso: relê-la a cada volta é o que
+        // fazia a transcrição ficar para trás.
+        if lento && fecha_em.is_none() {
+            return;
+        }
         // Uma ida ao modelo só, com o contexto na frente: cada palavra vai para a parte dela.
         let Ok(entendido) = decodificar(janela, taxa) else {
             self.coberto = total;
@@ -445,6 +570,12 @@ impl Drop for AoVivo {
 /// nos outros sistemas o que protege a janela é o número de threads do modelo e o descanso
 /// entre as voltas.
 fn ceder_a_vez() {
+    #[cfg(windows)]
+    // SAFETY: muda só a prioridade da thread que chama; se falhar, ela segue na normal.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
     #[cfg(target_os = "linux")]
     // SAFETY: chamada de sistema sem ponteiros; no Linux, `PRIO_PROCESS` com 0 é a thread que
     // chama. Se falhar, a thread segue na prioridade normal.
@@ -555,6 +686,53 @@ mod testes {
         assert!(MODELO.iter().all(|a| a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit())));
         let pasta = pasta_do_modelo().unwrap();
         assert!(pasta.ends_with("vitral/voz/parakeet-tdt-0.6b-v3-int8"), "{pasta:?}");
+    }
+
+    #[test]
+    fn o_download_insiste_enquanto_anda_e_desiste_parado() {
+        let rede = || Err(Baixar::Rede("caiu".into()));
+        // Cada tentativa anda um pouco e cai: chega ao fim, mesmo com mais quedas que o limite.
+        let (mut ja, mut esperas) = (0u64, Vec::new());
+        let fim = insistir(
+            |progresso| {
+                ja += 10;
+                progresso(ja);
+                if ja < 200 { rede() } else { Ok(()) }
+            },
+            &mut |_| {},
+            |n| esperas.push(n),
+        );
+        assert!(fim.is_ok() && esperas.len() == 19 && esperas.iter().all(|n| *n == 1), "{esperas:?}");
+        // Sem um byte novo, desiste; e o arquivo diferente não é tentado de novo.
+        let mut vezes = 0;
+        let fim = insistir(|_| { vezes += 1; rede() }, &mut |_| {}, |_| {});
+        assert!(matches!(fim, Err(Baixar::Rede(_))) && vezes == TENTATIVAS);
+        let mut vezes = 0;
+        assert!(matches!(insistir(|_| { vezes += 1; Err(Baixar::Diferente) }, &mut |_| {}, |_| {}), Err(Baixar::Diferente)) && vezes == 1);
+    }
+
+    #[test]
+    fn clicar_de_novo_volta_ao_mesmo_download() {
+        let (soltar, espera) = std::sync::mpsc::channel::<()>();
+        let primeiro = Download::com(move |progresso| {
+            progresso(7);
+            let _ = espera.recv();
+            Err("a rede caiu".into())
+        });
+        let segundo = Download::com(|_| unreachable!("não começa outro"));
+        assert!(Arc::ptr_eq(&primeiro, &segundo));
+        soltar.send(()).unwrap();
+        assert_eq!(segundo.esperar(), Err("a rede caiu".to_string()));
+        assert_eq!(primeiro.feito(), 7);
+        // Acabou: o próximo clique começa outro.
+        let terceiro = Download::com(|_| Ok(()));
+        assert!(!Arc::ptr_eq(&primeiro, &terceiro));
+        assert_eq!(terceiro.esperar(), Ok(()));
+    }
+
+    #[test]
+    fn o_computador_pequeno_tambem_usa_duas_threads() {
+        assert_eq!([2, 4, 6, 8, 12, 16, 32].map(threads_do_modelo), [1, 2, 2, 2, 3, 4, 4]);
     }
 
     #[test]
@@ -669,7 +847,7 @@ mod testes {
     #[ignore]
     fn grava_e_transcreve() {
         let segundos: u64 = std::env::var("VITRAL_VOZ_SEGUNDOS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
-        let microfone = crate::voz::Microfone::abrir().expect("o microfone");
+        let microfone = crate::voz::Microfone::abrir("").expect("o microfone");
         std::thread::sleep(std::time::Duration::from_secs(segundos));
         let gravado = microfone.fechar();
         let n = gravado.amostras.len().max(1) as f32;

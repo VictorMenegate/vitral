@@ -236,6 +236,9 @@ pub struct Configuracoes {
     publicadas: Publicadas,
     /// O que o Testar da notificação deu, depois do clique.
     teste_da_notificacao: Option<Result<(), String>>,
+    /// Os microfones do sistema, quando a leitura de fundo responde (perguntar aos drivers pode
+    /// demorar). Só onde o Vitral escolhe a entrada.
+    microfones: Vec<crate::voz::EntradaDeAudio>,
     /// O diagnóstico acabou de ser copiado.
     diagnostico_copiado: bool,
     /// A parte acabou de trocar: ela entra deslizando do lado para onde se foi (o desenho seguinte
@@ -305,6 +308,16 @@ impl Configuracoes {
         // A linha do Claude Code mostra a versão instalada: ela pode ter mudado por fora (ou pelo
         // próprio Atualizar, numa abertura anterior) desde a leitura da abertura do app.
         motor.update(cx, |m, cx| m.reler_versao_claude(cx));
+        if crate::voz::ESCOLHE_A_ENTRADA {
+            cx.spawn(async move |vista, cx| {
+                let microfones = cx.background_spawn(async { crate::voz::entradas() }).await;
+                let _ = vista.update(cx, |vista, cx| {
+                    vista.microfones = microfones;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         Self {
             motor,
             janela,
@@ -313,6 +326,7 @@ impl Configuracoes {
             bot_pedido: None,
             publicadas: versoes_agentes::guardadas().unwrap_or_default(),
             teste_da_notificacao: None,
+            microfones: Vec::new(),
             diagnostico_copiado: false,
             entra_de: None,
             _observa,
@@ -327,6 +341,12 @@ impl Configuracoes {
     /// As Configurações abertas na parte dos Bots, com `bot` escolhido (ou o primeiro).
     pub(super) fn nos_bots(mut self, bot: Option<String>) -> Self {
         (self.parte, self.bot_pedido) = (Parte::Bots, bot);
+        self
+    }
+
+    /// Na parte de posição `n` da coluna (a bancada: `VITRAL_TELA=config:3`).
+    pub(super) fn na_parte(mut self, n: usize) -> Self {
+        self.parte = Parte::TODAS.get(n).copied().unwrap_or(self.parte);
         self
     }
 
@@ -668,8 +688,7 @@ impl Configuracoes {
             };
             let id = agente.nome().to_lowercase();
             let instalar = (!instalada).then(|| {
-                botao_fantasma(SharedString::from(format!("cfg-ia-instalar-{id}")), Some(Lucide::Download.into()), tr!("Instalar…"), TamanhoBotao::Barra, window, cx)
-                    .bg(Cores::recuo())
+                botao_cfg(SharedString::from(format!("cfg-ia-instalar-{id}")), tr!("Instalar…"), window, cx)
                     .on_click(move |_, _, _| super::uso_plano::instalar(agente))
             });
             let abrir = botao_icone(
@@ -849,6 +868,7 @@ impl Configuracoes {
                 crate::agente_gemini::instalado().then(|| "instalado".to_string())
             }),
             quedas: std::fs::read_to_string(pasta.join("queda.log")).ok(),
+            voz: crate::voz::registro(),
             dados: pasta,
             config: motor.dados.config.clone(),
             cache: motor.dados.cache.clone(),
@@ -952,6 +972,7 @@ fn menu_escolha_com(
             .tamanho(TamanhoChip::Caixa)
             .mudado(atual != padrao)
             .seta(true)
+            .letra(12.)
             .aberto(aberto);
         match simbolo.and_then(Simbolo::copia) {
             Some(s) => chip.simbolo(s),
@@ -966,7 +987,6 @@ fn menu_escolha_com(
                 chip.bg(Cores::preto()).min_w(r(170.)).justify_between().text_color(Cores::texto())
             }
         })
-        .text_size(r(12.))
     };
     let gatilho = GatilhoChip::new(chip(false), chip(true));
     let (opcoes, atual, escolher) = (Rc::new(opcoes), atual.to_string(), Rc::new(escolher));
@@ -1018,7 +1038,7 @@ fn menu_escolha_com(
 
 /// O botão de uma linha das Configurações no jeito do protótipo Linear (25/11/2026): 26 de altura,
 /// no preto, só o texto em 11,5.
-fn botao_cfg(id: &'static str, rotulo: impl Into<SharedString>, window: &Window, cx: &App) -> gpui_kit::component::button::Button {
+fn botao_cfg(id: impl Into<ElementId>, rotulo: impl Into<SharedString>, window: &Window, cx: &App) -> gpui_kit::component::button::Button {
     botao_fantasma(id, None, rotulo, TamanhoBotao::Caixa, window, cx)
         .h(r(26.))
         .px(linear::SECAO_LADO)
@@ -1058,13 +1078,14 @@ fn pilula_de_cor(estado: &Entity<ColorPickerState>, ancora: Anchor, window: &Win
         .into_any_element()
 }
 
-/// O contraste: a faixa no azul, com o trilho claro do range do protótipo, e o número.
+/// O contraste: a faixa no azul, com o trilho apagado (o claro do protótipo parecia a parte
+/// cheia), e o número.
 fn faixa_de_contraste(estado: &Entity<SliderState>, valor: u8) -> AnyElement {
     h_flex()
         .w(r(220.))
         .gap(esp::E12)
         .items_center()
-        .child(Slider::new(estado).flex_1().bg(Cores::destaque()).text_color(Cores::destaque()).trilho(rgb(0xededed).into()))
+        .child(Slider::new(estado).flex_1().bg(Cores::destaque()).text_color(Cores::destaque()).trilho(Cores::forte().opacity(0.16)))
         .child(div().flex_none().w(r(26.)).text_right().text_size(r(12.5)).text_color(Cores::texto()).child(valor.to_string()))
         .into_any_element()
 }
@@ -1274,7 +1295,7 @@ impl Configuracoes {
                     .interruptor(config.revisao_manda_sozinha, mudar(|c, v| c.revisao_manda_sozinha = v)),
             )
             .linha(
-                LinhaDeOpcao::new("cfg-revisao-nada", tr!("Mostrar \"nada a acrescentar\""))
+                LinhaDeOpcao::new("cfg-revisao-nada", tr!("Mostrar “nada a acrescentar”"))
                     .interruptor(config.revisao_mostra_nada, mudar(|c, v| c.revisao_mostra_nada = v)),
             );
         vec![automatica.into_any_element(), revisor.into_any_element(), resultado.into_any_element()]
@@ -1615,7 +1636,7 @@ impl Render for Configuracoes {
                 botao.into_any_element(),
             )
         };
-        let conversas = GrupoDeOpcoes::new(Some(tr!("Chats").into()))
+        let conversas = GrupoDeOpcoes::new(None)
             .linha(pasta_de_trabalho)
             .linha(com(
                 LinhaDeOpcao::new("cfg-arquivar", tr!("Arquivar parados"))
@@ -1704,6 +1725,19 @@ impl Render for Configuracoes {
                 .largura_total(estreito)
                 .into_any_element(),
             ));
+        // A voz: qual microfone ouve. O escolhido que não está ligado agora continua na lista.
+        let voz_grupo = crate::voz::ESCOLHE_A_ENTRADA.then(|| {
+            let mut opcoes = vec![Opcao::new("", tr!("O do sistema"))];
+            opcoes.extend(self.microfones.iter().map(|m| Opcao::new(m.id.clone(), m.nome.clone())));
+            if !config.microfone.is_empty() && !self.microfones.iter().any(|m| m.id == config.microfone) {
+                opcoes.push(Opcao::new(config.microfone.clone(), tr!("Um que não está ligado")));
+            }
+            GrupoDeOpcoes::new(Some(tr!("Voz").into())).linha(com(
+                LinhaDeOpcao::new("cfg-microfone", tr!("Microfone"))
+                    .info(tr!("O que o botão do microfone da caixa ouve. Se o escolhido não estiver ligado, vale o do sistema. A fala vira texto neste computador: o áudio não sai dele.")),
+                menu_escolha("cfg-microfone", ancora, opcoes, &config.microfone, "", gravar(m(), |c, v| c.microfone = v), window, cx),
+            ))
+        });
         let (lembrar, alternar_lembrar) = (config.lembrar_arquivos, m());
         let arquivos_grupo = GrupoDeOpcoes::new(Some(tr!("Arquivos").into())).linha(
             LinhaDeOpcao::new("cfg-lembrar-arquivos", tr!("Lembrar a vista"))
@@ -1712,7 +1746,7 @@ impl Render for Configuracoes {
                     alternar_lembrar.update(cx, |m, cx| m.mudar_config(|c| c.lembrar_arquivos = ligado, cx))
                 }),
         );
-        let agentes = GrupoDeOpcoes::new(Some(tr!("Agentes").into()))
+        let agentes = GrupoDeOpcoes::new(Some(tr!("Chats novos").into()))
             .linha(com(
                 LinhaDeOpcao::new("cfg-modo", tr!("Modo"))
                     .info(tr!("“Sem perguntar” é o mesmo do seu VS Code. Nos outros, os pedidos de permissão aparecem na conversa.")),
@@ -2057,8 +2091,11 @@ impl Render for Configuracoes {
                 conversas.into_any_element(),
                 abas_grupo.into_any_element(),
                 caixa_grupo.into_any_element(),
-                arquivos_grupo.into_any_element(),
-            ],
+            ]
+            .into_iter()
+            .chain(voz_grupo.map(IntoElement::into_any_element))
+            .chain(std::iter::once(arquivos_grupo.into_any_element()))
+            .collect(),
             Parte::Agentes => vec![
                 self.grupo_das_ias(estreito, window, cx).into_any_element(),
                 agentes.into_any_element(),
@@ -2145,7 +2182,7 @@ impl Render for Configuracoes {
                         .px(esp::E8)
                         .flex()
                         .items_center()
-                        .text_size(r(13.5))
+                        .text_size(r(14.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(Cores::texto())
                         .child(tr!("Configurações")),
@@ -2161,7 +2198,7 @@ impl Render for Configuracoes {
         let cabeca = h_flex()
             .flex_none()
             .h(r(26.))
-            .pl(esp::E4)
+            .pl(esp::E6)
             .gap(esp::E4)
             .children(voltar)
             .child(div().flex_1().text_size(r(14.)).font_weight(FontWeight::BOLD).text_color(Cores::texto()).child(crate::i18n::traduzir(atual.nome())))
@@ -2177,6 +2214,7 @@ impl Render for Configuracoes {
             .child(coluna)
             .child(
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -2191,7 +2229,7 @@ impl Render for Configuracoes {
                             .min_h_0()
                             .overflow_y_scroll()
                             .pt(linear::CONTEXTO_VAO)
-                            .pb(esp::E12)
+                            .pb(esp::E24)
                             // A parte escolhida entra com fade e desliza do lado para onde se foi (de
                             // baixo descendo na coluna, de cima subindo); abrir as Configurações não
                             // anima aqui (o diálogo já entra).
@@ -2202,7 +2240,9 @@ impl Render for Configuracoes {
                                 movimento::PAINEL,
                                 v_flex().w_full().gap(esp::E8).children(grupos),
                             )),
-                    ),
+                    )
+                    // O pé esmaece na folga do fim: a linha que passa da borda não fica cortada a seco.
+                    .child(div().absolute().left_0().right_0().bottom_0().h(esp::E24).rounded_br(raio::PECA).bg(crate::tema::gradiente_do_pe(Cores::preto()))),
             )
     }
 }

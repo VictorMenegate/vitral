@@ -28,7 +28,7 @@ use gpui_kit::*;
 use super::{
     Janela,
     componentes::{
-        ControleSegmentado, GrupoDeOpcoes, LinhaDeOpcao, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario,
+        BotaoRedondo, ControleSegmentado, GrupoDeOpcoes, VarianteRedonda, LinhaDeOpcao, Segmento, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, botao_perigo, botao_primario,
         Marca, Simbolo,
         rosto::{CORES_DO_ROSTO, Olhar, rosto, rosto_com},
     },
@@ -378,7 +378,7 @@ impl TelaDoTime {
                     let memoria = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(tr!("Nada ainda. Uma lembrança por linha.")).default_value(bot.memoria.join("\n")));
                     let e = id.clone();
                     self.ligar_texto(&memoria, window, cx, move |m, t, cx| m.mudar_bot(&e, |x| x.memoria = t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(), cx));
-                    let papel = linha(bot.papel.clone(), tr!("Papel"), window, cx);
+                    let papel = linha(bot.papel.clone(), tr!("Ex.: Pesquisa"), window, cx);
                     let f = id.clone();
                     self.ligar(&papel, window, cx, move |m, t, cx| m.mudar_bot(&f, |x| x.papel = t.trim().to_string(), cx));
                     let (a, b) = (id.clone(), id.clone());
@@ -922,7 +922,7 @@ impl TelaDoTime {
                     .child(self.cores_do_rosto(Some(bot.id.clone()), bot.cor, 1, window, cx)),
             )
             .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Nome"))).child(Input::new(nome)))
-            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Papel"))).child(Input::new(papel).small()))
+            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Papel"))).child(Input::new(papel)))
             .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Instruções"))).child(Textarea::new(instrucoes)))
             .child(
                 GrupoDeOpcoes::new(Some(tr!("Cérebro")))
@@ -1205,7 +1205,9 @@ impl TelaDoTime {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.rolagem_do_canal)
-                    .child(v_flex().w_full().max_w(r(820.)).mx_auto().px(esp::E16).py(esp::E12).gap(esp::E4).children(falas))
+                    .flex()
+                    .flex_col()
+                    .child(v_flex().flex_none().w_full().max_w(r(820.)).mx_auto().px(esp::E16).py(esp::E12).gap(esp::E4).children(falas))
                     .children(vazio),
             )
             .child(
@@ -1219,7 +1221,9 @@ impl TelaDoTime {
                     .pt(esp::E8)
                     .gap(esp::E8)
                     .child(div().flex_1().min_w_0().child(Input::new(&fala)))
-                    .child(botao_icone("mandar-no-canal", Lucide::ArrowUp, tr!("Mandar"), TamanhoBotao::Linha, window, cx).on_click(mandar)),
+                    // O mesmo enviar redondo da caixa dos chats.
+                    .items_center()
+                    .child(BotaoRedondo::new("mandar-no-canal", Some(Lucide::ArrowUp.into()), tr!("Mandar")).variante(VarianteRedonda::Primario).diametro(26.67).on_click(mandar)),
             )
             .into_any_element()
     }
@@ -1295,8 +1299,11 @@ impl TelaDoTime {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    // O campo do kit tem 12 de folga dos lados (em px, sem o zoom): o nome e o
+                    // estado começam na mesma coluna, a 12 do símbolo.
+                    .ml(px(-12.))
                     .child(div().titulo_cartao().child(Input::new(nome).appearance(false)))
-                    .child(div().px(esp::E12).metadado().text_color(if esperando { Cores::espera() } else { Cores::tenue() }).child(estado_do_fluxo(fluxo, m))),
+                    .child(div().px(px(12.)).metadado().text_color(if esperando { Cores::espera() } else { Cores::tenue() }).child(estado_do_fluxo(fluxo, m))),
             )
             .children(acoes)
             .child(botao_icone("apagar-fluxo", Lucide::Trash, tr!("Apagar o fluxo"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| {

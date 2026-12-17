@@ -344,7 +344,7 @@ impl Janela {
                 .font_weight(FontWeight::MEDIUM)
                 .when(lida, |s| s.bg(Cores::selecao()))
                 .when(!lida, |s| s.hover(|s| s.bg(Cores::hover())))
-                .child(div().line_clamp(2).text_color(if lida { Cores::forte() } else { Cores::texto_da_fala() }).child(linha.texto.clone()))
+                .child(div().line_clamp(2).text_ellipsis().text_color(if lida { Cores::forte() } else { Cores::texto_da_fala() }).child(linha.texto.clone()))
                 .child(
                     div()
                         .flex()

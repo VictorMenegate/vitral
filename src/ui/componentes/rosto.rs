@@ -101,11 +101,6 @@ pub fn rosto_com(semente: &str, cor: Option<f32>, lado: f32, olhar: Olhar) -> im
     rosto_de(com_cor(feicao(semente), cor), lado, olhar)
 }
 
-/// O rosto do bot de id `semente`, num quadrado de `lado` (px a 100%).
-pub fn rosto_do_bot(semente: &str, lado: f32, olhar: Olhar) -> impl IntoElement {
-    rosto_de(feicao(semente), lado, olhar)
-}
-
 fn rosto_de(feicao: Feicao, lado: f32, olhar: Olhar) -> impl IntoElement {
     canvas(
         |_, _, _| {},

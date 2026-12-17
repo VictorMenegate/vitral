@@ -154,8 +154,10 @@ impl Janela {
                     .track_scroll(&self.rolagem_este_chat)
                     .flex()
                     .flex_col()
-                    // 6 dos lados e 12 no pé, os do protótipo.
+                    // 6 dos lados e 12 no pé, os do protótipo. Em cima, 8: o primeiro título ficava
+                    // encostado nas abas.
                     .px(esp::E6)
+                    .pt(esp::E8)
                     .children(grupos)
                     .child(div().flex_none().h(esp::E12))
                     .vertical_scrollbar(&self.rolagem_este_chat),
@@ -251,7 +253,8 @@ impl Janela {
             };
             linhas.push(
                 clicavel(linha_da_direita(id("esforco")))
-                    .child(simbolo_da_linha(Simbolo::Sinal { nivel: nivel as u8, total: 5 }.desenhar(15., window)))
+                    // 9,5 de altura para as cinco barras caberem nos 15 dos outros ícones.
+                    .child(simbolo_da_linha(Simbolo::Sinal { nivel: nivel as u8, total: 5 }.desenhar(9.5, window)))
                     .child(div().min_w_0().truncate().child(rotulo))
                     .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Trocar o esforço")).action(&super::composer::AbrirEsforco, Some("Vitral")).build(window, cx))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(super::composer::AbrirEsforco), cx))
@@ -294,7 +297,8 @@ impl Janela {
                 .when(!sumiu, |l| l.cursor_pointer().hover(|s| s.bg(Cores::hover())).on_click(move |_, _, cx| crate::sistema::abrir_pasta(&abrir, cx)))
                 .when(sumiu, |l| l.text_color(Cores::vermelho()))
                 .child(simbolo_da_linha(super::componentes::icone(Lucide::Folder, 15., window)).text_color(Cores::tenue()))
-                .child(mono_da_linha(curta))
+                // Cortado no começo: o fim é que diz qual é a pasta.
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_start().font_family(FONTE_MONO).text_size(r(11.5)).child(curta))
                 .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
                 .into_any_element(),
         );

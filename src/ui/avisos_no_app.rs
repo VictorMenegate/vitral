@@ -130,7 +130,8 @@ impl Janela {
         let chat = m.chat(p.chat())?;
         let chave = chave_do_aviso(p)?;
         let (icone, cor, detalhe) = match p {
-            Pendencia::Permissao { ferramenta, resumo, .. } => (Lucide::ShieldAlert, Cores::espera(), tr!("Permissão · {ferramenta} · {resumo}", ferramenta = ferramenta, resumo = resumo).to_string()),
+            // O resumo já começa pelo nome da ferramenta ("Edit · app.py").
+            Pendencia::Permissao { resumo, .. } => (Lucide::ShieldAlert, Cores::espera(), tr!("Permissão · {ferramenta}", ferramenta = resumo).to_string()),
             Pendencia::Plano { .. } => (Lucide::Map, Cores::espera(), tr!("Plano pronto para aprovar").to_string()),
             Pendencia::Pergunta { pergunta, .. } => (Lucide::MessageCircleQuestionMark, Cores::espera(), tr!("Pergunta · {pergunta}", pergunta = pergunta).to_string()),
             Pendencia::Erro { texto, .. } => (

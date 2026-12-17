@@ -16,7 +16,6 @@ use gpui_kit::*;
 use super::base::{Simbolo, texto_arco_iris};
 use super::estado::{Selo, Sinal};
 use super::superficies::{EstadoVazio, ficha_de_metal};
-use super::textos::tracinho_de_secao;
 use crate::tema::{Cores, Lucide, Tipo as _, altura, dentro_da_borda, esp, linear, r, raio, tam};
 
 /// Rótulo de seção (24, mono 11 apagado em caixa alta, com o tracinho), com contagem, ação e recolher: 16 de respiro em cima (4
@@ -204,13 +203,10 @@ impl RenderOnce for CabecalhoDeSecao {
             .pr(esp::E8)
             .rotulo_secao()
             .children(seta)
-            // A segunda voz: o tracinho e o título em caixa alta, só no desenho (o dado e o id
-            // continuam "Pastas", "Hoje").
-            .child(tracinho_de_secao())
             .child(
                 div()
                     .when(clicavel, |d| d.group_hover(GRUPO, |s| s.text_color(Cores::texto())))
-                    .child(SharedString::from(self.titulo.to_uppercase())),
+                    .child(self.titulo.clone()),
             )
             .children(contagem)
             .child(div().flex_1())
@@ -1108,7 +1104,9 @@ fn linha_de_escolha(item: &ItemDeEscolha, escolhido: bool, ficha: bool, uma_linh
         })
         .flex()
         .items_center()
-        .gap(if descrito { esp::E12 } else { esp::E8 })
+        // O mesmo vão com e sem descrição: numa lista que mistura as duas (os arquivos da raiz e os
+        // de uma pasta), os nomes ficavam em colunas diferentes.
+        .gap(esp::E8)
         .w_full()
         // Mais baixas que antes (48 e 32), com o título em 13: cabe mais no popover (dono,
         // 18/11/2026: "deixa os menus menor").

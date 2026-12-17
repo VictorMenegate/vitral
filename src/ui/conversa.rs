@@ -681,7 +681,14 @@ impl Janela {
         // Fora da conversa vazia a doca não tem folga em cima: a faixa "N arquivos mudados" fica
         // colada na caixa (com 24 de folga ela parecia solta, longe).
         let topo_da_doca: f32 = if vazia {
-            if window.viewport_size().height >= px(640.) { 172. } else { 56. }
+            // A luz ocupa o que sobra embaixo dos começos da conversa nova (uns 560, com o
+            // cabeçalho, a caixa e a barra de baixo), de 56 a 172. Era 172 a partir de 640 de
+            // janela, sem contar o zoom: em 720 com a letra maior, o ícone do agente saía cortado
+            // no alto e a tela rolava (17/12/2026).
+            // No painel estreito os começos ficam um embaixo do outro: mais duas linhas.
+            let empilhado = ix.is_some_and(|ix| matches!(self.paineis[ix].medida.nivel, LarguraPainel::Minimo | LarguraPainel::Estreito));
+            let (conteudo, menor) = if empilhado { (644., 12.) } else { (560., 56.) };
+            (window.viewport_size().height / tam(window, 1.) - conteudo).clamp(menor, 172.)
         } else {
             4.
         };

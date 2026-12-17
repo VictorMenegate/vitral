@@ -30,7 +30,7 @@ use super::{
 };
 use crate::{
     modelo::Item,
-    tema::{Cores, Lucide, Tipo as _, esp, r, raio},
+    tema::{Cores, Lucide, Tipo as _, esp, r, raio, tam},
 };
 
 actions!(vitral, [BuscarNaConversa, AchadoSeguinte, AchadoAnterior, FecharBuscaConversa]);
@@ -451,7 +451,7 @@ impl RenderOnce for TextoAchado {
         let vista = (self.estilo)(TextView::new(&estado), cx).when_some(self.linhas, TextView::max_lines);
         match self.rolagem {
             Some(rolagem) => vista
-                .on_reveal(move |limites, _, _| rolar_ate(&rolagem, limites.origin.y, limites.size.height))
+                .on_reveal(move |limites, window, _| rolar_ate(&rolagem, limites.origin.y, limites.size.height, window))
                 .into_any_element(),
             None => vista.into_any_element(),
         }
@@ -478,12 +478,12 @@ fn pedidos(desenhado: &RenderedText, realce: &Realce) -> (Vec<RangeHighlight>, O
 }
 
 /// Rola o painel até deixar à vista a faixa que começa em `topo` (em coordenadas da janela), com
-/// um respiro de 48 em cima (o achado nunca cola no cabeçalho, onde fica a barra) e de 88 embaixo:
+/// um respiro de 72 em cima (a barra da busca, com 56, fica por cima do alto da conversa) e de 88 embaixo:
 /// o achado não para na última linha, cortado, debaixo da pílula de voltar ao fim (teste de
 /// usabilidade, 16/11/2026).
-fn rolar_ate(rolagem: &ScrollHandle, topo: Pixels, altura_do_alvo: Pixels) {
-    const RESPIRO: Pixels = px(48.);
-    const RESPIRO_BAIXO: Pixels = px(88.);
+fn rolar_ate(rolagem: &ScrollHandle, topo: Pixels, altura_do_alvo: Pixels, window: &Window) {
+    // Com o zoom: a barra cresce com ele, e a 120% o achado parava embaixo dela.
+    let (respiro, respiro_baixo) = (tam(window, 72.), tam(window, 88.));
     let vista = rolagem.bounds();
     if vista.size.height <= px(0.) {
         return;
@@ -492,10 +492,10 @@ fn rolar_ate(rolagem: &ScrollHandle, topo: Pixels, altura_do_alvo: Pixels) {
     let acima = topo - vista.origin.y;
     let abaixo = (topo + altura_do_alvo) - (vista.origin.y + vista.size.height);
     // Já dentro da vista, com os respiros: não mexe (rolar de novo brigaria com a roda).
-    let ajuste = if acima < RESPIRO {
-        acima - RESPIRO
-    } else if abaixo > -RESPIRO_BAIXO {
-        (abaixo + RESPIRO_BAIXO).min(acima - RESPIRO)
+    let ajuste = if acima < respiro {
+        acima - respiro
+    } else if abaixo > -respiro_baixo {
+        (abaixo + respiro_baixo).min(acima - respiro)
     } else {
         return;
     };
@@ -534,7 +534,7 @@ impl RenderOnce for RolarAoAchado {
         feito.update(cx, |f, _| *f = salto);
         let rolagem = self.rolagem;
         div()
-            .on_prepaint(move |limites, _, _| rolar_ate(&rolagem, limites.origin.y, limites.size.height))
+            .on_prepaint(move |limites, window, _| rolar_ate(&rolagem, limites.origin.y, limites.size.height, window))
             .child(self.filho)
             .into_any_element()
     }
@@ -674,7 +674,7 @@ impl Janela {
             .child(
                 div()
                     .flex_1()
-                    .min_w(r(128.))
+                    .min_w(r(96.))
                     .on_action(cx.listener(|this, _: &Escape, window, cx| this.fechar_busca_na_conversa(window, cx)))
                     .child(
                         campo_de_busca(SharedString::from(format!("campo-busca-{id}")), &painel.busca.campo, None, window, cx)
@@ -733,7 +733,7 @@ impl Janela {
 mod testes {
     // Sem `use super::*`: o `gpui_kit::*` lá de cima traz um `test` que esconde o `#[test]`
     // (o mesmo cuidado do ui/mensagens.rs).
-    use super::{Campo, Indice, Realce, andar, chaves_para_abrir, faixas, normalizar, ocorrencias, recuo_da_direita};
+    use super::{Campo, Indice, andar, chaves_para_abrir, faixas, normalizar, ocorrencias, recuo_da_direita};
     use super::super::acentos::primeira;
     use crate::modelo::Item;
 

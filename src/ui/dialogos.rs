@@ -4,7 +4,7 @@
 use std::{cell::RefCell, path::{Path, PathBuf}, rc::Rc};
 
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _, v_flex,
+    Disableable as _, WindowExt as _,
     dialog::Dialog,
     input::{Input, InputState},
 };
@@ -15,8 +15,8 @@ use super::{
     Janela,
     componentes::{
         CabecalhoDialogo, EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, RodapeDialogo, Selo, Simbolo,
-        Sinal, TamanhoBotao, Tom, aviso, aviso_erro, botao_fantasma, botao_primario, desenho_teclas,
-        fio_de_pontos, largura, sinal_do_chat,
+        Sinal, TamanhoBotao, Tom, aviso, aviso_erro, botao_fantasma, botao_primario,
+        largura, sinal_do_chat,
     },
     configuracoes::Configuracoes,
     painel_contas::PainelContas,
@@ -26,7 +26,7 @@ use super::{
 use crate::{
     modelo::Item,
     motor::Motor,
-    tema::{Cores, Lucide, Tipo as _, r, raio, tam},
+    tema::{Cores, Lucide, r, raio, tam},
 };
 
 /// Moldura de todos os diálogos: opaca, raio de peça, margem 24, borda forte e sem o × do kit (o do
@@ -73,18 +73,6 @@ pub(super) fn com_til(caminho: &Path) -> String {
 /// O nome da pasta (a última parte do caminho), o que a lista e as dicas mostram de um chat.
 pub(super) fn nome_da_pasta(pasta: &Path) -> String {
     pasta.file_name().map_or_else(|| pasta.display().to_string(), |n| n.to_string_lossy().to_string())
-}
-
-/// "↑ ↓ escolher": teclas fixas da lista e o que fazem, no rodapé.
-fn dica_teclas(teclas: &[&'static str], texto: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(r(6.))
-        .metadado()
-        .text_color(Cores::tenue())
-        .child(desenho_teclas(teclas.iter().map(|t| SharedString::from(*t)).collect()))
-        .child(texto.into())
 }
 
 fn contas_conectadas(n: usize) -> String {
@@ -263,26 +251,6 @@ impl Janela {
             lista.definir(grupos_da_paleta(&pastas, &[], ""), realce.clone(), cx);
             let (filtro, lidas) = (pastas.clone(), copias.clone());
             lista.filtro_proprio(move |busca| grupos_da_paleta(&filtro, &lidas.borrow(), busca));
-            lista.rodape(move |window, _| {
-                let largo = tam(window, 420.) < window.viewport_size().width - px(32.);
-                // O fio de pontos em cima das teclas, como no rodapé dos popovers da caixa.
-                v_flex()
-                    .w_full()
-                    .gap(r(6.))
-                    .when(largo, |s| s.child(fio_de_pontos(Cores::fio(), window)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(r(12.))
-                            .w_full()
-                            .child(div().flex_1())
-                            .when(largo, |s| {
-                                s.child(dica_teclas(&["↑", "↓"], tr!("escolhe"))).child(dica_teclas(&["Enter"], tr!("abre")))
-                            }),
-                    )
-                    .into_any_element()
-            });
             lista
         });
         {
@@ -364,28 +332,27 @@ impl Janela {
     }
 
     pub(super) fn abrir_configuracoes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.abrir_configuracoes_em(None, window, cx);
+        self.abrir_configuracoes_em(|c| c, window, cx);
     }
 
     /// As Configurações já na parte dos Bots, com `bot` escolhido (ou o primeiro).
     pub(super) fn configurar_bots(&mut self, bot: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.abrir_configuracoes_em(Some(bot), window, cx);
+        self.abrir_configuracoes_em(|c| c.nos_bots(bot), window, cx);
     }
 
-    fn abrir_configuracoes_em(&mut self, bots: Option<Option<String>>, window: &mut Window, cx: &mut Context<Self>) {
+    /// As Configurações numa das partes, para as capturas da bancada.
+    pub(super) fn configuracoes_na_parte(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_configuracoes_em(|c| c.na_parte(n), window, cx);
+    }
+
+    fn abrir_configuracoes_em(&mut self, onde: impl FnOnce(Configuracoes) -> Configuracoes, window: &mut Window, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
             return;
         };
         // O caminho só na dica: no cabeçalho, ele não diz nada a quem usa.
         let dica: SharedString = tr!("Gravadas em {caminho}", caminho = com_til(&motor.read(cx).dados.arquivo_config()));
         let janela = cx.entity().downgrade();
-        let vista = cx.new(|cx| {
-            let configuracoes = Configuracoes::new(motor, janela, cx);
-            match bots {
-                Some(bot) => configuracoes.nos_bots(bot),
-                None => configuracoes,
-            }
-        });
+        let vista = cx.new(|cx| onde(Configuracoes::new(motor, janela, cx)));
         self.foco_antes_do_dialogo(window, cx);
         // Protótipo Linear (25/11/2026): o diálogo é a própria peça, no preto, sem o cabeçalho de
         // cima (o título fica na coluna das partes e o da parte, ao lado do ×). Gravam na hora; o

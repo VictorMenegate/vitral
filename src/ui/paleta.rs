@@ -15,19 +15,19 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use gpui_kit::component::{WindowExt as _, v_flex};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
 use super::{
     Janela, acentos,
     atalhos::{self, Grupo},
-    componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, Tom, aviso, desenho_teclas, fio_de_pontos, largura},
+    componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, Tom, aviso, largura},
     dialogos::{cabecalho, com_til, moldura, nome_da_pasta, topo},
     seletor_arquivos,
 };
 use crate::{
     modelo::Agente,
-    tema::{Cores, Lucide, Tipo as _, r},
+    tema::Lucide,
 };
 
 // Ctrl+Shift+P: a paleta de comandos. Ctrl+P: a lista dos arquivos da pasta do chat ativo.
@@ -378,40 +378,6 @@ fn grupos_com_achados(todas: &[Entrada], conversas: &[ConversaNaPaleta], arquivo
     saida
 }
 
-/// O rodapé das listas: o fio e as teclas com o que o Enter faz ("faz", "abre").
-fn rodape_das_teclas(enter: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
-    move |window, _| {
-        let enter = enter.clone();
-        v_flex()
-            .w_full()
-            .gap(r(6.))
-            .child(fio_de_pontos(Cores::fio(), window))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(r(12.))
-                    .w_full()
-                    .child(div().flex_1())
-                    .child(dica_teclas(&["↑", "↓"], tr!("escolhe")))
-                    .child(dica_teclas(&["Enter"], enter)),
-            )
-            .into_any_element()
-    }
-}
-
-/// "↑ ↓ escolher": as teclas da lista e o que fazem, no rodapé.
-fn dica_teclas(teclas: &[&'static str], texto: SharedString) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(r(6.))
-        .metadado()
-        .text_color(Cores::tenue())
-        .child(desenho_teclas(teclas.iter().map(|t| SharedString::from(*t)).collect()))
-        .child(texto)
-}
-
 impl Janela {
     /// A foto do momento para a paleta: o chat do painel ativo e o que depende de fora dele.
     fn momento_da_paleta(&self, cx: &App) -> Momento {
@@ -517,7 +483,6 @@ impl Janela {
         let vista = cx.new(|cx| {
             let mut vista = ListaDeEscolha::new(&tr!("Nome do arquivo…"), window, cx);
             vista.em_dialogo();
-            vista.rodape(rodape_das_teclas(tr!("abre")));
             vista
         });
         let alvo = vista.downgrade();
@@ -579,7 +544,6 @@ impl Janela {
                 let lidos = arquivos.borrow().clone();
                 grupos_com_achados(&filtro, &conversas, lidos.as_deref().map_or(&[], Vec::as_slice), busca)
             });
-            vista.rodape(rodape_das_teclas(tr!("faz")));
             vista
         });
         self._assinatura_dialogo = Some(cx.subscribe_in(&vista, window, |this, _, evento: &EventoEscolha, window, cx| {
@@ -595,7 +559,7 @@ impl Janela {
         let no_dialogo = vista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
             moldura(dialogo, largura::G, window)
-                .title(topo(cabecalho(tr!("Paleta de comandos"), Some(tr!("Tudo o que o Vitral faz, com o atalho de cada coisa").to_string()))))
+                .title(topo(cabecalho(tr!("Paleta de comandos"), None)))
                 .child(no_dialogo.clone())
                 .on_ok(|_, _, _| false)
         });
@@ -788,7 +752,7 @@ mod testes {
         assert_eq!(acha(&todas, "Arranjo: Vitral").motivo.as_deref(), Some("É o arranjo em uso"));
         // Salvar e andar pelos arranjos vêm da tabela de atalhos.
         acha(&todas, "Salvar o arranjo de painéis atual…");
-        acha(&todas, "Arranjo de painéis seguinte (dá a volta)");
+        acha(&todas, "Arranjo de painéis seguinte");
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub struct Entrada {
     pub opcoes: Vec<(String, String)>,
     /// O conteúdo do `queda.log`, se existe.
     pub quedas: Option<String>,
+    /// Como foram as últimas falas por voz (`voz::registro`: o aparelho e os níveis, sem o texto).
+    pub voz: Option<String>,
     /// A pasta pessoal, que sai dos caminhos.
     pub casa: Option<PathBuf>,
 }
@@ -178,6 +180,9 @@ pub fn texto(e: &Entrada) -> String {
             t.push_str(&format!("  {nome}: {}\n", cobrir(valor, casa)));
         }
     }
+    if let Some(voz) = e.voz.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        t.push_str(&format!("\nÚltimas falas por voz:\n{}\n", cobrir(voz, casa)));
+    }
     match e.quedas.as_deref().map(|q| fim_do_log(q, LINHAS_DO_LOG)).filter(|q| !q.is_empty()) {
         Some(fim) => t.push_str(&format!("\nFim do registro de quedas (queda.log):\n{}\n", cobrir(&fim, casa))),
         None => t.push_str("\nRegistro de quedas: vazio\n"),
@@ -287,9 +292,11 @@ mod testes {
             chats: 42,
             opcoes: vec![("Memória da equipe".into(), "ligada".into()), ("Pasta de trabalho".into(), "/home/victor/eita".into())],
             quedas: Some("== 2026-11-20 10:00:00 · versão 0.9.5 · thread main\nfalhou com token=abc123\nem /home/victor/eita/vitral/src/x.rs:10\n".into()),
+            voz: Some("17/12/2026 10:00 · 0.15.10 · Microfone (USB) (48000 Hz, 2 canais, F32) · 4.0 s, pico -12 dB, voz -30 dB: 40 letras\n".into()),
             casa: Some("/home/victor".into()),
         };
         let t = texto(&entrada);
+        assert!(t.contains("Últimas falas por voz:\n17/12/2026 10:00"), "{t}");
         for tem in [
             "Vitral: 0.9.6 · estável · a1b2c3d",
             "Sistema: Fedora Linux 44",

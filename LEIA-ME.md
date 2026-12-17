@@ -1172,10 +1172,9 @@ Modelo novo aparece quando o Claude Code se atualiza, sem versão nova do Vitral
 (nenhum Claude Code, ou o `claude` de mentira da bancada), vale a lista fixa `VERSOES_DE_MODELO`,
 que é só a reserva. Uma versão que a conversa tinha escolhido e que o Claude Code deixou de
 oferecer continua à vista, como "escolhido antes". Num Claude Code anterior ao 2.1.280 (`VERSAO_MODELOS_EXATOS`), as versões
-exatas não aparecem e uma linha diz por quê. Fora da caixa estreita, os popovers de esforço
-e de modelo terminam num rodapé com as teclas que aceitam, no desenho de tecla da paleta: **← →**
-nível, **Espaço** Ultrathink, **U** Ultracode, **Enter** fecha; no de modelo, **↑ ↓** escolher,
-**Enter** usa. Com a caixa média, as setas e o "Claude " do modelo saem, e a conta fica só com o
+exatas não aparecem e uma linha diz por quê. Nenhum menu nem lista com busca termina num rodapé de
+teclas (saíram em 17/12/2026, por regra do dono), mas elas valem: no esforço, **← →** muda o nível,
+**U** liga o Ultracode e **Enter** fecha; nas listas, **↑ ↓** e **Enter**. Com a caixa média, as setas e o "Claude " do modelo saem, e a conta fica só com o
 ícone. Com a caixa estreita, os chips ficam só com o ícone (o nome vai na dica), e o anexar e a
 conta vão para o **…**. Nenhum texto é cortado no meio: o que não cabe some inteiro, a conta
 primeiro. Anexar outra conversa como contexto e mencionar arquivo da pasta pelo clipe
@@ -1374,7 +1373,8 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   também de onde sai o plano da conversa trazida do Claude Code. A chamada sem o texto (as
   conversas de antes disto, o plano recusado de uma conversa trazida) segue como linha da
   trilha, "Propôs um plano". No modo foco, que tira as ferramentas, o cartão também sai.
-- **Pedidos de permissão** num cartão de moldura dupla (`cartao_de_pedido`, em
+- **Pedidos de permissão**, que ficam entre a conversa e a caixa: quando falta altura, quem encolhe
+  e rola é a caixa do código, e os botões continuam à vista. Num cartão de moldura dupla (`cartao_de_pedido`, em
   `src/ui/mensagens.rs`; `moldura_dupla`, em `src/ui/componentes/controles.rs`): por fora, a
   moldura de canto 20; dentro, com 4 de folga, o cartão opaco. No pedido aberto que espera você, a
   moldura de fora é metal (o aro de 4 px); no perigoso, vermelha; no recolhido, preta. O cabeçalho
@@ -1753,7 +1753,9 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
 
 - **Cor.** Um quase preto frio, em degraus (a base, a conversa, o que é elevado), e um destaque
   só, azul cheio (`#2B63FF`): os links, o texto do que roda e, bem leve, a ficha do escolhido. O
-  "+" e o enviar são teclas de metal, não azul chapado. Seleção, hover e anel de foco são neutros.
+  "+" e o enviar são teclas de metal, não azul chapado. Seleção, hover e foco são neutros, e o
+  foco de um campo é só a borda dele mais clara (`foco_num_fio`: a faixa de 3 px em volta que o kit
+  pinta de fábrica está desligada).
   Os ícones dos chips da caixa (modo, esforço) são neutros; a cor fica para o que pede cuidado (o
   "Sem perguntar").
 - **Metal líquido: a chapa e as duas camadas.** Atrás de tudo há uma chapa de metal líquido. A
@@ -1898,11 +1900,10 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
 - **Letra, em duas vozes.** Inter no texto. A segunda voz é a JetBrains Mono miúda, de aparelho de
   medição: no código, nas teclas, na `etiqueta()` (mono 11/14, dos fatos e
   medidas; o componente `Etiqueta`, uma pílula de fio com ícone, tom, `baixa` e `fundo`, mora ao
-  lado do `Selo`) e nos rótulos de seção, que saem em mono 11 apagado, em caixa alta e com um
-  tracinho de 8 por 1 na frente ("PASTAS", "CHATS"). A caixa alta é só do
-  desenho (`etiqueta_de_secao`, `CabecalhoDeSecao`, o título do `GrupoDeOpcoes` e o rótulo de grupo
-  da lista com busca do kit); o dado continua "Pastas", "Hoje". Fica em 11: o GPUI não tem
-  espaçamento entre letras e 10 em caixa alta aperta. Todo número pequeno (`metadado`, `micro`,
+  lado do `Selo`). Os rótulos de seção são Inter 12 no tênue ("Pastas", "Hoje") em todo lugar
+  (`rotulo_secao`: `etiqueta_de_secao`, `CabecalhoDeSecao` e o rótulo de grupo da lista com busca do
+  kit): até 17/12/2026 eles eram mono em caixa alta com um tracinho, e só a paleta, o sino e as
+  contas ainda falavam assim depois do redesenho. Todo número pequeno (`metadado`, `micro`,
   `numero`) usa dígitos de largura igual (`tabular`, o `tnum` da Inter), e o tempo que corre não
   faz a coluna andar. O título da tela vazia tem um tamanho próprio, `titulo_heroi` (28/34).
 - **Teclas.** Um desenho só em todo o app (`desenho_de_teclas`, em `vendor/gpui-component/src/kbd.rs`,
@@ -2358,7 +2359,8 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   Os botões de janela seguem o layout do GNOME (no Fedora, só o ×).
 - **Lista**, direto na base da janela (sem cartão próprio): a lista corrida de **O que fica à
   vista** (o que espera você, o que roda, as fixadas e todos os outros, uma linha por chat). A busca
-  (Ctrl+K; acha no título, no texto das mensagens e no nome da pasta, também nas conversas
+  (Ctrl+K; acha no título, no texto das mensagens e no nome da pasta, e o resultado que casou só
+  numa mensagem já abre nela, com o termo marcado; também nas conversas
   arquivadas) e o **+** ficam no pé da lista. Um ponto âmbar em Conversas avisa, de dentro de
   Arquivos, que algo espera você. Tudo na lista começa a 16 px da borda da peça (o balão, a lupa da
   busca e o primeiro ícone do rodapé). A busca diz só "Buscar"; o que ela acha e o Ctrl+K ficam na
@@ -3266,6 +3268,34 @@ na leitura; não há copiar da página nem arrastar; nada disto foi testado no W
 que termina na página de erro do próprio navegador, ou que recria a página de antes no mesmo
 endereço (o Helium aborta as primeiras enquanto sobe), conta como página que não abriu.
 
+## Mensagem por voz
+
+O microfone da caixa grava, mostra a transcrição crescendo e põe o texto na mensagem. Tudo roda no
+computador: o `sherpa-onnx` com o Parakeet (670 MB, baixado na primeira fala). A captura mora em
+`src/voz.rs`, o modelo e a transcrição em `src/transcricao.rs` e a tela em `src/ui/voz.rs`.
+
+Para funcionar também em computador que não é o do dono (17/12/2026, "em outro computador o negócio
+de voz não pegou direito"; não se sabe qual foi a causa lá, estes são os defeitos achados no código):
+
+- **O download não recomeça.** Os 670 MB continuam de onde pararam (`Rede::retomar`, com `Range`),
+  com até 6 tentativas sem progresso, e cancelar e clicar de novo volta ao mesmo download: antes
+  eram dois gravando no mesmo arquivo.
+- **Aviso não é erro.** O WASAPI avisa quando o aparelho troca ou quando perde um pedaço; isso era
+  mostrado em inglês como se o microfone tivesse parado. Os erros de verdade vêm em português, e o
+  acesso negado do Windows diz onde liberar.
+- **O canal que tem voz.** Com vários canais (o conjunto de microfones de um notebook), vale o de
+  mais energia. A média deles baixava a voz, ou a anulava.
+- **Todo formato de amostra** que o `cpal` entrega é lido, e o microfone abre no fundo, com prazo de
+  12 s, sem travar a janela.
+- **Sem som.** Se nada chega em 2,5 s, a tela diz na hora, em vez de só no fim.
+- **Escolher o microfone** em Configurações > Chats > Voz, fora do Linux (nele, quem escolhe é o
+  sistema). O escolhido que sumiu cai no do sistema.
+- **Computador lento.** Se transcrever passa de 45% do tempo da fala (`RITMO_LENTO`), o texto só
+  aparece a cada frase fechada; as threads vão de 1 a 4, conforme o processador.
+- **O que aconteceu fica registrado.** As últimas 8 falas (aparelho, formato, volume, tempo, erro;
+  nunca o texto) ficam em `voz/registro.txt`, nos dados, e entram no **Diagnóstico** que se copia em
+  Configurações > Atualizações.
+
 ## Línguas
 
 Português, inglês e espanhol (26/11/2026; dono: "faz várias línguas pra escolher"). A escolha fica
@@ -4047,7 +4077,7 @@ a no máximo 60 quadros por segundo (`src/popover.rs`, `entrada_flutuante`, e
 animam a no máximo 60 quadros por segundo (`src/notification.rs`); o compasso dos spinners diz se
 está batendo, para o ponto de "rodando" respirar de carona (`src/spinner.rs`, `compasso_recente`); a
 lista com busca tem o rótulo de grupo de 24 com um símbolo antes e a linha sem margem vertical
-(`src/command`, `label_prefix`), em mono 11 caixa alta com o tracinho (`heading_row`); a
+(`src/command`, `label_prefix`), em 12 no tênue (`heading_row`); a
 retícula (`trama`, `fio_de_pontos`, `fio_de_pontos_em_pe`, `lado_da_trama`) e a `cantoneira`
 moram em `src/styled.rs`; o desenho único de tecla é o `desenho_de_teclas` de `src/kbd.rs`, que a
 dica também usa; e a margem do lado do campo de texto cresce com o zoom (`com_zoom`

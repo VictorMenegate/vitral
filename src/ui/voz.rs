@@ -9,6 +9,11 @@
 //! por vez na janela.
 //!
 //! Na primeira vez o modelo de voz é baixado (670 MB), com o progresso no lugar do relógio.
+//!
+//! Noutro computador (dono, 17/12/2026: "em outro computador o negócio de voz não pegou direito"):
+//! o microfone abre fora da janela; a falha passageira do aparelho não vira erro; sem som nenhum,
+//! a cápsula diz em 2,5 s; o microfone que cai conclui a fala; e cada fala deixa uma linha no
+//! registro (`voz::registrar`), que vai no Copiar diagnóstico.
 
 use std::sync::{
     Arc,
@@ -27,7 +32,7 @@ use super::{
 use crate::{
     tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, r, raio},
     transcricao,
-    voz::{Microfone, Som},
+    voz::{self, Gravado, Microfone, Som},
 };
 
 /// A voz em curso na janela, e para qual painel.
@@ -39,8 +44,10 @@ pub(super) struct VozAtiva {
 }
 
 enum Etapa {
-    /// O modelo de voz descendo: os bytes já no disco.
-    Baixando { feito: Arc<AtomicU64> },
+    /// O modelo de voz descendo (o download é um só no app: `transcricao::Download`).
+    Baixando { download: Arc<transcricao::Download> },
+    /// O microfone abrindo, fora da thread da janela: um fone Bluetooth leva uns segundos.
+    Abrindo,
     /// O microfone aberto, com a transcrição acompanhando e escrevendo na caixa.
     Ouvindo { microfone: Microfone, desde: Instant, ao_vivo: transcricao::AoVivo, ditado: Ditado },
     /// O fim da fala virando texto.
@@ -55,6 +62,15 @@ const DEMORA_DO_FECHO: Duration = Duration::from_millis(700);
 const ENTRE_ESCRITAS: Duration = Duration::from_millis(150);
 /// Menos que isto não é fala: foi um clique duplo no botão.
 const FALA_MINIMA: f32 = 0.4;
+/// Ouvindo há tanto tempo sem chegar som nenhum, a cápsula diz que o microfone está mudo, sem
+/// esperar a pessoa falar tudo e concluir.
+const SEM_SOM: Duration = Duration::from_millis(2500);
+
+/// Um número novo para cada etapa: o que uma tarefa de fundo de outra fala traz não vale nesta.
+fn proxima_geracao() -> u64 {
+    static PROXIMA: AtomicU64 = AtomicU64::new(1);
+    PROXIMA.fetch_add(1, Ordering::Relaxed)
+}
 
 impl Janela {
     /// O microfone está ouvindo para o painel `painel` (o botão da caixa vira o parar).
@@ -66,60 +82,81 @@ impl Janela {
     /// já ouvindo, para e manda transcrever.
     pub(super) fn alternar_voz(&mut self, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
         match self.voz.take() {
-            Some(VozAtiva { painel: do_painel, etapa: Etapa::Ouvindo { microfone, ao_vivo, mut ditado, .. }, geracao }) => {
+            Some(VozAtiva { painel: do_painel, etapa: Etapa::Ouvindo { microfone, ao_vivo, mut ditado, .. }, .. }) => {
                 let nome = microfone.nome().map(str::to_string);
+                let som = microfone.som();
                 let gravado = microfone.fechar();
-                let vale = gravado.segundos() >= FALA_MINIMA && !gravado.mudo() && gravado.tem_voz();
-                if !vale {
+                let curta = gravado.segundos() < FALA_MINIMA;
+                let vale = !curta && !gravado.mudo() && gravado.tem_voz();
+                if vale {
+                    let geracao = proxima_geracao();
+                    let como_foi = linha_do_registro(&gravado, &som, nome.as_deref());
+                    self.voz = Some(VozAtiva { painel: do_painel, etapa: Etapa::Transcrevendo { desde: Instant::now(), ditado }, geracao });
+                    self.transcrever_fala(do_painel, geracao, gravado, como_foi, ao_vivo, window, cx);
+                } else {
                     // Nada a transcrever: a caixa volta ao que era.
                     self.ditar(do_painel, &mut ditado, "", false, window, cx);
-                }
-                if gravado.segundos() >= FALA_MINIMA && gravado.mudo() {
-                    // A entrada não entregou som: dizer qual é, em vez de transcrever o silêncio.
-                    let frase = match nome {
-                        Some(nome) => tr!("O microfone \"{nome}\" não captou som. Troque a entrada de áudio do sistema e fale de novo.", nome = nome),
-                        None => tr!("O microfone não captou som. Confira a entrada de áudio do sistema e fale de novo."),
-                    };
-                    window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
-                } else if gravado.segundos() >= FALA_MINIMA && !gravado.tem_voz() {
-                    // Veio som, mas não voz: o zumbido de um microfone que não está captando.
-                    let frase = match nome {
-                        Some(nome) => tr!("O microfone \"{nome}\" só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema.", nome = nome),
-                        None => tr!("O microfone só mandou ruído, sem voz. Confira se ele está ligado ou troque a entrada de áudio do sistema."),
-                    };
-                    window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
-                } else if gravado.segundos() >= FALA_MINIMA {
-                    self.voz = Some(VozAtiva { painel: do_painel, etapa: Etapa::Transcrevendo { desde: Instant::now(), ditado }, geracao: geracao + 1 });
-                    self.transcrever_fala(do_painel, geracao + 1, gravado, ao_vivo, window, cx);
+                    if !curta {
+                        // Sem som, ou só o zumbido de um microfone que não está captando: dizer
+                        // qual é, em vez de transcrever o silêncio.
+                        let mudo = gravado.mudo();
+                        voz::registrar(&format!("{}: {}", linha_do_registro(&gravado, &som, nome.as_deref()), if mudo { "sem som" } else { "só ruído" }));
+                        let frase = match (mudo, nome) {
+                            (true, Some(nome)) => tr!("O microfone “{nome}” não captou som. {o_que_fazer}", nome = nome, o_que_fazer = trocar_de_microfone()),
+                            (true, None) => tr!("O microfone não captou som. {o_que_fazer}", o_que_fazer = trocar_de_microfone()),
+                            (false, Some(nome)) => tr!("O microfone “{nome}” só mandou ruído. {o_que_fazer}", nome = nome, o_que_fazer = trocar_de_microfone()),
+                            (false, None) => tr!("O microfone só mandou ruído. {o_que_fazer}", o_que_fazer = trocar_de_microfone()),
+                        };
+                        window.push_notification(aviso(Tom::Erro, frase).chave("voz"), cx);
+                    }
                 }
             }
-            // Baixando ou transcrevendo: o botão espera.
+            // Baixando, abrindo ou transcrevendo: o botão espera.
             Some(ocupada) => self.voz = Some(ocupada),
-            None if transcricao::modelo_pronto() => self.abrir_microfone(painel, 0, window, cx),
+            None if transcricao::modelo_pronto() => self.abrir_microfone(painel, window, cx),
             None => self.baixar_modelo_de_voz(painel, window, cx),
         }
         cx.notify();
     }
 
-    fn abrir_microfone(&mut self, painel: u64, geracao: u64, window: &mut Window, cx: &mut Context<Self>) {
-        match Microfone::abrir() {
-            Ok(microfone) => {
-                let ao_vivo = transcricao::AoVivo::comecar(microfone.som());
-                let ditado = Ditado::novo(&self.texto_da_caixa(painel, cx));
-                self.voz = Some(VozAtiva { painel, etapa: Etapa::Ouvindo { microfone, desde: Instant::now(), ao_vivo, ditado }, geracao });
-                // Enquanto esta fala durar, o que já foi entendido vai para a caixa.
-                cx.spawn_in(window, async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(ENTRE_ESCRITAS).await;
-                        if !this.update_in(cx, |this, window, cx| this.acompanhar_fala(painel, geracao, window, cx)).unwrap_or(false) {
-                            break;
-                        }
+    /// Abre a entrada no fundo e, pronta, começa a ouvir.
+    fn abrir_microfone(&mut self, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let geracao = proxima_geracao();
+        self.voz = Some(VozAtiva { painel, etapa: Etapa::Abrindo, geracao });
+        let escolhido = self.motor.as_ref().map(|m| m.read(cx).config.microfone.clone()).unwrap_or_default();
+        cx.spawn_in(window, async move |this, cx| {
+            let aberto = cx.background_executor().spawn(async move { Microfone::abrir(&escolhido) }).await;
+            let ouvindo = this.update_in(cx, |this, window, cx| {
+                // O Esc enquanto abria: o microfone que chegou se fecha sozinho.
+                if !this.voz.as_ref().is_some_and(|v| v.geracao == geracao) {
+                    return false;
+                }
+                cx.notify();
+                match aberto {
+                    Ok(microfone) => {
+                        let ao_vivo = transcricao::AoVivo::comecar(microfone.som());
+                        let ditado = Ditado::novo(&this.texto_da_caixa(painel, cx));
+                        this.voz = Some(VozAtiva { painel, etapa: Etapa::Ouvindo { microfone, desde: Instant::now(), ao_vivo, ditado }, geracao });
+                        true
                     }
-                })
-                .detach();
+                    Err(erro) => {
+                        this.voz = None;
+                        voz::registrar(&format!("{}: não abriu ({erro})", quando()));
+                        window.push_notification(aviso(Tom::Erro, erro).chave("voz"), cx);
+                        false
+                    }
+                }
+            });
+            // Enquanto esta fala durar, o que já foi entendido vai para a caixa.
+            while ouvindo.is_ok() && *ouvindo.as_ref().unwrap_or(&false) {
+                cx.background_executor().timer(ENTRE_ESCRITAS).await;
+                if !this.update_in(cx, |this, window, cx| this.acompanhar_fala(painel, geracao, window, cx)).unwrap_or(false) {
+                    break;
+                }
             }
-            Err(erro) => window.push_notification(aviso(Tom::Erro, erro).chave("voz"), cx),
-        }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// O que está escrito na caixa do painel.
@@ -153,25 +190,44 @@ impl Janela {
             let fala = ao_vivo.texto().lock().unwrap_or_else(|e| e.into_inner()).clone();
             self.ditar(painel, ditado, &fala, false, window, cx);
         }
+        // O microfone caiu no meio (saiu da tomada), ou a fala chegou ao máximo: conclui com o que
+        // já foi dito, em vez de seguir "ouvindo" nada.
+        let parou = match &voz.etapa {
+            Etapa::Ouvindo { microfone, desde, .. } if segue => match microfone.som().erro() {
+                Some(erro) => Some(aviso(Tom::Erro, erro)),
+                None if desde.elapsed() >= voz::TETO_DA_FALA => Some(aviso(Tom::Info, tr!("Parei de ouvir: uma fala vai até dez minutos."))),
+                None => None,
+            },
+            _ => None,
+        };
         let segue = segue && matches!(voz.etapa, Etapa::Ouvindo { .. });
         self.voz = Some(voz);
+        if let Some(aviso) = parou {
+            self.alternar_voz(painel, window, cx);
+            window.push_notification(aviso.chave("voz-parou"), cx);
+            return false;
+        }
         segue
     }
 
-    /// A primeira fala: baixa o modelo no fundo e, pronto, abre o microfone.
+    /// A primeira fala: baixa o modelo no fundo e, pronto, abre o microfone. Se já há um download
+    /// em curso (a pessoa tinha cancelado), volta a ele.
     fn baixar_modelo_de_voz(&mut self, painel: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let feito = Arc::new(AtomicU64::new(0));
-        self.voz = Some(VozAtiva { painel, etapa: Etapa::Baixando { feito: feito.clone() }, geracao: 1 });
+        let (geracao, download) = (proxima_geracao(), transcricao::Download::do_modelo());
+        self.voz = Some(VozAtiva { painel, etapa: Etapa::Baixando { download: download.clone() }, geracao });
         cx.spawn_in(window, async move |this, cx| {
-            let baixado = cx.background_executor().spawn(async move { transcricao::baixar_modelo(&mut |bytes| feito.store(bytes, Ordering::Relaxed)) }).await;
+            let baixado = cx.background_executor().spawn(async move { download.esperar() }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.voz.as_ref().is_some_and(|v| v.geracao == 1 && matches!(v.etapa, Etapa::Baixando { .. })) {
+                if !this.voz.as_ref().is_some_and(|v| v.geracao == geracao) {
                     return;
                 }
                 this.voz = None;
                 match baixado {
-                    Ok(()) => this.abrir_microfone(painel, 2, window, cx),
-                    Err(erro) => window.push_notification(aviso(Tom::Erro, erro).chave("voz"), cx),
+                    Ok(()) => this.abrir_microfone(painel, window, cx),
+                    Err(erro) => {
+                        voz::registrar(&format!("{}: {erro}", quando()));
+                        window.push_notification(aviso(Tom::Erro, erro).chave("voz"), cx)
+                    }
                 }
                 cx.notify();
             });
@@ -185,14 +241,27 @@ impl Janela {
         &mut self,
         painel: u64,
         geracao: u64,
-        gravado: crate::voz::Gravado,
+        gravado: Gravado,
+        como_foi: String,
         ao_vivo: transcricao::AoVivo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
             // O que a transcrição ao vivo já confirmou fica; só o fim da fala é transcrito agora.
-            let texto = cx.background_executor().spawn(async move { ao_vivo.terminar(&gravado) }).await;
+            let texto = cx
+                .background_executor()
+                .spawn(async move {
+                    let comeco = Instant::now();
+                    let texto = ao_vivo.terminar(&gravado);
+                    let fim = match &texto {
+                        Ok(texto) => format!("{} letras", texto.chars().count()),
+                        Err(erro) => erro.clone(),
+                    };
+                    voz::registrar(&format!("{como_foi}: {fim}, fechou em {:.1} s, ritmo {:.2}", comeco.elapsed().as_secs_f32(), transcricao::ritmo()));
+                    texto
+                })
+                .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // O Esc no meio largou esta fala.
                 if !this.voz.as_ref().is_some_and(|v| v.geracao == geracao) {
@@ -243,9 +312,11 @@ impl Janela {
         let (som, desde, baixando, entrada) = match &voz.etapa {
             Etapa::Ouvindo { microfone, desde, .. } => (microfone.som(), *desde, None, microfone.nome().map(SharedString::new)),
             Etapa::Transcrevendo { desde, .. } => (Arc::new(Som::default()), *desde, None, None),
-            Etapa::Baixando { feito } => (Arc::new(Som::default()), Instant::now(), Some(feito.clone()), None),
+            Etapa::Abrindo => (Arc::new(Som::default()), Instant::now(), None, None),
+            Etapa::Baixando { download } => (Arc::new(Som::default()), Instant::now(), Some(download.clone()), None),
         };
         let ouvindo = matches!(voz.etapa, Etapa::Ouvindo { .. });
+        let abrindo = matches!(voz.etapa, Etapa::Abrindo);
         let geracao = voz.geracao;
         let janela = cx.entity().downgrade();
         Some(
@@ -256,19 +327,21 @@ impl Janela {
                     let passou = desde.elapsed();
                     // Depois do Concluir o texto já está na caixa: a esfera some na hora, e o
                     // aviso de que o fim da fala ainda está virando texto só aparece se demorar.
-                    let fechando = !ouvindo && baixando.is_none();
+                    let fechando = !ouvindo && !abrindo && baixando.is_none();
                     if fechando && passou < DEMORA_DO_FECHO {
                         return div().into_any_element();
                     }
                     let relogio = format!("{}:{:02}", passou.as_secs() / 60, passou.as_secs() % 60);
-                    let (rotulo, numero): (SharedString, String) = match (&baixando, som.erro()) {
-                        (Some(feito), _) => {
-                            let por_cento = feito.load(Ordering::Relaxed) * 100 / transcricao::tamanho_do_modelo().max(1);
-                            (tr!("Baixando o modelo de voz (670 MB)"), format!("{por_cento}%"))
+                    let mudo = ouvindo && passou > SEM_SOM && !som.ouviu();
+                    let (rotulo, numero): (SharedString, Option<String>) = match &baixando {
+                        Some(download) => {
+                            let por_cento = download.feito() * 100 / transcricao::tamanho_do_modelo().max(1);
+                            (tr!("Baixando a voz (670 MB)"), Some(format!("{por_cento}%")))
                         }
-                        (None, Some(erro)) => (erro.into(), relogio),
-                        (None, None) if ouvindo => (tr!("Ouvindo"), relogio),
-                        (None, None) => (tr!("Transcrevendo"), relogio),
+                        None if abrindo => (tr!("Abrindo o microfone…"), None),
+                        None if mudo => (tr!("Sem som"), Some(relogio)),
+                        None if ouvindo => (tr!("Ouvindo"), Some(relogio)),
+                        None => (tr!("Transcrevendo"), Some(relogio)),
                     };
                     // O ponto vermelho de "gravando", que pulsa devagar.
                     let pulso = 0.55 + 0.45 * (passou.as_secs_f32() * 3.2).sin();
@@ -306,8 +379,8 @@ impl Janela {
                                 .occlude()
                                 .text_size(r(12.5))
                                 .children(ouvindo.then(|| div().flex_none().size(r(8.)).rounded(raio::de(8.)).bg(Cores::vermelho()).opacity(pulso)))
-                                .child(div().min_w_0().truncate().text_color(Cores::texto()).child(rotulo))
-                                .child(div().flex_none().pr(esp::E8).font_family(FONTE_MONO).tabular().text_color(Cores::tenue()).child(numero))
+                                .child(div().min_w_0().truncate().text_color(if mudo { Cores::espera() } else { Cores::texto() }).child(rotulo))
+                                .children(numero.map(|n| div().flex_none().pr(esp::E8).font_family(FONTE_MONO).tabular().text_color(Cores::tenue()).child(n)))
                                 .children(concluir)
                                 .child(cancelar),
                         )
@@ -320,6 +393,33 @@ impl Janela {
             .into_any_element(),
         )
     }
+}
+
+/// O que fazer com um microfone que não capta, pelo lugar onde ele se escolhe.
+fn trocar_de_microfone() -> SharedString {
+    if voz::ESCOLHE_A_ENTRADA { tr!("Escolha outro em Configurações > Chats > Voz.") } else { tr!("Troque a entrada de áudio do sistema e fale de novo.") }
+}
+
+fn quando() -> String {
+    format!("{} · {}", chrono::Local::now().format("%d/%m/%Y %H:%M"), crate::atualizacao::VERSAO)
+}
+
+/// Como foi a fala, para o registro (`voz::registrar`): o aparelho e os níveis, nunca o texto.
+fn linha_do_registro(gravado: &Gravado, som: &Som, nome: Option<&str>) -> String {
+    let extra = match (som.avisos(), som.trocou()) {
+        (0, _) => String::new(),
+        (n, true) => format!(", {n} avisos (a entrada mudou no meio)"),
+        (n, false) => format!(", {n} avisos"),
+    };
+    format!(
+        "{} · {} ({}) · {:.1} s, pico {:.0} dB, voz {:.0} dB{extra}",
+        quando(),
+        nome.unwrap_or("sem nome"),
+        som.formato(),
+        gravado.segundos(),
+        gravado.pico_db(),
+        gravado.nivel_da_voz_db()
+    )
 }
 
 /// O que a fala escreve na caixa enquanto é dita: a caixa mostra o que já estava nela (`base`) e,

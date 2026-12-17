@@ -10,19 +10,20 @@
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc,
 };
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 
 /// Quantas faixas do espectro o círculo recebe.
 pub const BANDAS: usize = 48;
 /// O tamanho da janela da transformada (potência de 2). A 48 kHz são 21 ms.
 const JANELA: usize = 1024;
 /// O teto do que se guarda de uma fala: dez minutos, na taxa do aparelho.
-const TETO_DA_FALA: Duration = Duration::from_secs(600);
+pub const TETO_DA_FALA: Duration = Duration::from_secs(600);
 /// De onde a onde vão as faixas: abaixo é ronco de ventoinha e zumbido da rede elétrica (60 e
 /// 120 Hz, que enchiam as barras sozinhos no fone Bluetooth do dono em 27/11/2026), acima a voz
 /// quase não tem nada.
@@ -47,12 +48,31 @@ pub struct Som {
     volume: AtomicU32,
     amostras: Mutex<Vec<f32>>,
     taxa: AtomicU32,
+    /// O microfone parou de vez no meio da fala: a frase para a pessoa ler.
     erro: Mutex<Option<String>>,
+    /// Quantos avisos o aparelho deu sem parar de gravar (uma falha de buffer, por exemplo).
+    avisos: AtomicU32,
+    /// O sistema trocou a entrada no meio da fala (um fone conectou), e a gravação seguiu na nova.
+    trocou: AtomicBool,
+    /// Já chegou algum som (acima do silêncio digital).
+    ouviu: AtomicBool,
+    /// Como o aparelho grava ("48000 Hz, 2 canais, F32"), para o diagnóstico.
+    formato: Mutex<String>,
 }
 
 impl Default for Som {
     fn default() -> Self {
-        Som { bandas: Mutex::new([0.; BANDAS]), volume: AtomicU32::new(0), amostras: Mutex::default(), taxa: AtomicU32::new(0), erro: Mutex::default() }
+        Som {
+            bandas: Mutex::new([0.; BANDAS]),
+            volume: AtomicU32::new(0),
+            amostras: Mutex::default(),
+            taxa: AtomicU32::new(0),
+            erro: Mutex::default(),
+            avisos: AtomicU32::new(0),
+            trocou: AtomicBool::new(false),
+            ouviu: AtomicBool::new(false),
+            formato: Mutex::default(),
+        }
     }
 }
 
@@ -90,9 +110,69 @@ impl Som {
         self.amostras.lock().unwrap().extend_from_slice(amostras);
     }
 
-    /// O erro que o aparelho deu no meio da fala, se deu (o microfone saiu da tomada).
+    /// O erro que parou a gravação no meio da fala, se houve (o microfone saiu da tomada).
     pub fn erro(&self) -> Option<String> {
         self.erro.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Quantas falhas passageiras o aparelho avisou, sem parar.
+    pub fn avisos(&self) -> u32 {
+        self.avisos.load(Ordering::Relaxed)
+    }
+
+    /// A entrada mudou no meio da fala.
+    pub fn trocou(&self) -> bool {
+        self.trocou.load(Ordering::Relaxed)
+    }
+
+    /// Já chegou algum som do aparelho (o que só manda zeros nunca passa daqui).
+    pub fn ouviu(&self) -> bool {
+        self.ouviu.load(Ordering::Relaxed)
+    }
+
+    /// Como o aparelho grava, para o diagnóstico.
+    pub fn formato(&self) -> String {
+        self.formato.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// O que o aparelho avisou no meio da gravação. A troca de aparelho, a falha de buffer e a
+    /// prioridade negada não param a captura (é o que o cpal diz de cada uma); a primeira versão
+    /// mostrava qualquer uma como "O microfone parou", em inglês, e a frase ficava até o fim da
+    /// fala com o microfone gravando (17/12/2026, a voz noutro computador do dono).
+    fn avisado(&self, erro: &cpal::Error) {
+        match erro.kind() {
+            ErrorKind::DeviceChanged => self.trocou.store(true, Ordering::Relaxed),
+            ErrorKind::Xrun | ErrorKind::RealtimeDenied => {}
+            _ => {
+                let mut guardado = self.erro.lock().unwrap_or_else(|e| e.into_inner());
+                if guardado.is_none() {
+                    *guardado = Some(frase_do_erro(erro));
+                }
+                return;
+            }
+        }
+        self.avisos.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// O erro do aparelho numa frase que diz o que fazer. O Windows nega o microfone a programas fora
+/// da loja por uma chave só dele, e o erro chega como "Acesso negado" (0x80070005).
+fn frase_do_erro(erro: &cpal::Error) -> String {
+    let texto = erro.to_string();
+    let negado = erro.kind() == ErrorKind::PermissionDenied || texto.contains("os error -2147024891") || texto.contains("0x80070005");
+    if negado {
+        return if cfg!(windows) {
+            "O Windows não deixa o Vitral usar o microfone. Abra Configurações, Privacidade e segurança, Microfone, e ligue “Permitir que aplicativos da área de trabalho acessem o microfone”.".into()
+        } else {
+            "O sistema não deixa o Vitral usar o microfone. Confira a permissão do microfone.".into()
+        };
+    }
+    match erro.kind() {
+        ErrorKind::DeviceBusy => "Outro programa está usando o microfone sozinho. Feche-o e tente de novo.".into(),
+        ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => "O microfone foi desligado ou trocado. Confira a entrada de áudio e tente de novo.".into(),
+        ErrorKind::HostUnavailable => "O serviço de áudio do sistema não está rodando.".into(),
+        ErrorKind::UnsupportedConfig => "Este microfone não aceitou gravar. Escolha outra entrada de áudio.".into(),
+        _ => format!("O microfone falhou: {texto}"),
     }
 }
 
@@ -105,12 +185,6 @@ pub struct Gravado {
 impl Gravado {
     pub fn segundos(&self) -> f32 {
         if self.taxa == 0 { 0. } else { self.amostras.len() as f32 / self.taxa as f32 }
-    }
-
-    /// O nível médio da fala inteira, em dB em relação ao fundo de escala.
-    pub fn eficaz_db(&self) -> f32 {
-        let n = self.amostras.len().max(1) as f32;
-        20. * (self.amostras.iter().map(|a| a * a).sum::<f32>() / n).sqrt().max(1e-9).log10()
     }
 
     /// O ponto mais alto da fala, em dB em relação ao fundo de escala.
@@ -162,17 +236,47 @@ pub const DB_DE_VOZ: f32 = -70.;
 /// transcrever (`transcricao::no_volume_de_fala`).
 pub const DB_DE_ENTRADA_MUDA: f32 = -70.;
 
-/// O nome da entrada de áudio padrão do sistema, para a pessoa saber qual microfone está ouvindo.
-/// No Linux o cpal só vê o "default" do ALSA: quem sabe o nome é o PipeWire (`wpctl`).
-pub fn nome_da_entrada() -> Option<String> {
+/// Uma entrada de áudio para escolher: o id (que fica nas Configurações) e o nome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntradaDeAudio {
+    pub id: String,
+    pub nome: String,
+}
+
+/// O microfone se escolhe no Vitral. No Linux não: o cpal vê os nomes do ALSA ("default",
+/// "pipewire", "hw:0,0"), que não dizem nada, e quem escolhe é o painel de som do sistema.
+pub const ESCOLHE_A_ENTRADA: bool = cfg!(not(target_os = "linux"));
+
+/// As entradas de áudio do sistema. Pergunta aos drivers: pode levar um instante.
+pub fn entradas() -> Vec<EntradaDeAudio> {
+    if !ESCOLHE_A_ENTRADA {
+        return Vec::new();
+    }
+    let Ok(aparelhos) = cpal::default_host().input_devices() else { return Vec::new() };
+    aparelhos.filter_map(|a| Some(EntradaDeAudio { id: a.id().ok()?.to_string(), nome: nome_do_aparelho(&a)? })).collect()
+}
+
+fn nome_do_aparelho(aparelho: &cpal::Device) -> Option<String> {
+    aparelho.description().ok().map(|d| d.name().to_string()).filter(|n| !n.is_empty())
+}
+
+/// A entrada `escolhida` (o id) ou, vazia ou desligada agora, a padrão do sistema.
+fn aparelho_de(escolhida: &str) -> Option<cpal::Device> {
+    let sistema = cpal::default_host();
+    let do_id = (!escolhida.is_empty()).then(|| escolhida.parse().ok().and_then(|id| sistema.device_by_id(&id))).flatten();
+    do_id.or_else(|| sistema.default_input_device())
+}
+
+/// O nome da entrada que vai ouvir, para a pessoa saber qual microfone é. No Linux o cpal só vê o
+/// "default" do ALSA: quem sabe o nome é o PipeWire (`wpctl`).
+fn nome_da_entrada(escolhida: &str) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
         if let Some(do_pipewire) = saida_do_wpctl().and_then(|texto| descricao_do_no(&texto)) {
             return Some(do_pipewire);
         }
     }
-    let aparelho = cpal::default_host().default_input_device()?;
-    aparelho.description().ok().map(|d| d.name().to_string()).filter(|n| !n.is_empty())
+    nome_do_aparelho(&aparelho_de(escolhida)?)
 }
 
 /// O que o `wpctl inspect` diz da entrada padrão, com um segundo de prazo.
@@ -203,6 +307,39 @@ fn descricao_do_no(texto: &str) -> Option<String> {
     (!valor.is_empty()).then(|| valor.to_string())
 }
 
+/// Quantas falas o registro guarda.
+const FALAS_NO_REGISTRO: usize = 8;
+
+fn arquivo_do_registro() -> Option<std::path::PathBuf> {
+    Some(crate::transcricao::pasta_do_modelo()?.parent()?.join("registro.txt"))
+}
+
+/// Anota como foi uma fala (o aparelho, os níveis, o tempo; nunca o texto): é o que diz, noutro
+/// computador, por que a voz não pegou. Vai no diagnóstico que a pessoa copia.
+pub fn registrar(linha: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let Some(arquivo) = arquivo_do_registro() else { return };
+    let antes = std::fs::read_to_string(&arquivo).unwrap_or_default();
+    if let Some(pasta) = arquivo.parent() {
+        let _ = std::fs::create_dir_all(pasta);
+    }
+    let _ = std::fs::write(&arquivo, com_mais_uma(&antes, linha));
+}
+
+fn com_mais_uma(antes: &str, linha: &str) -> String {
+    let mut linhas: Vec<&str> = antes.lines().collect();
+    linhas.push(linha);
+    let sobra = linhas.len().saturating_sub(FALAS_NO_REGISTRO);
+    linhas[sobra..].join("\n") + "\n"
+}
+
+/// As últimas falas anotadas, se há.
+pub fn registro() -> Option<String> {
+    std::fs::read_to_string(arquivo_do_registro()?).ok().filter(|t| !t.trim().is_empty())
+}
+
 /// O microfone aberto. Soltar (ou `fechar`) fecha a entrada.
 pub struct Microfone {
     parar: mpsc::Sender<()>,
@@ -212,16 +349,18 @@ pub struct Microfone {
 }
 
 impl Microfone {
-    /// Abre a entrada padrão do sistema. O erro é a frase para a pessoa ler.
-    pub fn abrir() -> Result<Self, String> {
+    /// Abre a entrada `escolhida` (vazia: a padrão do sistema). O erro é a frase para a pessoa
+    /// ler. Espera o aparelho (um fone Bluetooth leva uns segundos para virar microfone): chamar
+    /// fora da thread da janela.
+    pub fn abrir(escolhida: &str) -> Result<Self, String> {
         let som = Arc::new(Som::default());
         let (parar, parou) = mpsc::channel::<()>();
         let (pronto, abriu) = mpsc::channel::<Result<(), String>>();
-        let do_fio = som.clone();
+        let (do_fio, qual) = (som.clone(), escolhida.to_string());
         let fio = std::thread::Builder::new()
             .name("vitral-voz".into())
             .spawn(move || {
-                let fluxo = match abrir_fluxo(do_fio) {
+                let fluxo = match abrir_fluxo(do_fio, &qual) {
                     Ok(fluxo) => fluxo,
                     Err(erro) => {
                         let _ = pronto.send(Err(erro));
@@ -234,10 +373,10 @@ impl Microfone {
                 drop(fluxo);
             })
             .map_err(|e| format!("Não deu para abrir o microfone: {e}"))?;
-        match abriu.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Microfone { parar, som, fio: Some(fio), nome: nome_da_entrada() }),
+        match abriu.recv_timeout(Duration::from_secs(12)) {
+            Ok(Ok(())) => Ok(Microfone { parar, som, fio: Some(fio), nome: nome_da_entrada(escolhida) }),
             Ok(Err(erro)) => Err(erro),
-            Err(_) => Err("O microfone não respondeu.".into()),
+            Err(_) => Err("O microfone não respondeu. Se é um fone sem fio, confira se está conectado e tente de novo.".into()),
         }
     }
 
@@ -267,45 +406,88 @@ impl Drop for Microfone {
     }
 }
 
-fn abrir_fluxo(som: Arc<Som>) -> Result<cpal::Stream, String> {
-    let aparelho = cpal::default_host().default_input_device().ok_or("Nenhum microfone encontrado.")?;
-    let suportado = aparelho.default_input_config().map_err(|e| format!("O microfone não disse como grava: {e}"))?;
+fn abrir_fluxo(som: Arc<Som>, escolhida: &str) -> Result<cpal::Stream, String> {
+    let aparelho = aparelho_de(escolhida).ok_or("Nenhum microfone encontrado. Conecte um ou ligue o do computador nas configurações de som.")?;
+    let suportado = aparelho.default_input_config().map_err(|e| frase_do_erro(&e))?;
     let (formato, config) = (suportado.sample_format(), suportado.config());
-    let (canais, taxa) = (usize::from(config.channels).max(1), config.sample_rate);
-    som.taxa.store(taxa, Ordering::Relaxed);
-    let do_erro = som.clone();
-    let erro = move |e: cpal::Error| {
-        *do_erro.erro.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("O microfone parou: {e}"));
-    };
-    let mut ouvido = Ouvido::novo(som, taxa);
+    som.taxa.store(config.sample_rate, Ordering::Relaxed);
+    *som.formato.lock().unwrap_or_else(|e| e.into_inner()) = format!("{} Hz, {} canais, {formato:?}", config.sample_rate, config.channels);
+    // O que cada driver entrega: o Windows quase sempre F32, o ALSA direto na placa I16, I24 ou I32.
     let fluxo = match formato {
-        cpal::SampleFormat::F32 => aparelho.build_input_stream(config, move |dados: &[f32], _: &_| ouvido.receber(dados.iter().copied(), canais), erro, None),
-        cpal::SampleFormat::I16 => {
-            aparelho.build_input_stream(config, move |dados: &[i16], _: &_| ouvido.receber(dados.iter().map(|a| f32::from(*a) / 32768.), canais), erro, None)
-        }
-        cpal::SampleFormat::U16 => aparelho.build_input_stream(
-            config,
-            move |dados: &[u16], _: &_| ouvido.receber(dados.iter().map(|a| (f32::from(*a) - 32768.) / 32768.), canais),
-            erro,
-            None,
-        ),
-        cpal::SampleFormat::I32 => aparelho.build_input_stream(
-            config,
-            move |dados: &[i32], _: &_| ouvido.receber(dados.iter().map(|a| *a as f32 / 2_147_483_648.), canais),
-            erro,
-            None,
-        ),
+        SampleFormat::I8 => gravar_em::<i8>(&aparelho, config, som),
+        SampleFormat::I16 => gravar_em::<i16>(&aparelho, config, som),
+        SampleFormat::I24 => gravar_em::<cpal::I24>(&aparelho, config, som),
+        SampleFormat::I32 => gravar_em::<i32>(&aparelho, config, som),
+        SampleFormat::I64 => gravar_em::<i64>(&aparelho, config, som),
+        SampleFormat::U8 => gravar_em::<u8>(&aparelho, config, som),
+        SampleFormat::U16 => gravar_em::<u16>(&aparelho, config, som),
+        SampleFormat::U24 => gravar_em::<cpal::U24>(&aparelho, config, som),
+        SampleFormat::U32 => gravar_em::<u32>(&aparelho, config, som),
+        SampleFormat::F32 => gravar_em::<f32>(&aparelho, config, som),
+        SampleFormat::F64 => gravar_em::<f64>(&aparelho, config, som),
         outro => return Err(format!("O microfone grava num formato que o Vitral não lê ({outro:?}).")),
     }
-    .map_err(|e| format!("Não deu para abrir o microfone: {e}"))?;
-    fluxo.play().map_err(|e| format!("O microfone não começou a gravar: {e}"))?;
+    .map_err(|e| frase_do_erro(&e))?;
+    fluxo.play().map_err(|e| frase_do_erro(&e))?;
     Ok(fluxo)
+}
+
+fn gravar_em<T>(aparelho: &cpal::Device, config: cpal::StreamConfig, som: Arc<Som>) -> Result<cpal::Stream, cpal::Error>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let canais = usize::from(config.channels).max(1);
+    let mut ouvido = Ouvido::novo(som.clone(), config.sample_rate, canais);
+    aparelho.build_input_stream(
+        config,
+        move |dados: &[T], _: &_| ouvido.receber(dados.iter().map(|a| f32::from_sample_(*a))),
+        move |erro: cpal::Error| som.avisado(&erro),
+        None,
+    )
+}
+
+/// Qual canal do microfone vira a fala: o que tem mais som. Era a média de todos, e num notebook
+/// com dois microfones em fases opostas a média cancela a voz; numa placa em que só um canal
+/// grava, ela a corta pela metade a cada canal mudo. Começa pelo primeiro e só troca quando outro
+/// tem bem mais (o dobro da energia), para não ficar pulando entre dois iguais.
+struct Canais {
+    energia: Vec<f32>,
+    escolhido: usize,
+}
+
+impl Canais {
+    fn novo(canais: usize) -> Self {
+        Canais { energia: vec![0.; canais.max(1)], escolhido: 0 }
+    }
+
+    /// Um bloco de amostras intercaladas vira mono, pelo canal escolhido.
+    fn mono(&mut self, intercaladas: impl Iterator<Item = f32>) -> Vec<f32> {
+        let canais = self.energia.len();
+        let todas: Vec<f32> = intercaladas.collect();
+        if canais == 1 {
+            return todas;
+        }
+        let quadros = todas.len() / canais;
+        // A energia de antes pesa menos a cada bloco (some em uns dois segundos de fala).
+        let guarda = 0.5f32.powf(quadros as f32 / 24_000.);
+        for (c, energia) in self.energia.iter_mut().enumerate() {
+            let do_bloco: f32 = todas.iter().skip(c).step_by(canais).map(|a| a * a).sum();
+            *energia = *energia * guarda + do_bloco;
+        }
+        let (maior, energia) = self.energia.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.));
+        if energia > self.energia[self.escolhido] * 2. {
+            self.escolhido = maior;
+        }
+        todas.chunks_exact(canais).map(|quadro| quadro[self.escolhido]).collect()
+    }
 }
 
 /// O que roda dentro da chamada do aparelho: junta os canais, guarda a fala e mede.
 struct Ouvido {
     som: Arc<Som>,
     taxa: u32,
+    canais: Canais,
     teto: usize,
     /// As últimas `JANELA` amostras, em anel, e quantas chegaram desde a última medida.
     anel: Vec<f32>,
@@ -320,11 +502,15 @@ struct Ouvido {
 }
 
 impl Ouvido {
-    fn novo(som: Arc<Som>, taxa: u32) -> Self {
+    fn novo(som: Arc<Som>, taxa: u32, canais: usize) -> Self {
         let teto = (TETO_DA_FALA.as_secs() as usize) * taxa as usize;
+        // Lugar para um minuto de saída: crescer a lista copia tudo, e isto roda na chamada do
+        // aparelho, que não pode demorar.
+        som.amostras.lock().unwrap_or_else(|e| e.into_inner()).reserve(taxa as usize * 60);
         Ouvido {
             som,
             taxa,
+            canais: Canais::novo(canais),
             teto,
             anel: vec![0.; JANELA],
             cabeca: 0,
@@ -336,17 +522,8 @@ impl Ouvido {
         }
     }
 
-    fn receber(&mut self, intercaladas: impl Iterator<Item = f32>, canais: usize) {
-        let mut mono: Vec<f32> = Vec::new();
-        let (mut soma, mut n) = (0., 0);
-        for amostra in intercaladas {
-            soma += amostra;
-            n += 1;
-            if n == canais {
-                mono.push(soma / canais as f32);
-                (soma, n) = (0., 0);
-            }
-        }
+    fn receber(&mut self, intercaladas: impl Iterator<Item = f32>) {
+        let mono = self.canais.mono(intercaladas);
         if mono.is_empty() {
             return;
         }
@@ -377,6 +554,9 @@ impl Ouvido {
             *antes = if novo > *antes { novo } else { *antes * 0.88 + novo * 0.12 };
         }
         let eficaz = 20. * (em_ordem.iter().map(|a| a * a).sum::<f32>() / JANELA as f32).sqrt().max(1e-9).log10();
+        if eficaz > DB_DE_ENTRADA_MUDA {
+            self.som.ouviu.store(true, Ordering::Relaxed);
+        }
         self.cheio_do_volume = referencia(self.cheio_do_volume, eficaz);
         let volume = nivel_de(eficaz, self.cheio_do_volume);
         self.volume = if volume > self.volume { volume } else { self.volume * 0.85 + volume * 0.15 };
@@ -536,15 +716,17 @@ mod testes {
     #[test]
     fn o_ouvido_junta_os_canais_guarda_a_fala_e_mede() {
         let som = Arc::new(Som::default());
-        let mut ouvido = Ouvido::novo(som.clone(), 48_000);
+        let mut ouvido = Ouvido::novo(som.clone(), 48_000, 2);
         // Dois canais iguais: o mono é o próprio tom.
         let tom = seno(1000., 0.5, 48_000);
-        ouvido.receber(tom.iter().flat_map(|a| [*a, *a]), 2);
+        assert!(!som.ouviu());
+        ouvido.receber(tom.iter().flat_map(|a| [*a, *a]));
+        assert!(som.ouviu());
         assert_eq!(som.amostras.lock().unwrap().len(), JANELA);
         assert!(som.volume() > 0.5, "volume {}", som.volume());
         assert!(som.bandas()[banda_de(1000.).unwrap()] > 0.5);
         // O silêncio depois desce o nível aos poucos, sem zerar de uma vez.
-        ouvido.receber(std::iter::repeat_n(0., JANELA), 1);
+        ouvido.receber(std::iter::repeat_n(0., JANELA * 2));
         let depois = som.bandas()[banda_de(1000.).unwrap()];
         assert!(depois > 0. && depois < 0.95, "depois {depois}");
     }
@@ -554,7 +736,7 @@ mod testes {
     #[test]
     #[ignore]
     fn microfone_de_verdade() {
-        match Microfone::abrir() {
+        match Microfone::abrir("") {
             Err(erro) => println!("não abriu: {erro}"),
             Ok(microfone) => {
                 let som = microfone.som();
@@ -599,9 +781,52 @@ mod testes {
     #[test]
     fn a_fala_guardada_tem_teto() {
         let som = Arc::new(Som::default());
-        let mut ouvido = Ouvido::novo(som.clone(), 8);
+        let mut ouvido = Ouvido::novo(som.clone(), 8, 1);
         ouvido.teto = 10;
-        ouvido.receber(std::iter::repeat_n(0.1, 64), 1);
+        ouvido.receber(std::iter::repeat_n(0.1, 64));
         assert_eq!(som.amostras.lock().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_fala_vem_do_canal_que_tem_som() {
+        let tom = seno(1000., 0.5, 48_000);
+        let pico = |a: &[f32]| a.iter().fold(0f32, |m, x| m.max(x.abs()));
+        // Dois microfones em fases opostas: a média daria silêncio.
+        let mono = Canais::novo(2).mono(tom.iter().flat_map(|a| [*a, -*a]));
+        assert!((pico(&mono) - 0.5).abs() < 0.01, "{}", pico(&mono));
+        // Só o terceiro de quatro canais grava: a fala vem dele, sem perder volume.
+        let mut canais = Canais::novo(4);
+        let mono = canais.mono(tom.iter().flat_map(|a| [0., 0., *a, 0.]));
+        assert!((pico(&mono) - 0.5).abs() < 0.01 && canais.escolhido == 2);
+        // Dois quase iguais: fica no primeiro, sem pular de um para o outro.
+        let mut canais = Canais::novo(2);
+        for _ in 0..5 {
+            canais.mono(tom.iter().flat_map(|a| [*a, *a * 1.1]));
+            canais.mono(tom.iter().flat_map(|a| [*a * 1.1, *a]));
+            assert_eq!(canais.escolhido, 0);
+        }
+    }
+
+    #[test]
+    fn o_registro_guarda_as_ultimas_falas() {
+        let cheio = (0..20).fold(String::new(), |antes, i| com_mais_uma(&antes, &format!("fala {i}")));
+        assert_eq!(cheio.lines().count(), FALAS_NO_REGISTRO);
+        assert!(cheio.starts_with("fala 12\n") && cheio.ends_with("fala 19\n"));
+    }
+
+    #[test]
+    fn aviso_passageiro_do_aparelho_nao_e_erro() {
+        let som = Som::default();
+        for passageiro in [ErrorKind::Xrun, ErrorKind::DeviceChanged, ErrorKind::RealtimeDenied] {
+            som.avisado(&cpal::Error::new(passageiro));
+        }
+        assert_eq!((som.erro(), som.avisos(), som.trocou()), (None, 3, true));
+        // O que para a gravação vira uma frase em português, e vale a primeira.
+        som.avisado(&cpal::Error::new(ErrorKind::DeviceNotAvailable));
+        som.avisado(&cpal::Error::with_message(ErrorKind::BackendError, "outra coisa"));
+        assert!(som.erro().unwrap().starts_with("O microfone foi desligado ou trocado."), "{:?}", som.erro());
+        // O Windows nega o microfone pela chave de privacidade dele.
+        let negado = frase_do_erro(&cpal::Error::with_message(ErrorKind::BackendError, "Acesso negado. (os error -2147024891)"));
+        assert!(negado.contains("não deixa o Vitral usar o microfone"), "{negado}");
     }
 }

@@ -479,7 +479,10 @@ impl Janela {
         let rolagem = self.paineis[ix].rolagem.clone();
         let foco = motor.config.modo_foco;
         let nivel = self.paineis[ix].medida.nivel;
-        let mut contexto = Contexto::novo(motor, chat, nivel, painel_id, &self.paineis[ix].busca.indice, &rolagem);
+        let sem_busca = busca_conversa::Indice::default();
+        // Com a barra fechada, o termo fica guardado para o próximo Ctrl+F, mas o realce sai.
+        let busca = &self.paineis[ix].busca;
+        let mut contexto = Contexto::novo(motor, chat, nivel, painel_id, if busca.aberta { &busca.indice } else { &sem_busca }, &rolagem);
         contexto.entrada = (self.paineis[ix].base_animacao, self.paineis[ix].vistos);
         contexto.largura = self.paineis[ix].alturas.borrow().largura().map(|l| l - linear::ROLAGEM_LADO.to_pixels(window.rem_size()) * 2.);
         let agora = crate::modelo::agora();
@@ -524,7 +527,6 @@ impl Janela {
         // que foi lido, a busca vazia e o contexto dela ficam aqui, à frente dos blocos, que só
         // são montados depois de decidido quais estão à vista.
         let lido = chat.importada.as_ref().filter(|_| escondidos == 0).map(|importada| (importada, self.historico_de(chat, importada, cx)));
-        let sem_busca = busca_conversa::Indice::default();
         let contexto_do_historico = Contexto {
             motor,
             chat,
@@ -1192,7 +1194,7 @@ impl Janela {
                             .rounded(linear::RAIO_DO_BALAO)
                             .cursor_pointer()
                             .bg(Cores::balao())
-                            .child(div().relative().fala().text_color(Cores::texto_do_balao()).line_clamp(2).child(texto))
+                            .child(div().relative().fala().text_color(Cores::texto_do_balao()).line_clamp(2).text_ellipsis().child(texto))
                             .dica_no_ponteiro(|window, cx| Tooltip::new(crate::tr!("Ir até esta mensagem")).build(window, cx))
                             .on_click(move |_, _, cx| {
                                 let _ = janela.update(cx, |j, cx| j.ir_para_a_mensagem(painel_id, i, alto, cx));
@@ -1340,11 +1342,11 @@ impl Janela {
             }
             movimento::entrar_depois_em(el, ("nova-conversa", i), De::Baixo, std::time::Duration::from_millis(40 + 45 * i as u64), movimento::PASSO).into_any_element()
         };
-        let mut botoes: Vec<AnyElement> = comecos.into_iter().enumerate().map(|(i, (icone, rotulo, texto))| {
+        let botoes: Vec<AnyElement> = comecos.into_iter().enumerate().map(|(i, (icone, rotulo, texto))| {
             h_flex()
                 .id(("comeco", i))
                 .flex_1()
-                .min_w_0()
+                .min_w(r(190.))
                 .h(r(36.))
                 .px(esp::E12)
                 .gap(esp::E8)
@@ -1359,14 +1361,9 @@ impl Janela {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.escrever_na_caixa(painel, &texto, window, cx)))
                 .into_any_element()
         }).collect();
-        // Dois por linha.
-        let segunda: Vec<AnyElement> = botoes.split_off(2);
-        let grade = v_flex()
-            .w(r(456.))
-            .max_w_full()
-            .gap(esp::E6)
-            .child(h_flex().gap(esp::E6).children(botoes))
-            .child(h_flex().gap(esp::E6).children(segunda));
+        // Dois por linha; no painel estreito, um embaixo do outro (lado a lado, "Explicar o…" e
+        // "Planejar u…" não diziam nada).
+        let grade = div().flex().flex_wrap().w(r(456.)).max_w_full().gap(esp::E6).children(botoes);
         let teclas = h_flex()
             .gap(esp::E12)
             .metadado()
@@ -5035,23 +5032,6 @@ pub(super) fn detalhe_da_chamada(nome: &str, resumo: &str) -> String {
     resumo.split_once(" · ").map(|(_, d)| d.to_string()).unwrap_or_default()
 }
 
-/// "leu 3 · editou 1 · rodou 1": as chamadas contadas pelo verbo, na ordem em que aparecem.
-fn resumo_da_trilha(nomes: &[&str]) -> String {
-    let mut contagem: Vec<(String, usize)> = Vec::new();
-    for nome in nomes {
-        let verbo = verbo_na_tela(nome, false).to_lowercase();
-        match contagem.iter_mut().find(|(v, _)| *v == verbo) {
-            Some((_, c)) => *c += 1,
-            None => contagem.push((verbo, 1)),
-        }
-    }
-    contagem
-        .iter()
-        .map(|(v, c)| format!("{v} {c}"))
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
 /// Como cada aviso do chat aparece.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ClasseAvisoChat {
@@ -6100,7 +6080,7 @@ impl Janela {
                             .gap(r(4.))
                             .metadado()
                             .text_color(Cores::tenue())
-                            .child(div().flex_none().child(crate::tr!("Depois de aprovar:")))
+                            .child(div().flex_none().child(crate::tr!("Depois:")))
                             .child(icone_modo.size(r(12.)).flex_none().text_color(cor_modo))
                             .child(div().min_w_0().truncate().child(nome_modo)),
                     ),
@@ -6644,8 +6624,12 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
             // O "Sempre" no lugar da caixa "Não perguntar de novo": um clique só, com o que passa a
             // valer escrito no botão (dono, 27/11/2026: "melhora o design e usabilidade ... o de
             // permitir também").
+            // No painel estreito, só "Sempre": com o objeto, o botão passava da borda do cartão.
+            let curto = matches!(p.nivel, LarguraPainel::Minimo | LarguraPainel::Estreito);
             let sempre = regra.map(|(objeto, dica)| {
-                botao_fantasma(id_texto("sempre"), None, crate::tr!("Sempre: {objeto}", objeto = objeto), TamanhoBotao::Controle, window, cx)
+                let rotulo = if curto { crate::tr!("Sempre") } else { crate::tr!("Sempre: {objeto}", objeto = objeto) };
+                let dica = if curto { format!("{}\n{dica}", crate::tr!("Sempre: {objeto}", objeto = objeto)) } else { dica.to_string() };
+                botao_fantasma(id_texto("sempre"), None, rotulo, TamanhoBotao::Controle, window, cx)
                     .tooltip(dica)
                     .on_click(botao(&r_.sempre))
             });
@@ -6683,20 +6667,27 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
             }
         }
     };
+    // Quando falta altura, quem encolhe e rola é a caixa do código: os botões ficam sempre à vista
+    // (na janela baixa, o Permitir ia parar embaixo da caixa de mensagem).
     moldura_dupla(estado)
+        .min_h_0()
         .child(
             miolo_da_moldura()
+                .flex_1()
+                .min_h_0()
                 .p(esp::E12)
                 .gap(esp::E12)
-                .child(cabecalho)
+                .child(cabecalho.flex_none())
                 .child(
                     v_flex()
+                        .min_h_0()
                         .gap(esp::E6)
                         .child(corpo_permissao(id, &p.ferramenta, entrada))
                         // O que era subtítulo vira o motivo, embaixo do comando.
                         .when_some(motivo, |s, m| {
                             s.child(
                                 div()
+                                    .flex_none()
                                     .metadado()
                                     .text_color(Cores::tenue())
                                     .overflow_hidden()
@@ -6731,7 +6722,7 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
                             ),
                     )
                 })
-                .child(rodape),
+                .child(div().flex_none().child(rodape)),
         )
         .into_any_element()
 }
@@ -6825,7 +6816,7 @@ fn rotulo_da_regra(regra: &str, manual: bool) -> (String, String) {
 /// trecho que a edição troca, o começo do arquivo novo ou, nas outras ferramentas, a entrada.
 fn corpo_permissao(id: &str, ferramenta: &str, entrada: &serde_json::Value) -> AnyElement {
     let campo = |chave: &str| entrada[chave].as_str().unwrap_or_default();
-    let nota = |texto: &str| div().metadado().text_color(Cores::tenue()).child(texto.to_string());
+    let nota = |texto: &str| div().flex_none().metadado().text_color(Cores::tenue()).child(texto.to_string());
     match ferramenta {
         "Bash" => {
             let comando = campo("command").trim_end().to_string();
@@ -6852,12 +6843,14 @@ fn corpo_permissao(id: &str, ferramenta: &str, entrada: &serde_json::Value) -> A
                     ),
             );
             v_flex()
+                .min_h_0()
                 .gap(r(6.))
                 .child(caixa)
                 .when(longo, |s| s.child(nota(&crate::tr!("Comando comprido: role a caixa para ler tudo antes de permitir."))))
                 .into_any_element()
         }
         "Edit" => v_flex()
+            .min_h_0()
             .gap(r(6.))
             .child(bloco_de_linhas(id, &linhas_do_pedido_de_edicao(entrada), 80))
             .when(entrada["replace_all"].as_bool() == Some(true), |s| {
@@ -6902,6 +6895,7 @@ fn corpo_permissao(id: &str, ferramenta: &str, entrada: &serde_json::Value) -> A
 fn caixa_de_codigo(id: &str) -> Stateful<Div> {
     v_flex()
         .id(SharedString::from(format!("permissao-corpo-{id}")))
+        .min_h(r(52.))
         .max_h(r(220.))
         .overflow_y_scroll()
         .px(esp::E12)
@@ -6988,7 +6982,7 @@ mod testes {
     use super::{
         turno_antes_do_grupo,
         Bloco, ClasseAvisoChat, comando_de_barra, detalhe_da_chamada, entrada_da_chamada, entrada_do_bloco, entrada_do_cabecalho, espaco_antes,
-        com_quebras_duras, dica_da_pilha, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, marco_da_conversa, nome_e_id, previa, resumo_da_trilha, erros::partes_do_erro,
+        com_quebras_duras, dica_da_pilha, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, marco_da_conversa, nome_e_id, previa, erros::partes_do_erro,
         resumo_das_chamadas, sem_marcacao,
         separadores_de_data, etiqueta_da_ferramenta, regra_do_pedido, texto_atividade, tipo_aviso,
         MAX_MOTIVO_DO_HOOK, linha_do_hook, regra_do_cartao,
@@ -7069,14 +7063,6 @@ mod testes {
         // O primeiro item com hora abre o dia, mesmo vindo depois dos sem hora.
         let horas = [0, MEIO_DIA, MEIO_DIA + 60];
         assert_eq!(separadores_de_data(&horas, MEIO_DIA), [(1, "Hoje".to_string())]);
-    }
-
-    #[test]
-    fn trilha_resume_pelo_verbo_na_ordem_em_que_aparece() {
-        assert_eq!(resumo_da_trilha(&["Read", "Bash", "Read", "Edit", "Read"]), "leu 3 · rodou 1 · editou 1");
-        // Edit e MultiEdit contam juntos; ferramenta MCP de fora vira "usou".
-        assert_eq!(resumo_da_trilha(&["Edit", "MultiEdit", "mcp__github__create_issue"]), "editou 2 · usou 1");
-        assert_eq!(resumo_da_trilha(&[]), "");
     }
 
     #[test]

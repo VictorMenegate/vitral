@@ -4321,7 +4321,7 @@ impl Motor {
                 }
                 for (caminho, outro) in mexidos {
                     let nome = caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.avisar(chat_id, &format!("O chat «{outro}» também editou {nome} nas últimas horas, na mesma pasta: confira se um não desfaz o outro."), false);
+                    self.avisar(chat_id, &format!("O chat “{outro}” também editou {nome} nas últimas horas, na mesma pasta: confira se um não desfaz o outro."), false);
                 }
             }
             Evento::ResultadoFerramenta { id, conteudo, erro, no_fundo } => {

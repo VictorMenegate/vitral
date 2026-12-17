@@ -494,7 +494,7 @@ mod testes_do_zoom {
 mod testes {
     use super::imagens_dos_itens;
     use crate::modelo::Item;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn usuario(anexos: &[&str]) -> Item {
         Item::Usuario {

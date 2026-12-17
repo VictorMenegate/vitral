@@ -856,6 +856,9 @@ pub struct Config {
     /// 02/12/2026: "as IAs usarem o navegador embutido por padrão pra coisas que não precisem de
     /// login"): o prompt pede isso e o WebFetch do Claude fica desligado. Desligado, o WebFetch volta.
     pub paginas_pelo_navegador: bool,
+    /// O microfone da voz, pelo id do sistema de áudio (vazio: o padrão do sistema). Só fora do
+    /// Linux, onde quem escolhe é o painel de som (`voz::ESCOLHE_A_ENTRADA`).
+    pub microfone: String,
     /// Arquiva sozinho as conversas paradas há tantos dias (0 = nunca).
     pub arquivar_apos_dias: u32,
     /// Os anéis de uso do plano flutuando no canto de baixo, à direita, da janela. Desligado,
@@ -1052,6 +1055,7 @@ impl Default for Config {
             conta: String::new(),
             mcp_trabalhadores: false,
             paginas_pelo_navegador: true,
+            microfone: String::new(),
             arquivar_apos_dias: 0,
             uso_no_canto: true,
             lingua: String::new(),

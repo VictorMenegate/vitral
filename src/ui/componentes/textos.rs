@@ -1,28 +1,15 @@
 //! Formatadores de texto únicos: o mesmo número sai escrito igual em todo lugar. E o rótulo de
-//! seção da segunda voz (mono, caixa alta, com o tracinho), que é texto desenhado.
+//! seção, que é texto desenhado.
 
-use gpui_kit::{Div, ParentElement as _, SharedString, Styled as _, div, px};
+use gpui_kit::{Div, ParentElement as _, SharedString, Styled as _, div};
 
-use crate::tema::{Cores, Tipo as _, esp, r};
+use crate::tema::Tipo as _;
 
-/// O tracinho de 8 por 1 que vai na frente de todo rótulo de seção, como a marca de uma régua.
-pub fn tracinho_de_secao() -> Div {
-    div().flex_none().w(r(8.)).h(px(1.)).bg(Cores::fio())
-}
-
-/// Rótulo de seção na segunda voz: "— OBJETIVO", em mono 11 apagado. A caixa alta é só do
-/// desenho (o dado continua "Objetivo"). Fica em 11: o GPUI não tem espaçamento entre letras, e
-/// 10 em caixa alta aperta. Corta com reticências se faltar lugar.
+/// Rótulo de seção ("Objetivo"), no tênue em 12, como as seções da lista. Corta com reticências
+/// se faltar lugar.
 pub fn etiqueta_de_secao(texto: impl Into<SharedString>) -> Div {
     let texto: SharedString = texto.into();
-    div()
-        .flex()
-        .items_center()
-        .gap(esp::E6)
-        .min_w_0()
-        .rotulo_secao()
-        .child(tracinho_de_secao())
-        .child(div().min_w_0().truncate().child(SharedString::from(texto.to_uppercase())))
+    div().flex().items_center().min_w_0().rotulo_secao().child(div().min_w_0().truncate().child(texto))
 }
 
 /// "1 tarefa", "3 tarefas": o número com a palavra no singular ou no plural.

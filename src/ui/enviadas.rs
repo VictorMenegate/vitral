@@ -7,19 +7,19 @@
 
 use std::{collections::HashSet, path::Path, rc::Rc};
 
-use gpui_kit::component::{WindowExt as _, v_flex};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
 use super::{
     Janela, acentos,
-    componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, desenho_teclas, fio_de_pontos, largura},
+    componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, largura},
     dialogos::{cabecalho, moldura, nome_da_pasta, topo},
     fila::juntar_na_caixa,
     tempo_relativo,
 };
 use crate::{
     modelo::{Chat, Item},
-    tema::{Cores, Lucide, Tipo as _, r},
+    tema::Lucide,
 };
 
 // Ctrl+R: a lista das mensagens já enviadas.
@@ -152,18 +152,6 @@ fn grupos(lista: &[Enviada], busca: &str) -> Vec<GrupoDeEscolha> {
     saida
 }
 
-/// "↑ ↓ escolher": as teclas da lista e o que fazem, no rodapé.
-fn dica_teclas(teclas: &[&'static str], texto: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(r(6.))
-        .metadado()
-        .text_color(Cores::tenue())
-        .child(desenho_teclas(teclas.iter().map(|t| SharedString::from(*t)).collect()))
-        .child(texto.into())
-}
-
 impl Janela {
     /// Ctrl+R: abre a lista das mensagens já enviadas; o Enter põe a escolhida na caixa do painel
     /// ativo (o Ctrl+Z desfaz, como no × da fila) e o Esc devolve o foco à caixa.
@@ -181,23 +169,6 @@ impl Janela {
             vista.definir(grupos(&lista, ""), None, cx);
             let filtro = lista.clone();
             vista.filtro_proprio(move |busca| grupos(&filtro, busca));
-            vista.rodape(|window, _| {
-                v_flex()
-                    .w_full()
-                    .gap(r(6.))
-                    .child(fio_de_pontos(Cores::fio(), window))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(r(12.))
-                            .w_full()
-                            .child(div().flex_1())
-                            .child(dica_teclas(&["↑", "↓"], tr!("escolhe")))
-                            .child(dica_teclas(&["Enter"], tr!("pôr na caixa"))),
-                    )
-                    .into_any_element()
-            });
             vista
         });
         self._assinatura_dialogo = Some(cx.subscribe_in(&vista, window, move |this, _, evento: &EventoEscolha, window, cx| {

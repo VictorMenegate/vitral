@@ -222,7 +222,7 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
         window,
         cx,
     );
-    let mut grupo = GrupoDeOpcoes::new(Some(tr!("Atualizações").into())).linha(com(
+    let mut grupo = GrupoDeOpcoes::new(None).linha(com(
         LinhaDeOpcao::new("cfg-atualizacoes", tr!("Atualizações"))
             .info(
                 tr!("O Vitral procura no GitHub a cada 6 h, confere a assinatura antes de instalar e nunca reinicia \

@@ -109,28 +109,28 @@ macro_rules! tabela {
 
 tabela! {
     // ---------- na conversa ----------
-    "escape", composer::PararTurno, Some("Caixa"), Grupo::Conversa, "Parar o turno (ou fechar o menu “/”, sem apagar o que foi escrito)", "";
+    "escape", composer::PararTurno, Some("Caixa"), Grupo::Conversa, "Parar o turno", "";
     // Fora da caixa (um clique na conversa), o Esc também para o turno do painel ativo.
     "escape", composer::PararTurno, Some("Vitral"), Grupo::Conversa, "", "";
     // Registrado depois do shift-tab do campo (recuar a linha), ganha dele dentro da caixa. Só
     // no campo da mensagem: a busca de um popover da caixa continua recuando.
-    "shift-tab", composer::AlternarModo, Some("Composer > Input"), Grupo::Conversa, "Passar para o próximo modo de permissão", "";
+    "shift-tab", composer::AlternarModo, Some("Composer > Input"), Grupo::Conversa, "Trocar o modo de permissão", "";
     // Só com a caixa vazia (o "Vazia" sai do contexto quando há texto): a seta continua movendo
     // o cursor enquanto se escreve.
-    "up", super::EditarUltima, Some("Vazia > Input"), Grupo::Conversa, "Corrigir a última mensagem (caixa vazia)", "↑";
+    "up", super::EditarUltima, Some("Vazia > Input"), Grupo::Conversa, "Corrigir a última mensagem", "↑";
     // Com “Percorrer as enviadas” e a caixa com o texto trazido (o “Recordando” sai do contexto
     // quando o texto muda): ↑ vai à mais antiga, ↓ volta até a caixa vazia.
     "up", super::RecordarAnterior, Some("Recordando > Input"), Grupo::Conversa, "", "";
     "down", super::RecordarSeguinte, Some("Recordando > Input"), Grupo::Conversa, "", "";
-    "ctrl-up", super::CorrigirUltima, Some("Composer > Input"), Grupo::Conversa, "Corrigir a última mensagem, com a caixa como estiver (útil com “Percorrer as enviadas”)", "Ctrl+↑";
+    "ctrl-up", super::CorrigirUltima, Some("Composer > Input"), Grupo::Conversa, "Corrigir a última, mesmo com texto na caixa", "Ctrl+↑";
     // Com o menu "/" à vista (o "Menu" só existe aí): as setas andam nele e o Tab completa. Fora
     // dele, as setas movem o cursor e o Tab segue o caminho de sempre.
     "up", composer::MenuAcima, Some("Menu > Input"), Grupo::Conversa, "Andar pelo menu “/”", "↑+↓";
     "down", composer::MenuAbaixo, Some("Menu > Input"), Grupo::Conversa, "", "";
-    "tab", composer::MenuEscolher, Some("Menu > Input"), Grupo::Conversa, "Completar o comando marcado no menu “/” (ou Enter)", "";
-    "ctrl-o", composer::AbrirSkill, Some("Menu > Input"), Grupo::Conversa, "Ver o arquivo da skill marcada no menu “/”", "";
+    "tab", composer::MenuEscolher, Some("Menu > Input"), Grupo::Conversa, "Completar o comando do menu “/”", "";
+    "ctrl-o", composer::AbrirSkill, Some("Menu > Input"), Grupo::Conversa, "Ver a skill marcada no menu “/”", "";
     // Com a caixa vazia e a sugestão da próxima mensagem à vista (sem ela, o Tab segue adiante).
-    "tab", composer::AceitarSugestao, Some("Vazia > Input"), Grupo::Conversa, "Aceitar a sugestão da próxima mensagem (caixa vazia)", "";
+    "tab", composer::AceitarSugestao, Some("Vazia > Input"), Grupo::Conversa, "Aceitar a mensagem sugerida", "";
     // O campo do kit liga o Ctrl+F ao `Search` dele, que ninguém atende: o evento segue para cá.
     "ctrl-f", busca_conversa::BuscarNaConversa, None, Grupo::Conversa, "Buscar nesta conversa", "";
     "f3", busca_conversa::AchadoSeguinte, None, Grupo::Conversa, "Ir ao achado seguinte", "";
@@ -143,17 +143,17 @@ tabela! {
     "right", gpui_kit::base::actions::SelectRight, Some("Esforco"), Grupo::Conversa, "", "";
     "home", gpui_kit::base::actions::SelectFirst, Some("Esforco"), Grupo::Conversa, "", "";
     "end", gpui_kit::base::actions::SelectLast, Some("Esforco"), Grupo::Conversa, "", "";
-    "u", composer::AlternarUltracode, Some("Esforco"), Grupo::Conversa, "Ligar o Ultracode (no popover de esforço)", "";
+    "u", composer::AlternarUltracode, Some("Esforco"), Grupo::Conversa, "Ligar o Ultracode no menu do esforço", "";
     "enter", gpui_kit::base::actions::Confirm { secondary: false }, Some("Esforco"), Grupo::Conversa, "", "";
-    "ctrl-r", super::enviadas::BuscarEnviadas, None, Grupo::Conversa, "Buscar nas suas mensagens já enviadas (o Enter põe na caixa)", "";
+    "ctrl-r", super::enviadas::BuscarEnviadas, None, Grupo::Conversa, "Buscar nas suas mensagens enviadas", "";
     "ctrl-end", super::IrAoFim, None, Grupo::Conversa, "Ir ao fim da conversa", "";
     // Nenhuma das duas é do campo de texto (o kit só liga o Alt+Shift+↑/↓ a cursores extras).
-    "alt-up", super::MensagemAnterior, None, Grupo::Conversa, "Pular para a sua mensagem anterior", "Alt+↑";
-    "alt-down", super::MensagemSeguinte, None, Grupo::Conversa, "Pular para a sua mensagem seguinte (depois da última, vai ao fim)", "Alt+↓";
+    "alt-up", super::MensagemAnterior, None, Grupo::Conversa, "Ir à sua mensagem anterior", "Alt+↑";
+    "alt-down", super::MensagemSeguinte, None, Grupo::Conversa, "Ir à sua mensagem seguinte", "Alt+↓";
     // O PgUp e o PgDn do campo movem o cursor: fora dele e na caixa vazia (onde não há o que
     // mover) rolam a conversa; na caixa com texto continuam sendo do texto.
-    "pageup", super::PaginaAcima, Some("Vitral"), Grupo::Conversa, "Rolar a conversa uma página para cima", "PgUp";
-    "pagedown", super::PaginaAbaixo, Some("Vitral"), Grupo::Conversa, "Rolar a conversa uma página para baixo", "PgDn";
+    "pageup", super::PaginaAcima, Some("Vitral"), Grupo::Conversa, "Rolar uma página para cima", "PgUp";
+    "pagedown", super::PaginaAbaixo, Some("Vitral"), Grupo::Conversa, "Rolar uma página para baixo", "PgDn";
     "pageup", super::PaginaAcima, Some("Vazia > Input"), Grupo::Conversa, "", "";
     "pagedown", super::PaginaAbaixo, Some("Vazia > Input"), Grupo::Conversa, "", "";
     "ctrl-shift-c", super::CopiarUltimaResposta, None, Grupo::Conversa, "Copiar a última resposta", "";
@@ -171,13 +171,13 @@ tabela! {
     // O Ctrl+Z é do texto dentro de um campo (o "!Input" o tira de quem está escrevendo): fora dele
     // desfaz o arquivar enquanto o aviso estiver na tela.
     "ctrl-alt-a", super::ArquivarChatAtivo, None, Grupo::Lista, "Arquivar o chat do painel ativo", "";
-    "ctrl-z", super::DesfazerArquivar, Some("Vitral && !Input"), Grupo::Lista, "Desfazer o arquivar (fora da caixa de mensagem)", "";
+    "ctrl-z", super::DesfazerArquivar, Some("Vitral && !Input"), Grupo::Lista, "Desfazer o arquivar", "";
     "ctrl-n", super::NovaConversa, None, Grupo::Lista, "Nova conversa", "";
     "ctrl-k", super::Buscar, None, Grupo::Lista, "Buscar conversas", "";
     // Sem contexto, a tecla valeria como a do contexto mais fundo e ganharia do negrito da página
     // do .md; no da janela, a página (mais funda) fica com ela enquanto um bloco está em edição.
     "ctrl-b", super::AlternarLista, Some("Vitral && !PaginaMd"), Grupo::Lista, "Mostrar a lista", "";
-    "ctrl-g", super::ProximaPendencia, None, Grupo::Lista, "Ir à próxima pendência (dá a volta)", "";
+    "ctrl-g", super::ProximaPendencia, None, Grupo::Lista, "Ir à próxima pendência", "";
     "ctrl-shift-g", super::PendenciaAnterior, None, Grupo::Lista, "Ir à pendência anterior", "";
     "ctrl-i", super::AbrirQuadroDeIdeias, Some("Vitral && !PaginaMd"), Grupo::Lista, "Ideias", "";
     "ctrl-shift-b", super::AbrirNavegador, Some("Vitral"), Grupo::Lista, "Navegador", "";
@@ -192,20 +192,20 @@ tabela! {
     "alt-3", super::IrParaPainel3, None, Grupo::Paineis, "", "";
     "alt-4", super::IrParaPainel4, None, Grupo::Paineis, "", "";
     "escape", super::FecharGaveta, Some("Gaveta"), Grupo::Paineis, "Recolher a gaveta", "";
-    "shift-f10", super::AbrirMenuDoPainel, Some("Vitral"), Grupo::Paineis, "Menu do painel ativo (também no botão direito do cabeçalho e das abas)", "Shift+F10";
+    "shift-f10", super::AbrirMenuDoPainel, Some("Vitral"), Grupo::Paineis, "Menu do painel ativo", "Shift+F10";
     "menu", super::AbrirMenuDoPainel, Some("Vitral"), Grupo::Paineis, "", "";
-    "ctrl-w", super::FecharPainel, None, Grupo::Paineis, "Fechar a aba à vista e, na última, o painel (a conversa fica na lista)", "";
-    "ctrl-tab", super::AbaSeguinte, None, Grupo::Paineis, "Aba seguinte do painel ativo (com Shift, a anterior)", "";
+    "ctrl-w", super::FecharPainel, None, Grupo::Paineis, "Fechar a aba", "";
+    "ctrl-tab", super::AbaSeguinte, None, Grupo::Paineis, "Aba seguinte (com Shift, a anterior)", "";
     "ctrl-shift-tab", super::AbaAnterior, None, Grupo::Paineis, "", "";
     "ctrl-shift-t", super::ReabrirAba, None, Grupo::Paineis, "Reabrir a última aba fechada", "";
     // Como o Ctrl+P do VS Code: a lista dos arquivos da pasta do chat ativo, e o Enter abre à direita.
     "ctrl-p", super::paleta::AbrirArquivoPeloNome, None, Grupo::Paineis, "Abrir um arquivo da pasta pelo nome", "";
     // Com o foco no painel do arquivo (um clique nele), o Ctrl+F é dele: registrado depois do da
     // conversa e num contexto mais fundo, ganha dela. O Esc fecha a barra antes de parar o turno.
-    "ctrl-f", super::painel_arquivo::BuscarNoArquivo, Some("Arquivo"), Grupo::Paineis, "Buscar no arquivo aberto (com o foco nele)", "";
+    "ctrl-f", super::painel_arquivo::BuscarNoArquivo, Some("Arquivo"), Grupo::Paineis, "Buscar no arquivo aberto", "";
     "escape", super::painel_arquivo::FecharBuscaNoArquivo, Some("Arquivo"), Grupo::Paineis, "", "";
     // Um clique no texto do arquivo abre o editor: ele grava sozinho, e o Ctrl+S grava na hora.
-    "ctrl-s", super::painel_arquivo::SalvarArquivo, Some("Arquivo"), Grupo::Paineis, "Salvar o arquivo que você está editando (ele também se salva sozinho)", "";
+    "ctrl-s", super::painel_arquivo::SalvarArquivo, Some("Arquivo"), Grupo::Paineis, "Salvar o arquivo aberto", "";
     // Na página do .md, com um bloco em edição: negrito, itálico e código em volta da seleção.
     "ctrl-b", super::pagina::NegritoNaPagina, Some("PaginaMd"), Grupo::Paineis, "", "";
     "ctrl-i", super::pagina::ItalicoNaPagina, Some("PaginaMd"), Grupo::Paineis, "", "";
@@ -213,15 +213,15 @@ tabela! {
     "ctrl-pageup", super::PainelAnterior, None, Grupo::Paineis, "Painel anterior", "";
     "ctrl-pagedown", super::PainelSeguinte, None, Grupo::Paineis, "Painel seguinte", "";
     // Ctrl+Shift+Enter: o campo não liga essa combinação (o Enter dele é o do envio).
-    "ctrl-shift-enter", super::MaximizarPainel, Some("Vitral"), Grupo::Paineis, "Maximizar o painel ativo e voltar (o Esc também volta)", "";
+    "ctrl-shift-enter", super::MaximizarPainel, Some("Vitral"), Grupo::Paineis, "Maximizar o painel e voltar", "";
     // Como soltar a aba no painel vizinho com o mouse; na ponta, abre um painel novo daquele lado.
-    "alt-pageup", super::MoverAbaEsquerda, None, Grupo::Paineis, "Levar a aba para o painel da esquerda (na ponta, abre um painel novo)", "Alt+PgUp";
-    "alt-pagedown", super::MoverAbaDireita, None, Grupo::Paineis, "Levar a aba para o painel da direita (na ponta, abre um painel novo)", "Alt+PgDn";
+    "alt-pageup", super::MoverAbaEsquerda, None, Grupo::Paineis, "Levar a aba para a esquerda", "Alt+PgUp";
+    "alt-pagedown", super::MoverAbaDireita, None, Grupo::Paineis, "Levar a aba para a direita", "Alt+PgDn";
     "alt-shift-pageup", super::DividirAbaEsquerda, None, Grupo::Paineis, "Abrir a aba num painel novo à esquerda", "Alt+Shift+PgUp";
     "alt-shift-pagedown", super::DividirAbaDireita, None, Grupo::Paineis, "Abrir a aba num painel novo à direita", "Alt+Shift+PgDn";
     "ctrl-shift-pageup", super::MoverPainelEsquerda, None, Grupo::Paineis, "Mover o painel para a esquerda", "";
     "ctrl-shift-pagedown", super::MoverPainelDireita, None, Grupo::Paineis, "Mover o painel para a direita", "";
-    "ctrl-alt-pagedown", super::arranjo::salvos::ArranjoSeguinte, None, Grupo::Paineis, "Arranjo de painéis seguinte (dá a volta)", "";
+    "ctrl-alt-pagedown", super::arranjo::salvos::ArranjoSeguinte, None, Grupo::Paineis, "Arranjo de painéis seguinte", "";
     "ctrl-alt-pageup", super::arranjo::salvos::ArranjoAnterior, None, Grupo::Paineis, "Arranjo de painéis anterior", "";
     "ctrl-alt-s", super::arranjo::salvos::SalvarArranjo, None, Grupo::Paineis, "Salvar o arranjo de painéis atual…", "";
 
@@ -424,7 +424,7 @@ mod testes {
         };
         assert_eq!(acha("Escolher o modelo"), ["Ctrl", "Shift", "M"]);
         assert_eq!(acha("Imagem anterior e seguinte no visor"), ["←", "→"]);
-        assert_eq!(acha("Corrigir a última mensagem (caixa vazia)"), ["↑"]);
+        assert_eq!(acha("Corrigir a última mensagem"), ["↑"]);
         assert_eq!(acha("Esta lista de atalhos"), ["?"]);
     }
 
@@ -435,7 +435,7 @@ mod testes {
         assert_eq!((abrir.rotulo, abrir.grupo), ("Abrir um arquivo da pasta pelo nome", Grupo::Paineis));
         // O Ctrl+F com o foco no painel do arquivo busca nele; registrado depois do da conversa.
         let no_arquivo = acha("ctrl-f", Some("Arquivo")).expect("o Ctrl+F do arquivo não está na tabela");
-        assert_eq!(no_arquivo.rotulo, "Buscar no arquivo aberto (com o foco nele)");
+        assert_eq!(no_arquivo.rotulo, "Buscar no arquivo aberto");
         let posicao = |contexto: Option<&str>| linhas().iter().position(|l| l.teclas == "ctrl-f" && l.contexto == contexto).unwrap();
         assert!(posicao(Some("Arquivo")) > posicao(None));
     }
@@ -444,7 +444,7 @@ mod testes {
     fn salvar_o_arquivo_editado_esta_na_tabela() {
         let salvar = linhas().into_iter().find(|l| l.teclas == "ctrl-s").expect("o Ctrl+S não está na tabela");
         assert_eq!(salvar.contexto, Some("Arquivo"));
-        assert_eq!((salvar.rotulo, salvar.grupo), ("Salvar o arquivo que você está editando (ele também se salva sozinho)", Grupo::Paineis));
+        assert_eq!((salvar.rotulo, salvar.grupo), ("Salvar o arquivo aberto", Grupo::Paineis));
     }
 
     #[test]
