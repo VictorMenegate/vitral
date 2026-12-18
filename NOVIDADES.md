@@ -3,6 +3,22 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.12
+
+Cada agente mostra se está pronto para usar, e várias telas ganharam acabamento.
+
+- **Estado dos agentes.** Em Configurações > Agentes, os instalados ficam em cima, cada um com a
+  versão, se está com login e se há versão nova. Os que faltam ficam em Para instalar.
+- **Agente sem login.** No seletor de modelo, o agente sem login ganha um ponto. Se o agente do
+  chat não está instalado ou está sem login, a caixa de mensagem avisa e oferece Instalar ou Entrar.
+- **Imagens na resposta.** A imagem citada no meio de uma frase não deixa buraco, as figuras lado a
+  lado ganham legenda, e o cartão da imagem mostra a miniatura e as medidas.
+- **Subagentes no resumo.** O resumo do turno conta os subagentes que o agente chamou.
+- **Ideias.** As quatro colunas cabem na janela, e o campo diz só “Nova ideia”.
+- **Bots.** A caixa do canal tem o desenho da caixa dos chats, e o topo do fluxo ficou igual ao
+  do canal.
+- **Barra de baixo.** Sem leitura de uso, a pílula mostra só o nome do agente.
+
 ## 0.15.11
 
 Dá para ver o que o agente faz no navegador sem sair da conversa, e a troca de conta funciona
