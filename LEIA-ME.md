@@ -1500,7 +1500,9 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   ferramenta `Workflow`) aparece como **Fluxo de agentes**. Grupos de duas ou mais mostram o
   resumo ("Rodou 2 comandos · editou views.py · leu 3 arquivos", com o nome dos arquivos editados
   até dois e a contagem acima disso; fora do painel largo, a forma curta, "2 comandos · editou
-  views.py · 3 lidos", para o corte não levar o último número),
+  views.py · 3 lidos", para o corte não levar o último número); o subagente vem logo no começo
+  ("Chamou 1 subagente · …"): contado como ferramenta, ia para o fim e era o primeiro a sumir no
+  corte,
   com o ícone da trilha à
   esquerda, de onde descem os ramos, e o chevron no fim, como nas chamadas e no "Pensou"; abrem
   enquanto trabalham e recolhem ao terminar, respeitando a escolha manual. Dentro do grupo, o verbo
@@ -1517,12 +1519,15 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   chegar (as medidas saem do cabeçalho do arquivo), então a conversa não pula, e o que vai à tela é
   uma miniatura do tamanho exato, reduzida fora da thread da interface. Com o ponteiro em cima,
   Copiar e Mostrar na pasta; o clique abre o visor. A imagem citada num parágrafo só dela sai ali
-  mesmo, com a legenda do `![…]`; a citada no meio de uma frase vai para o fim da resposta
-  (`mensagens::trechos_da_resposta`).
+  mesmo, com a legenda do `![…]`; a citada no meio de uma frase vai para o fim da resposta, e na
+  frase fica o texto alternativo, ou nada (`imagens::sem_imagens_no_meio`; antes ficava um buraco
+  do tamanho de uma letra). Lado a lado, quando uma figura tem legenda as outras também ganham a
+  delas, nem que seja o nome do arquivo (`imagens::legendas_da_fileira`). O arquivo de imagem
+  citado em código (`produto.png`) vira o cartão de entrega com a própria miniatura e as medidas.
   **O visor** (`src/ui/visor_imagem.rs`) passa por todas as imagens do chat com as setas ou pela
   tira de miniaturas embaixo, e o título da que veio do navegador é o passo dela ("Clicou em
-  Comprar"), com o nome do arquivo embaixo. Na bancada, `VITRAL_TELA=visor:<segundos>` o abre na
-  última imagem.
+  Comprar"), com o nome do arquivo embaixo. O **Tamanho real** fica desligado na imagem que já
+  cabe inteira. Na bancada, `VITRAL_TELA=visor:<segundos>` o abre na última imagem.
   **Imagem que a ferramenta devolve** (`src/imagens_recebidas.rs`; a ideia veio do Paseo). O
   print de um MCP de navegador (chrome-devtools, playwright), a imagem gerada e o Read de uma
   imagem chegam em base64 dentro do `tool_result`; a conversa mostrava só "(image/png)". Agora o

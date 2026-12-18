@@ -1949,7 +1949,9 @@ impl Janela {
         // Os arquivos citados que estão no disco viram links: abrem no painel da direita. O
         // comando de barra citado em código em linha (`/revisar`) vai para a caixa.
         let ligador = self.ligador(&contexto.chat.cwd, cx);
-        let ligado = super::links_arquivo::ligar_resposta(texto, &mut |c| ligador.resolver(c), &mut |nome| {
+        // A imagem citada no meio de uma frase sai dela (fica o texto alternativo) e vai para o fim.
+        let sem_buracos = imagens::sem_imagens_no_meio(texto, Some(&contexto.chat.cwd));
+        let ligado = super::links_arquivo::ligar_resposta(&sem_buracos, &mut |c| ligador.resolver(c), &mut |nome| {
             let existe = self.comandos_de(contexto.chat).iter().any(|c| c == nome);
             existe.then(|| super::links_arquivo::link_do_comando(&contexto.chat.id, nome))
         });
@@ -2987,7 +2989,10 @@ fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entr
     let primeiro = jeitos.first().map(|(_, _, _, j)| *j);
     // Embaixo do nome: a extensão e o tamanho ("MP4 · 4,2 MB").
     let extensao = completo.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
-    let detalhe = [Some(extensao).filter(|e| !e.is_empty()), imagens::anexo(&completo).tamanho.map(|t| t.to_string())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    // Na imagem, também as medidas ("PNG · 900 × 900 · 25 KB").
+    let lido = imagens::anexo(&completo);
+    let medidas = lido.medidas.filter(|_| matches!(tipo, Entrega::Imagem)).map(|(l, a)| format!("{l} × {a}"));
+    let detalhe = [Some(extensao).filter(|e| !e.is_empty()), medidas, lido.tamanho.map(|t| t.to_string())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let mut cor = Cores::destaque_texto();
     cor.h = (cor.h + tom).rem_euclid(1.);
     h_flex()
@@ -3003,7 +3008,20 @@ fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entr
         .bg(Cores::preto())
         .cursor_pointer()
         .hover(|s| s.bg(Cores::cartao_elevado()))
-        .child(div().flex_none().size(r(36.)).rounded(raio::CONTROLE).bg(cor.opacity(0.14)).flex().items_center().justify_center().child(icone_de(icone, 18.).text_color(cor)))
+        .child(if matches!(tipo, Entrega::Imagem) {
+            // A imagem mostra a si mesma no lugar do ícone: "produto.png" sozinho não dizia qual era.
+            div()
+                .flex_none()
+                .relative()
+                .size(r(36.))
+                .rounded(raio::CONTROLE)
+                .bg(imagens::fundo_da_imagem(&completo))
+                .overflow_hidden()
+                .child(figuras::imagem(&completo, 36., 36., raio::CONTROLE))
+                .into_any_element()
+        } else {
+            div().flex_none().size(r(36.)).rounded(raio::CONTROLE).bg(cor.opacity(0.14)).flex().items_center().justify_center().child(icone_de(icone, 18.).text_color(cor)).into_any_element()
+        })
         .child(
             v_flex()
                 .flex_1()
@@ -3220,7 +3238,7 @@ fn coluna_do_icone() -> Div {
 /// painel largo e, fora dele, a forma curta sem os verbos, "13 comandos · 1 editado · 3 lidos":
 /// cortado, o fim levava o último número junto ("leu 3 arqu…") (relatório de design, 16/11/2026).
 pub(super) fn resumo_das_chamadas(chamadas: &[(usize, &Item)], curto: bool) -> String {
-    let (mut comandos, mut leituras, mut buscas, mut outras, mut pensamentos) = (0, 0, 0, 0, 0);
+    let (mut comandos, mut leituras, mut buscas, mut outras, mut pensamentos, mut subagentes) = (0, 0, 0, 0, 0, 0);
     // Os passos no navegador contam pelos sites: "navegou em loja.com" diz mais que "7 ferramentas".
     let (mut navegou, mut sites) = (0, Vec::<String>::new());
     // As chamadas que mexem nos passos do agente não contam como "N ferramentas": com as
@@ -3241,6 +3259,9 @@ pub(super) fn resumo_das_chamadas(chamadas: &[(usize, &Item)], curto: bool) -> S
                     }
                 }
                 "Bash" => comandos += 1,
+                // O subagente é trabalho grande: contado como "1 ferramenta", ia para o fim do
+                // resumo e era a primeira parte a sumir no corte.
+                "Task" | "Agent" => subagentes += 1,
                 "Read" => leituras += 1,
                 "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {}
                 "Grep" | "Glob" | "WebSearch" | "WebFetch" => buscas += 1,
@@ -3258,6 +3279,10 @@ pub(super) fn resumo_das_chamadas(chamadas: &[(usize, &Item)], curto: bool) -> S
         varios => crate::tr!("navegou em {n} sites", n = varios.len()).to_string(),
     });
     partes.extend(navegou);
+    if subagentes > 0 {
+        let conta = contagem(subagentes, &crate::tr!("subagente"), &crate::tr!("subagentes"));
+        partes.push(if curto { conta } else { crate::tr!("chamou {contagem}", contagem = conta).to_string() });
+    }
     if curto {
         if comandos > 0 { partes.push(contagem(comandos, &crate::tr!("comando"), &crate::tr!("comandos"))); }
         if (1..=2).contains(&editados.len()) { partes.push(editou(&editados)); }
@@ -4419,7 +4444,10 @@ impl Janela {
             if s.tokens > 0 {
                 partes.push(crate::tr!("{n} tokens", n = super::mapa_agentes::em_mil(s.tokens)).to_string());
             }
-            partes.push(contagem(s.ferramentas as usize, &crate::tr!("ferramenta"), &crate::tr!("ferramentas")));
+            // Recém-aberto, "0 ferramentas" só ocupava a linha.
+            if s.ferramentas > 0 {
+                partes.push(contagem(s.ferramentas as usize, &crate::tr!("ferramenta"), &crate::tr!("ferramentas")));
+            }
             partes.push(relogio(segundos));
             (partes, s)
         });

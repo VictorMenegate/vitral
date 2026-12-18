@@ -307,6 +307,91 @@ pub fn legenda(alt: &str, caminho: &Path) -> Option<String> {
     vale.then(|| alt.to_string())
 }
 
+/// As legendas de figuras lado a lado: quando uma tem a dela, as outras também dizem o que são (o
+/// texto alternativo, mesmo que repita o nome, ou o nome do arquivo). Sem isso, numa fileira de
+/// "Início" e "Celular", só a primeira ganhava legenda, porque a segunda repete o nome do arquivo.
+pub fn legendas_da_fileira(lista: &[(PathBuf, String)]) -> Vec<Option<String>> {
+    let proprias: Vec<Option<String>> = lista.iter().map(|(caminho, alt)| legenda(alt, caminho)).collect();
+    if lista.len() < 2 || proprias.iter().all(Option::is_none) {
+        return proprias;
+    }
+    proprias
+        .into_iter()
+        .zip(lista)
+        .map(|(propria, (caminho, alt))| propria.or_else(|| Some(if alt.trim().is_empty() { nome_do_arquivo(caminho) } else { alt.trim().to_string() })))
+        .collect()
+}
+
+/// O texto sem as imagens do meio das frases: cada `![alt](arquivo)` que aponta para uma imagem do
+/// disco vira o texto alternativo, e a imagem vai como figura para o fim da resposta. O kit a
+/// desenhava na altura de uma letra, e o que ficava era um buraco no meio da frase ("e o ícone
+/// ␣␣␣ foi para o canto"). As linhas só de imagens ficam (viram figura no ponto), e o que está
+/// em código (cercado ou entre crases) também.
+pub fn sem_imagens_no_meio(texto: &str, base: Option<&Path>) -> String {
+    if !texto.contains("![") {
+        return texto.to_string();
+    }
+    let mut saida = String::with_capacity(texto.len());
+    let mut cerca: Option<&str> = None;
+    for (n, linha) in texto.split('\n').enumerate() {
+        if n > 0 {
+            saida.push('\n');
+        }
+        let aparada = linha.trim_start();
+        let marca = ["```", "~~~"].into_iter().find(|m| aparada.starts_with(m));
+        match (cerca, marca) {
+            (None, Some(m)) => cerca = Some(m),
+            (Some(aberta), Some(m)) if aberta == m => cerca = None,
+            _ => {}
+        }
+        let so_imagens = linha.starts_with("![") && linha_de_imagens(linha, base).is_some();
+        if cerca.is_some() || marca.is_some() || so_imagens || !linha.contains("![") {
+            saida.push_str(linha);
+            continue;
+        }
+        saida.push_str(&linha_sem_imagens(linha, base));
+    }
+    saida
+}
+
+fn linha_sem_imagens(linha: &str, base: Option<&Path>) -> String {
+    let mut saida = String::with_capacity(linha.len());
+    let mut resto = linha;
+    while let Some(abre) = resto.find("![") {
+        let (antes, depois) = resto.split_at(abre);
+        // Dentro de crases (um número ímpar delas antes, na linha), é código: fica como está.
+        let crases = saida.matches('`').count() + antes.matches('`').count();
+        let achada = (crases % 2 == 0)
+            .then(|| {
+                let (alt, depois) = depois[2..].split_once("](")?;
+                let (alvo, depois) = depois.split_once(')')?;
+                let alvo = alvo.trim();
+                let alvo = alvo.split_whitespace().next().unwrap_or(alvo).trim_matches(['<', '>']);
+                caminho_de_imagem(alvo, base).map(|_| (alt.trim(), depois))
+            })
+            .flatten();
+        let Some((alt, depois)) = achada else {
+            saida.push_str(antes);
+            saida.push_str("![");
+            resto = &depois[2..];
+            continue;
+        };
+        if alt.is_empty() {
+            // Sem texto no lugar: o espaço que sobra de um dos lados sai, e a pontuação logo
+            // depois fica colada na palavra de antes ("o ícone." e não "o ícone .").
+            let antes_sem = antes.trim_end_matches(' ');
+            let colar = depois.starts_with([' ', '.', ',', ';', ':', '!', '?', ')']) || depois.is_empty();
+            saida.push_str(if colar { antes_sem } else { antes });
+        } else {
+            saida.push_str(antes);
+            saida.push_str(alt);
+        }
+        resto = depois;
+    }
+    saida.push_str(resto);
+    saida
+}
+
 /// O caminho do disco que uma URL do markdown aponta, quando ela é uma imagem que está lá.
 fn caminho_de_imagem(uri: &str, base: Option<&Path>) -> Option<PathBuf> {
     let texto = uri.split(['#', '?']).next().unwrap_or(uri);
@@ -478,6 +563,44 @@ mod testes {
         assert_eq!(legenda("A tela nova", &a).as_deref(), Some("A tela nova"));
         assert!(legenda("a.png", &a).is_none() && legenda("A", &a).is_none() && legenda("Screenshot", &a).is_none() && legenda("", &a).is_none());
         let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn a_imagem_no_meio_da_frase_sai_sem_deixar_buraco() {
+        let pasta = std::env::temp_dir().join(format!("vitral-meio-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("a.png"), b"x").unwrap();
+        let base = Some(pasta.as_path());
+        let casos = [
+            ("e o ícone ![](a.png) foi para o canto.", "e o ícone foi para o canto."),
+            ("veja ![](a.png).", "veja."),
+            ("veja ![](a.png)", "veja"),
+            ("veja ![a tela nova](a.png) aqui", "veja a tela nova aqui"),
+            // A linha só de imagens vira figura no ponto, e a que sumiu do disco fica como veio.
+            ("![x](a.png)", "![x](a.png)"),
+            ("veja ![](sumiu.png) aqui", "veja ![](sumiu.png) aqui"),
+            // O que está em código fica.
+            ("use `![](a.png)` no markdown", "use `![](a.png)` no markdown"),
+            ("```md\nveja ![](a.png) aqui\n```", "```md\nveja ![](a.png) aqui\n```"),
+            ("sem imagem nenhuma", "sem imagem nenhuma"),
+        ];
+        for (texto, esperado) in casos {
+            assert_eq!(sem_imagens_no_meio(texto, base), esperado, "{texto}");
+        }
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn na_fileira_todas_ganham_legenda_quando_uma_tem() {
+        let (a, b) = (PathBuf::from("/x/inicio.png"), PathBuf::from("/x/celular.png"));
+        let lista = vec![(a.clone(), "Início".to_string()), (b.clone(), "Celular".to_string())];
+        assert_eq!(legendas_da_fileira(&lista), [Some("Início".to_string()), Some("Celular".to_string())]);
+        let sem_alt = vec![(a.clone(), "Início".to_string()), (b.clone(), String::new())];
+        assert_eq!(legendas_da_fileira(&sem_alt)[1].as_deref(), Some("celular.png"));
+        // Nenhuma com legenda: continuam sem, e a sozinha segue a regra dela.
+        let nenhuma = vec![(a.clone(), String::new()), (b.clone(), "celular".to_string())];
+        assert_eq!(legendas_da_fileira(&nenhuma), [None, None]);
+        assert_eq!(legendas_da_fileira(&[(b, "Celular".to_string())]), [None]);
     }
 
     fn chamada(nome: &str, arquivo: Option<&str>, erro: bool, imagens: &[&Path]) -> Item {

@@ -260,6 +260,8 @@ impl VisorImagem {
             )
             .child(
                 botao_fantasma("visor-zoom", Some(icone.into()), rotulo, TamanhoBotao::Barra, window, cx)
+                    // A imagem que já cabe inteira está no tamanho real: o botão não faria nada.
+                    .disabled(cabendo && (self.zoom_real() - 1.).abs() < 0.001)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if cabendo {
                             this.aproximar(this.zoom_real(), None, cx);

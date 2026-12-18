@@ -798,5 +798,8 @@
  "Não escreveu em “{alvo}”": "No escribió en “{alvo}”",
  "Não rolou a página": "No desplazó la página",
  "Não saiu da página": "No salió de la página",
- "Não leu a página": "No leyó la página"
+ "Não leu a página": "No leyó la página",
+ "subagente": "subagente",
+ "subagentes": "subagentes",
+ "chamou {contagem}": "llamó a {contagem}"
 }

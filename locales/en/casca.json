@@ -798,5 +798,8 @@
  "Não escreveu em “{alvo}”": "Did not type in “{alvo}”",
  "Não rolou a página": "Did not scroll the page",
  "Não saiu da página": "Did not leave the page",
- "Não leu a página": "Did not read the page"
+ "Não leu a página": "Did not read the page",
+ "subagente": "subagent",
+ "subagentes": "subagents",
+ "chamou {contagem}": "called {contagem}"
 }

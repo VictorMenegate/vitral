@@ -311,12 +311,13 @@ pub(super) fn figuras(id: &str, lista: &[PathBuf], lugar: Lugar, chat: &str, cx:
 /// texto alternativo do markdown, quando diz algo).
 pub(super) fn figuras_com_legenda(id: &str, lista: &[(PathBuf, String)], chat: &str, cx: &Context<Janela>) -> AnyElement {
     let (altura, largura_max) = Lugar::Resposta.medidas(lista.len());
+    let legendas = imagens::legendas_da_fileira(lista);
     div()
         .flex()
         .flex_wrap()
         .gap(esp::E8)
         .max_w_full()
-        .children(lista.iter().enumerate().map(|(i, (caminho, alt))| {
+        .children(lista.iter().zip(legendas).enumerate().map(|(i, ((caminho, _), legenda))| {
             let caixa = caixa_da_figura(imagens::anexo(caminho).medidas, altura, largura_max);
             div()
                 .flex()
@@ -324,7 +325,7 @@ pub(super) fn figuras_com_legenda(id: &str, lista: &[(PathBuf, String)], chat: &
                 .gap(esp::E4)
                 .max_w_full()
                 .child(figura(format!("{id}:{i}"), caminho, caixa, chat, 0, cx))
-                .children(imagens::legenda(alt, caminho).map(|legenda| {
+                .children(legenda.map(|legenda| {
                     div().w(r(caixa.0.max(160.))).max_w_full().metadado().text_color(Cores::tenue()).line_clamp(2).child(legenda)
                 }))
         }))
