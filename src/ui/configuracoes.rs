@@ -2086,7 +2086,7 @@ impl Render for Configuracoes {
                     )
                     .descricao(match &self.teste_da_notificacao {
                         Some(Ok(())) => tr!("Enviada. Não apareceu? Veja o Não perturbe do sistema."),
-                        _ => tr!("Com a janela atrás, quando um chat termina, pede permissão ou cai."),
+                        _ => tr!("Com a janela atrás, quando um chat termina, pede permissão ou falha."),
                     });
                 let linha = match &self.teste_da_notificacao {
                     Some(Err(erro)) => linha.aviso(erro.clone()),

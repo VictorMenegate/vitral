@@ -2887,7 +2887,8 @@ escolher, o nome, o papel, o que ele faz, a IA e, embaixo, cinco **modelos pront
 (Pesquisador, Revisor, Programador, Redator, Organizador) que preenchem a ficha; **Criar bot**
 abre a conversa com ele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
 bot ficam em **Configurações > Bots** (o lápis da aba), no jeito das configurações de agente do
-OpenBot: o rosto no alto com as cores, o nome, o papel e as instruções, e os grupos **Cérebro**
+OpenBot: o rosto no alto com as cores, o nome, o papel e as instruções (com o rótulo pequeno dos
+grupos, na mesma coluna do Cérebro), e os grupos **Cérebro**
 (a IA e as reservas), **Sabe** (a memória e a pasta) e **Faz** (a permissão, os canais e os
 fluxos de que ele participa). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
 IA"): os agentes instalados em grupos, cada um com o padrão dele e os modelos que oferece (as
@@ -2943,7 +2944,9 @@ ele ter montado.
   (estudo do OpenBot, 30/11/2026; era uma ficha com a caixa em cima e as falas da mais nova para a
   mais velha): em cima o nome, os rostos e "3 bots · líder X", com a engrenagem que abre os
   ajustes (nome, quem participa, líder, apagar); no meio as falas da mais velha para a mais nova,
-  as suas à direita e as dos bots à esquerda com o rosto e o nome na cor dele; embaixo a caixa. Com `@nome` (sem
+  as suas à direita e as dos bots à esquerda com o rosto e o nome na cor dele; embaixo a caixa, no
+  desenho da caixa dos chats (a moldura preta, o miolo um degrau mais claro e o enviar dentro; era
+  um campo vazado com o botão solto). Com `@nome` (sem
   ligar para acento, caixa ou espaço) a fala vai só para os citados; sem citar ninguém, para
   todos, ou só para o **líder**, se o canal tem um (o menu Líder da tela): ele responde ou passa
   a um colega citando-o na resposta, em vez de cada bot gastar um turno com a mesma fala. Cada

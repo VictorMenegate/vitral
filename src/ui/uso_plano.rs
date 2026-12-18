@@ -475,7 +475,8 @@ struct Leitura {
 }
 
 impl Leitura {
-    /// O número curto da pílula da barra de baixo: "42%", "até 12:30" (ou "até 19/12") no limite, "–" sem leitura.
+    /// O número curto da pílula da barra de baixo: "42%", "até 12:30" (ou "até 19/12") no limite,
+    /// vazio sem leitura (o "Claude –" de antes parecia um valor que faltava; o anel vazio já diz).
     fn curto(&self) -> String {
         if self.bloqueado {
             return match self.volta {
@@ -487,7 +488,7 @@ impl Leitura {
         }
         match self.fora.or(self.dentro) {
             Some(f) => format!("{}%", porcentagem(f)),
-            None => "–".to_string(),
+            None => String::new(),
         }
     }
 
@@ -1731,6 +1732,6 @@ impl RenderOnce for PilulaDeUso {
                     .atencao(l.atencao),
             )
             .child(div().text_color(Cores::texto_da_fala()).child(self.marca.nome()))
-            .child(div().tabular().text_color(if l.bloqueado { Cores::ambar() } else { Cores::tenue() }).child(curto))
+            .when(!curto.is_empty(), |s| s.child(div().tabular().text_color(if l.bloqueado { Cores::ambar() } else { Cores::tenue() }).child(curto)))
     }
 }

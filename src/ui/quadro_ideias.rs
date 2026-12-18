@@ -51,7 +51,7 @@ const RELER_A_CADA: Duration = Duration::from_secs(60);
 /// Quantas conversas a escolha do chat de uma ideia oferece (as mexidas por último).
 const CHATS_NA_ESCOLHA: usize = 40;
 /// A largura mínima de uma coluna, a 100%: abaixo disso o quadro rola de lado (o protótipo).
-const LARGURA_DA_RAIA: f32 = 200.;
+const LARGURA_DA_RAIA: f32 = 176.;
 /// O vão entre as raias, a 100%.
 const VAO_DAS_RAIAS: f32 = 12.;
 /// De onde vêm as ideias que o quadro mostra (dono, 18/11/2026: "selecionar as do Linear e as do
@@ -911,9 +911,9 @@ fn menu_do_cartao(menu: PopupMenu, vista: WeakEntity<QuadroDeIdeias>, d: &DadosD
 /// A dica do campo de ideia nova, pela origem e pelo quadro de um chat.
 fn dica_da_nova(origem: Origem, do_chat: bool) -> SharedString {
     match (origem, do_chat) {
-        (Origem::Vitral, _) => tr!("Nova ideia só no Vitral (Enter anota)"),
-        (_, true) => tr!("Ideia para este chat (Enter anota)"),
-        _ => tr!("Nova ideia (Enter anota)"),
+        (Origem::Vitral, _) => tr!("Nova ideia só no Vitral"),
+        (_, true) => tr!("Ideia para este chat"),
+        _ => tr!("Nova ideia"),
     }
 }
 

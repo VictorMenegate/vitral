@@ -137,7 +137,6 @@
  "IAs": "IAs",
  "Ideia": "Idea",
  "Ideia apagada: {titulo}": "Idea eliminada: {titulo}",
- "Ideia para este chat (Enter anota)": "Idea para este chat (Enter la anota)",
  "Ideias ({n})": "Ideas ({n})",
  "Imagem anterior e seguinte no visor": "Imagen anterior y siguiente en el visor",
  "Importar conversa…": "Importar conversación…",
@@ -210,8 +209,6 @@
  "Nome do arquivo…": "Nombre del archivo…",
  "Nova conversa": "Nueva conversación",
  "Nova ideia": "Nueva idea",
- "Nova ideia (Enter anota)": "Nueva idea (Enter la anota)",
- "Nova ideia só no Vitral (Enter anota)": "Nueva idea solo en Vitral (Enter la anota)",
  "Novo chat": "Nuevo chat",
  "Novo chat em outra pasta…": "Nuevo chat en otra carpeta…",
  "Não abriu o chat: {erro}": "No se abrió el chat: {erro}",
@@ -516,7 +513,6 @@
  "Começar de um modelo": "Empezar desde una plantilla",
  "Criar bot": "Crear bot",
  "Em que este bot deve ajudar? O que ele faz, o que confere, o que nunca faz.": "¿En qué debe ayudar este bot? Lo que hace, lo que revisa, lo que nunca hace.",
- "Escreva embaixo: os bots do canal respondem aqui.": "Escribe abajo: los bots del canal responden aquí.",
  "Fechar os ajustes": "Cerrar los ajustes",
  "Mensagem para {canal}": "Mensaje para {canal}",
  "{n} bots": "{n} bots",
@@ -576,7 +572,6 @@
  "Nenhuma página aberta": "Ninguna página abierta",
  "Peça a um chat para abrir uma página, ou abra uma você.": "Pide a un chat que abra una página, o ábrela tú.",
  "Apagar o fluxo": "Eliminar el flujo",
- "Roda pelo botão Rodar agora ou pela linha de comando.": "Se ejecuta con el botón Ejecutar ahora o desde la línea de comandos.",
  "Gatilho": "Disparador",
  "Às": "A las",
  "Espera você antes": "Te espera antes",
@@ -801,5 +796,9 @@
  "Não leu a página": "No leyó la página",
  "subagente": "subagente",
  "subagentes": "subagentes",
- "chamou {contagem}": "llamó a {contagem}"
+ "chamou {contagem}": "llamó a {contagem}",
+ "Nova ideia só no Vitral": "Nueva idea solo en Vitral",
+ "Ideia para este chat": "Idea para este chat",
+ "Os bots do canal respondem aqui.": "Los bots del canal responden aquí.",
+ "Roda pelo “Rodar agora” ou pela linha de comando.": "Se ejecuta con “Ejecutar ahora” o desde la línea de comandos."
 }

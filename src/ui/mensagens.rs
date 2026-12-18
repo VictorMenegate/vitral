@@ -3563,7 +3563,11 @@ pub(super) fn mudancas_do_chat(itens: &[Item]) -> (Vec<ArquivoMudado>, Vec<Arqui
         if !matches!(nome_curto(nome), "Edit" | "MultiEdit" | "Write" | "NotebookEdit") {
             continue;
         }
-        let caminho = arquivo.clone().unwrap_or_else(|| resumo.clone());
+        // Registro antigo, sem o caminho à parte: o resumo era "Write · cupons.py", e o nome da
+        // ferramenta em inglês aparecia na lista de Mudanças.
+        let caminho = arquivo.clone().unwrap_or_else(|| {
+            resumo.strip_prefix(nome_curto(nome)).and_then(|r| r.strip_prefix(" · ")).unwrap_or(resumo).to_string()
+        });
         let (entram, saem) = linhas_da_edicao_gravada(item).unwrap_or((0, 0));
         let novo = mudanca.is_some_and(|m| m.novo);
         let lista = if i > turno { &mut neste } else { &mut antes };
@@ -7891,6 +7895,14 @@ mod testes {
         // O que mudou de novo neste turno sai de "Antes".
         assert_eq!(nomes(&antes), [("src/b.rs".to_string(), 2, 0, false)]);
         assert_eq!(total_das_mudancas(&neste), (2, 15, 1));
+    }
+
+    #[test]
+    fn a_edicao_de_registro_antigo_sai_sem_o_nome_da_ferramenta() {
+        // Antes do caminho à parte, o resumo gravado era "Write · cupons.py".
+        let itens = vec![usuario("um"), ferramenta("Write", "Write · cupons.py", Some("ok"), false), ferramenta("Edit", "views.py", Some("ok"), false)];
+        let (neste, _) = super::mudancas_do_chat(&itens);
+        assert_eq!(neste.iter().map(|a| a.caminho.as_str()).collect::<Vec<_>>(), ["cupons.py", "views.py"]);
     }
 
     fn chamada_do_plano(resultado: Option<&str>, erro: bool, detalhe: Option<&str>) -> Item {

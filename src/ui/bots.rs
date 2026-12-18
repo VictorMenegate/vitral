@@ -755,6 +755,13 @@ impl TelaDoTime {
         div().flex_none().rotulo().text_color(Cores::texto()).child(texto)
     }
 
+    /// O rótulo de um campo solto na ficha do bot, no desenho do título dos grupos de opções
+    /// (`GrupoDeOpcoes`): 11, tênue e 6 para dentro. "Nome" e "Papel" eram brancos de 16, e o
+    /// "Cérebro" logo abaixo ficava noutra coluna e noutra letra.
+    fn rotulo_de_grupo(texto: SharedString) -> Div {
+        div().flex_none().px(esp::E6).pt(esp::E2).text_size(r(11.)).line_height(r(14.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::tenue()).child(texto)
+    }
+
     fn dica(texto: SharedString) -> Div {
         div().metadado().text_color(Cores::tenue()).child(texto)
     }
@@ -921,9 +928,9 @@ impl TelaDoTime {
                     .child(rosto(bot, 72., olhar_do_bot(bot, m)))
                     .child(self.cores_do_rosto(Some(bot.id.clone()), bot.cor, 1, window, cx)),
             )
-            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Nome"))).child(Input::new(nome)))
-            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Papel"))).child(Input::new(papel)))
-            .child(v_flex().gap(esp::E4).child(Self::rotulo(tr!("Instruções"))).child(Textarea::new(instrucoes)))
+            .child(v_flex().gap(crate::tema::linear::CONTEXTO_VAO).child(Self::rotulo_de_grupo(tr!("Nome"))).child(Input::new(nome)))
+            .child(v_flex().gap(crate::tema::linear::CONTEXTO_VAO).child(Self::rotulo_de_grupo(tr!("Papel"))).child(Input::new(papel)))
+            .child(v_flex().gap(crate::tema::linear::CONTEXTO_VAO).child(Self::rotulo_de_grupo(tr!("Instruções"))).child(Textarea::new(instrucoes)))
             .child(
                 GrupoDeOpcoes::new(Some(tr!("Cérebro")))
                     .linha(LinhaDeOpcao::new("bot-ia", tr!("IA")).simbolo(Lucide::Brain, Cores::texto()).controle(ia))
@@ -1182,7 +1189,7 @@ impl TelaDoTime {
                 .justify_center()
                 .gap(esp::E8)
                 .child(super::lateral::rostos_do_canal(&membros, window))
-                .child(div().text_size(r(13.)).text_color(Cores::tenue()).child(tr!("Escreva embaixo: os bots do canal respondem aqui.")))
+                .child(div().text_size(r(13.)).text_color(Cores::tenue()).child(tr!("Os bots do canal respondem aqui.")))
         });
         let id_m = id.clone();
         let mandar = cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1211,19 +1218,22 @@ impl TelaDoTime {
                     .children(vazio),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .max_w(r(820.))
-                    .mx_auto()
-                    .px(esp::E16)
-                    .pb(esp::E16)
-                    .pt(esp::E8)
-                    .gap(esp::E8)
-                    .child(div().flex_1().min_w_0().child(Input::new(&fala)))
-                    // O mesmo enviar redondo da caixa dos chats.
-                    .items_center()
-                    .child(BotaoRedondo::new("mandar-no-canal", Some(Lucide::ArrowUp.into()), tr!("Mandar")).variante(VarianteRedonda::Primario).diametro(26.67).on_click(mandar)),
+                // A caixa dos chats: a moldura preta com 3 de folga e o miolo um degrau mais claro,
+                // com o enviar redondo dentro. Era um campo vazado com o botão solto ao lado, outra
+                // peça que a da conversa.
+                div().flex_none().w_full().max_w(r(820.)).mx_auto().px(esp::E16).pb(esp::E16).pt(esp::E8).child(
+                    div().rounded(raio::moldura()).bg(Cores::preto()).p(crate::tema::linear::MOLDURA_FOLGA).child(
+                        h_flex()
+                            .min_w_0()
+                            .rounded(raio::cartao())
+                            .bg(crate::tema::gradiente_quente())
+                            .py(crate::tema::linear::CAIXA_BAIXO)
+                            .pr(crate::tema::linear::CAIXA_DIREITA)
+                            .gap(esp::E8)
+                            .child(div().flex_1().min_w_0().child(Input::new(&fala).appearance(false)))
+                            .child(BotaoRedondo::new("mandar-no-canal", Some(Lucide::ArrowUp.into()), tr!("Mandar")).variante(VarianteRedonda::Primario).diametro(26.67).on_click(mandar)),
+                    ),
+                ),
             )
             .into_any_element()
     }
@@ -1285,15 +1295,16 @@ impl TelaDoTime {
             );
         }
         let id_x = id.clone();
+        // O topo do canal: 16 dos lados (o X na mesma coluna do canal e das Ideias) e o mesmo fio.
         let cabecalho = h_flex()
             .flex_none()
             .w_full()
-            .px(esp::E24)
-            .pt(esp::E16)
-            .pb(esp::E12)
+            .min_h(r(56.))
+            .px(esp::E16)
+            .py(esp::E6)
             .gap(esp::E12)
             .border_b_1()
-            .border_color(Cores::borda())
+            .border_color(Cores::linha())
             .child(div().flex_none().size(r(36.)).rounded(raio::de(36.)).bg(Cores::cartao_elevado()).flex().items_center().justify_center().text_color(Cores::destaque_texto()).child(super::componentes::icone(Lucide::Workflow, 18., window)))
             .child(
                 v_flex()
@@ -1346,7 +1357,7 @@ impl TelaDoTime {
                     dias => tr!("Roda em {dias} dias, às {hora}.", dias = dias, hora = horario.escrito()),
                 }
             }
-            None => tr!("Roda pelo botão Rodar agora ou pela linha de comando."),
+            None => tr!("Roda pelo “Rodar agora” ou pela linha de comando."),
         };
         let gatilho = no_do_fluxo(Lucide::Zap, tr!("Gatilho"), None, None, window).child(
             v_flex()

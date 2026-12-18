@@ -137,7 +137,6 @@
  "IAs": "AIs",
  "Ideia": "Idea",
  "Ideia apagada: {titulo}": "Idea deleted: {titulo}",
- "Ideia para este chat (Enter anota)": "Idea for this chat (Enter saves)",
  "Ideias ({n})": "Ideas ({n})",
  "Imagem anterior e seguinte no visor": "Previous and next image in the viewer",
  "Importar conversa…": "Import chat…",
@@ -210,8 +209,6 @@
  "Nome do arquivo…": "File name…",
  "Nova conversa": "New chat",
  "Nova ideia": "New idea",
- "Nova ideia (Enter anota)": "New idea (Enter saves)",
- "Nova ideia só no Vitral (Enter anota)": "New idea only in Vitral (Enter saves)",
  "Novo chat": "New chat",
  "Novo chat em outra pasta…": "New chat in another folder…",
  "Não abriu o chat: {erro}": "Couldn't open the chat: {erro}",
@@ -516,7 +513,6 @@
  "Começar de um modelo": "Start from a template",
  "Criar bot": "Create bot",
  "Em que este bot deve ajudar? O que ele faz, o que confere, o que nunca faz.": "What should this bot help with? What it does, what it checks, what it never does.",
- "Escreva embaixo: os bots do canal respondem aqui.": "Write below: the channel's bots answer here.",
  "Fechar os ajustes": "Close settings",
  "Mensagem para {canal}": "Message {canal}",
  "{n} bots": "{n} bots",
@@ -576,7 +572,6 @@
  "Nenhuma página aberta": "No open pages",
  "Peça a um chat para abrir uma página, ou abra uma você.": "Ask a chat to open a page, or open one yourself.",
  "Apagar o fluxo": "Delete the workflow",
- "Roda pelo botão Rodar agora ou pela linha de comando.": "Runs from the Run now button or from the command line.",
  "Gatilho": "Trigger",
  "Às": "At",
  "Espera você antes": "Waits for you first",
@@ -801,5 +796,9 @@
  "Não leu a página": "Did not read the page",
  "subagente": "subagent",
  "subagentes": "subagents",
- "chamou {contagem}": "called {contagem}"
+ "chamou {contagem}": "called {contagem}",
+ "Nova ideia só no Vitral": "New idea only in Vitral",
+ "Ideia para este chat": "Idea for this chat",
+ "Os bots do canal respondem aqui.": "The channel's bots answer here.",
+ "Roda pelo “Rodar agora” ou pela linha de comando.": "Runs from “Run now” or from the command line."
 }
