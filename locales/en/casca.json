@@ -134,7 +134,6 @@
  "Fixadas": "Pinned",
  "Fixar a conversa": "Pin the chat",
  "Guarda os chats de cada painel, as abas e as larguras com um nome. O mesmo nome salva por cima.": "Saves each pane's chats, tabs and widths under a name. Using the same name overwrites it.",
- "IAs": "AIs",
  "Ideia": "Idea",
  "Ideia apagada: {titulo}": "Idea deleted: {titulo}",
  "Ideias ({n})": "Ideas ({n})",
@@ -800,5 +799,13 @@
  "Nova ideia só no Vitral": "New idea only in Vitral",
  "Ideia para este chat": "Idea for this chat",
  "Os bots do canal respondem aqui.": "The channel's bots answer here.",
- "Roda pelo “Rodar agora” ou pela linha de comando.": "Runs from “Run now” or from the command line."
+ "Roda pelo “Rodar agora” ou pela linha de comando.": "Runs from “Run now” or from the command line.",
+ "Neste computador": "On this computer",
+ "Para instalar": "Available to install",
+ "Versão {versao}": "Version {versao}",
+ "nova {versao}": "{versao} available",
+ "IAs": "AIs",
+ "{agente} · sem login": "{agente} · signed out",
+ "O {agente} não está instalado.": "{agente} is not installed.",
+ "O {agente} está sem login.": "{agente} is signed out."
 }

@@ -134,7 +134,6 @@
  "Fixadas": "Fijadas",
  "Fixar a conversa": "Fijar la conversación",
  "Guarda os chats de cada painel, as abas e as larguras com um nome. O mesmo nome salva por cima.": "Guarda los chats de cada panel, las pestañas y los anchos con un nombre. Con el mismo nombre se sobrescribe.",
- "IAs": "IAs",
  "Ideia": "Idea",
  "Ideia apagada: {titulo}": "Idea eliminada: {titulo}",
  "Ideias ({n})": "Ideas ({n})",
@@ -800,5 +799,13 @@
  "Nova ideia só no Vitral": "Nueva idea solo en Vitral",
  "Ideia para este chat": "Idea para este chat",
  "Os bots do canal respondem aqui.": "Los bots del canal responden aquí.",
- "Roda pelo “Rodar agora” ou pela linha de comando.": "Se ejecuta con “Ejecutar ahora” o desde la línea de comandos."
+ "Roda pelo “Rodar agora” ou pela linha de comando.": "Se ejecuta con “Ejecutar ahora” o desde la línea de comandos.",
+ "Neste computador": "En este equipo",
+ "Para instalar": "Para instalar",
+ "Versão {versao}": "Versión {versao}",
+ "nova {versao}": "nueva {versao}",
+ "IAs": "IAs",
+ "{agente} · sem login": "{agente} · sin sesión",
+ "O {agente} não está instalado.": "{agente} no está instalado.",
+ "O {agente} está sem login.": "{agente} no tiene la sesión iniciada."
 }

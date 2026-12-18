@@ -78,6 +78,66 @@ pub(super) fn espera_da_atualizacao(andando: bool, a_caminho: usize) -> Option<S
     }
 }
 
+/// Se o agente está com login: o Vitral sabe do Claude (as contas), do Codex (o `codex login
+/// status`) e do Gemini (o uso lido); dos ACP, não.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Login {
+    Com,
+    Sem,
+    NaoSabe,
+}
+
+/// O estado de uma IA na lista de Agentes: o texto curto e se pede atenção (âmbar).
+struct EstadoDaIa {
+    instalada: bool,
+    texto: String,
+    atencao: bool,
+}
+
+/// "Versão 2.1.328 · com login · nova 2.1.330", "Instalado · sem login", "Não instalado". No
+/// jeito do painel de providers do T3 Code ("Authenticated", "Not authenticated", "Update
+/// available"), em uma linha: o que falta para usar (o login) pede atenção; a versão nova, não
+/// (o Atualizar está na parte do agente).
+fn texto_do_estado(instalada: bool, versao: Option<Versao>, login: Login, nova: Option<Versao>) -> EstadoDaIa {
+    if !instalada {
+        return EstadoDaIa { instalada, texto: tr!("Não instalado").to_string(), atencao: false };
+    }
+    let mut partes = vec![match versao {
+        Some(v) => tr!("Versão {versao}", versao = versoes_agentes::texto(v)).to_string(),
+        None => tr!("Instalado").to_string(),
+    }];
+    match login {
+        Login::Com => partes.push(tr!("com login").to_string()),
+        Login::Sem => partes.push(tr!("sem login").to_string()),
+        Login::NaoSabe => {}
+    }
+    if let Some(n) = nova {
+        partes.push(tr!("nova {versao}", versao = versoes_agentes::texto(n)).to_string());
+    }
+    EstadoDaIa { instalada, texto: partes.join(" · "), atencao: login == Login::Sem }
+}
+
+/// O estado de uma IA lido do motor e das versões publicadas.
+fn estado_da_ia(motor: &Motor, agente: Agente, publicadas: Publicadas) -> EstadoDaIa {
+    let login = match motor.login_do_agente(agente) {
+        Some(true) => Login::Com,
+        Some(false) => Login::Sem,
+        None => Login::NaoSabe,
+    };
+    match agente {
+        Agente::Claude => {
+            let instalada = motor.versao_claude.is_some() || crate::claude::binario_claude().is_file();
+            texto_do_estado(instalada, motor.versao_claude, login, versoes_agentes::nova(motor.versao_claude, publicadas.claude))
+        }
+        Agente::Codex => {
+            let versao = motor.cli(agente).versao.flatten();
+            texto_do_estado(agente.instalado(), versao, login, versoes_agentes::nova(versao, publicadas.codex))
+        }
+        Agente::Gemini => texto_do_estado(agente.instalado(), motor.cli(agente).versao.flatten(), login, None),
+        outro => texto_do_estado(outro.instalado(), motor.versoes_acp.get(&outro).copied().flatten(), login, None),
+    }
+}
+
 /// A linha do Claude Code: a versão que os turnos abrem e o estado do `claude update`. O botão
 /// espera os chats porque a atualização troca o binário no disco (e no Windows ela nem roda com o
 /// `claude.exe` em uso); quem está no meio de um turno continua no processo que já abriu.
@@ -341,6 +401,12 @@ impl Configuracoes {
     /// As Configurações abertas na parte dos Bots, com `bot` escolhido (ou o primeiro).
     pub(super) fn nos_bots(mut self, bot: Option<String>) -> Self {
         (self.parte, self.bot_pedido) = (Parte::Bots, bot);
+        self
+    }
+
+    /// Na parte de um agente (o aviso da caixa: "O Codex está sem login").
+    pub(super) fn na_ia(mut self, agente: Agente) -> Self {
+        self.parte = Parte::da_ia(agente);
         self
     }
 
@@ -654,40 +720,20 @@ impl Configuracoes {
             )
     }
 
-    /// A lista das IAs, no alto de Agentes: cada uma com a marca, a versão instalada (ou "Não
-    /// instalada"), o Instalar quando falta e a seta que abre a parte dela (a conta, o Atualizar,
-    /// os servidores MCP). As próximas IAs entram aqui como mais uma linha.
-    fn grupo_das_ias(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
+    /// A lista das IAs, no alto de Agentes, em dois grupos (o painel de providers do T3 Code,
+    /// estudado em 18/12/2026): **Neste computador**, as instaladas, cada uma com a versão, se está
+    /// com login (quando o Vitral sabe) e a versão nova publicada; e **Para instalar**, as que
+    /// faltam, com o Instalar. Era um grupo só, com as instaladas e as que faltam misturadas e só
+    /// "Instalado" nos ACP. A seta abre a parte de cada uma (a conta, o Atualizar, os servidores MCP).
+    fn grupos_das_ias(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> Vec<GrupoDeOpcoes> {
         let motor = self.motor.read(cx);
-        let mut grupo = GrupoDeOpcoes::new(Some(tr!("IAs").into()));
+        let mut neste = GrupoDeOpcoes::new(Some(tr!("Neste computador").into()));
+        let mut faltam = GrupoDeOpcoes::new(Some(tr!("Para instalar").into()));
+        let (mut tem_neste, mut tem_faltam) = (false, false);
         for agente in Agente::TODOS {
-            let (instalada, texto) = match agente {
-                Agente::Claude => {
-                    let instalada = motor.versao_claude.is_some() || crate::claude::binario_claude().is_file();
-                    let texto = match motor.versao_claude {
-                        Some((a, b, c)) => tr!("Versão {a}.{b}.{c}", a = a, b = b, c = c).to_string(),
-                        None if instalada => tr!("Instalado").to_string(),
-                        None => tr!("Não instalado").to_string(),
-                    };
-                    (instalada, texto)
-                }
-                Agente::Codex | Agente::Gemini => {
-                    let instalada = agente.instalado();
-                    let texto = match motor.cli(agente).versao {
-                        Some(Some((a, b, c))) => tr!("Versão {a}.{b}.{c}", a = a, b = b, c = c).to_string(),
-                        _ if instalada => tr!("Instalado").to_string(),
-                        _ => tr!("Não instalado").to_string(),
-                    };
-                    (instalada, texto)
-                }
-                // Os ACP novos: instalado ou não (a versão o Vitral não lê deles).
-                outro => {
-                    let instalada = outro.instalado();
-                    (instalada, if instalada { tr!("Instalado").to_string() } else { tr!("Não instalado").to_string() })
-                }
-            };
+            let estado = estado_da_ia(motor, agente, self.publicadas);
             let id = agente.nome().to_lowercase();
-            let instalar = (!instalada).then(|| {
+            let instalar = (!estado.instalada).then(|| {
                 botao_cfg(SharedString::from(format!("cfg-ia-instalar-{id}")), tr!("Instalar…"), window, cx)
                     .on_click(move |_, _, _| super::uso_plano::instalar(agente))
             });
@@ -701,12 +747,26 @@ impl Configuracoes {
             )
             .on_click(cx.listener(move |this, _, _, cx| this.ir_para(Parte::da_ia(agente), cx)));
             let controle = h_flex().gap(esp::E4).children(instalar).child(abrir).into_any_element();
+            let cor = if !estado.instalada {
+                Cores::apagado()
+            } else if estado.atencao {
+                Cores::espera()
+            } else {
+                Cores::tenue()
+            };
             let linha = LinhaDeOpcao::new(SharedString::from(format!("cfg-ia-{id}")), Parte::da_ia(agente).nome())
                 .marca(Marca::do_agente(agente))
-                .descricao(div().text_color(if instalada { Cores::tenue() } else { Cores::apagado() }).child(texto));
-            grupo = grupo.linha(if estreito { linha.campo(controle) } else { linha.controle(controle) });
+                .descricao(div().text_color(cor).child(estado.texto));
+            let linha = if estreito { linha.campo(controle) } else { linha.controle(controle) };
+            if estado.instalada {
+                neste = neste.linha(linha);
+                tem_neste = true;
+            } else {
+                faltam = faltam.linha(linha);
+                tem_faltam = true;
+            }
         }
-        grupo
+        [(tem_neste, neste), (tem_faltam, faltam)].into_iter().filter(|(tem, _)| *tem).map(|(_, g)| g).collect()
     }
 
     fn ir_para(&mut self, parte: Parte, cx: &mut Context<Self>) {
@@ -720,6 +780,14 @@ impl Configuracoes {
             self.entra_de = Some(movimento::lado_da_navegacao(posicao(self.parte), posicao(parte)));
         }
         self.parte = parte;
+        self.ler_da_parte(cx);
+        cx.notify();
+    }
+
+    /// Lê o que a parte de agora mostra: as versões instaladas e publicadas, a conta do Codex, o
+    /// uso do Gemini. Ao entrar nela e ao abrir as Configurações direto nela.
+    pub(super) fn ler_da_parte(&mut self, cx: &mut Context<Self>) {
+        let parte = self.parte;
         // As partes dos agentes dizem a versão instalada e a nova, quando há.
         if matches!(parte, Parte::Agentes | Parte::ClaudeCode | Parte::Codex | Parte::Gemini) {
             self.ler_os_instalados(false, cx);
@@ -730,6 +798,7 @@ impl Configuracoes {
                 m.reler_versao_claude(cx);
                 m.reler_cli(Agente::Codex, cx);
                 m.reler_cli(Agente::Gemini, cx);
+                m.reler_versoes_acp(cx);
             }),
             Parte::Codex => self.motor.update(cx, |m, cx| m.reler_cli(Agente::Codex, cx)),
             Parte::Gemini => self.motor.update(cx, |m, cx| {
@@ -2110,12 +2179,16 @@ impl Render for Configuracoes {
             .chain(voz_grupo.map(IntoElement::into_any_element))
             .chain(std::iter::once(arquivos_grupo.into_any_element()))
             .collect(),
-            Parte::Agentes => vec![
-                self.grupo_das_ias(estreito, window, cx).into_any_element(),
+            Parte::Agentes => self
+                .grupos_das_ias(estreito, window, cx)
+                .into_iter()
+                .map(IntoElement::into_any_element)
+                .chain([
                 agentes.into_any_element(),
                 instrucoes_grupo.into_any_element(),
                 versoes_grupo.into_any_element(),
-            ],
+                ])
+                .collect(),
             // Os bots: a lista e os campos do escolhido (dono, 30/11/2026: "as configurações têm
             // que ficar na parte de configurações").
             Parte::Bots => self.bots.clone().map(IntoElement::into_any_element).into_iter().collect(),
@@ -2263,7 +2336,20 @@ impl Render for Configuracoes {
 
 #[cfg(test)]
 mod testes {
-    use super::{Atualizacao, Parte, altura_do_corpo, linha_do_claude, vizinhos};
+    use super::{Atualizacao, Login, Parte, altura_do_corpo, linha_do_claude, texto_do_estado, vizinhos};
+
+    #[test]
+    fn o_estado_da_ia_diz_versao_login_e_a_nova() {
+        let e = texto_do_estado(true, Some((2, 1, 328)), Login::Com, Some((2, 1, 330)));
+        assert_eq!((e.texto.as_str(), e.atencao), ("Versão 2.1.328 · com login · nova 2.1.330", false));
+        // Sem login pede atenção; sem a versão lida, só "Instalado".
+        let e = texto_do_estado(true, None, Login::Sem, None);
+        assert_eq!((e.texto.as_str(), e.atencao), ("Instalado · sem login", true));
+        // Dos ACP o Vitral não sabe o login: não inventa.
+        assert_eq!(texto_do_estado(true, Some((1, 0, 3)), Login::NaoSabe, None).texto, "Versão 1.0.3");
+        let fora = texto_do_estado(false, Some((1, 0, 0)), Login::Sem, None);
+        assert_eq!((fora.instalada, fora.texto.as_str(), fora.atencao), (false, "Não instalado", false));
+    }
 
     #[test]
     fn o_corpo_das_configuracoes_nunca_passa_da_janela() {

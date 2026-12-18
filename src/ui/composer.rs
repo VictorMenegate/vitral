@@ -792,6 +792,26 @@ fn previa_da_citacao(trecho: &str) -> String {
 const ALTURA_DA_MINIATURA: f32 = 40.;
 const LARGURA_DA_MINIATURA: f32 = 120.;
 
+/// O que resolve o aviso do agente: instalar o programa ou entrar na conta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcaoDoAgente {
+    Instalar,
+    Entrar,
+}
+
+/// O aviso na caixa quando o agente do chat não roda neste computador: sem o programa ou sem
+/// login (só quando o Vitral sabe). No jeito do banner de provider do T3 Code (18/12/2026): o
+/// problema e o caminho para resolver antes de mandar, em vez do erro depois do envio.
+fn aviso_do_agente(agente: crate::modelo::Agente, instalado: bool, login: Option<bool>) -> Option<(String, AcaoDoAgente)> {
+    if !instalado {
+        Some((crate::tr!("O {agente} não está instalado.", agente = agente.nome()).to_string(), AcaoDoAgente::Instalar))
+    } else if login == Some(false) {
+        Some((crate::tr!("O {agente} está sem login.", agente = agente.nome()).to_string(), AcaoDoAgente::Entrar))
+    } else {
+        None
+    }
+}
+
 impl Janela {
     /// A caixa de mensagem do painel, em moldura dupla (a base AI Input With Loading): por fora,
     /// uma moldura preta de raio 20; dentro, com 2 de folga, o campo opaco com o texto
@@ -1002,6 +1022,26 @@ impl Janela {
                 .child(miolo)
                 .into_any_element()
         });
+        let aviso_do_agente = aviso_do_agente(chat.agente, chat.agente.instalado(), motor.login_do_agente(chat.agente)).map(|(texto, acao)| {
+            let agente = chat.agente;
+            let id = SharedString::from(format!("aviso-do-agente-{painel_id}"));
+            let botao = match acao {
+                AcaoDoAgente::Instalar => botao_fantasma(id, Some(Lucide::Download.into()), crate::tr!("Instalar…"), TamanhoBotao::Linha, window, cx)
+                    .on_click(move |_, _, _| super::uso_plano::instalar(agente)),
+                AcaoDoAgente::Entrar => botao_fantasma(id, Some(Lucide::LogIn.into()), crate::tr!("Entrar…"), TamanhoBotao::Linha, window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| this.configurar_agente(agente, window, cx))),
+            };
+            h_flex()
+                .min_w_0()
+                .pl(esp::E8)
+                .pr(esp::E2)
+                .py(esp::E2)
+                .gap(esp::E8)
+                .child(super::componentes::icone(Lucide::CircleAlert, 14., window).text_color(Cores::espera()))
+                // Quebra em vez de cortar: no painel estreito, "O Kimi não está instal…" não dizia.
+                .child(div().flex_1().min_w_0().metadado().text_color(Cores::espera()).child(texto))
+                .child(botao)
+        });
         let moldura = v_flex()
             .min_w_0()
             // O hover da caixa acende os controles que recuam nos painéis de fundo.
@@ -1017,6 +1057,9 @@ impl Janela {
                     window.prevent_default();
                 }
             })
+            // O agente do chat sem o programa ou sem login: a linha âmbar na casca, em cima de
+            // tudo, com o botão que resolve.
+            .children(aviso_do_agente)
             // Os anexos moram na casca, em cima do campo (a referência do dono, 13/11/2026: a
             // "prompt box" da 21st.dev): pílulas com a miniatura, e a imagem abre na ilha.
             .children(tem_anexos.then(|| div().px(esp::E4).pt(esp::E2).child(pilulas)))
@@ -3058,5 +3101,22 @@ mod testes_do_colar {
         let png = Image::from_bytes(ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec());
         let item = ClipboardItem { entries: vec![ClipboardEntry::String(ClipboardString::new("a\tb".into())), ClipboardEntry::Image(png)] };
         assert!(anexos_da_area_de_transferencia(&item, &pasta()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod testes_do_aviso_do_agente {
+    use super::{AcaoDoAgente, aviso_do_agente};
+    use crate::modelo::Agente;
+
+    #[test]
+    fn a_caixa_avisa_do_agente_sem_programa_ou_sem_login() {
+        let (texto, acao) = aviso_do_agente(Agente::Cursor, false, None).unwrap();
+        assert_eq!((texto.as_str(), acao), ("O Cursor não está instalado.", AcaoDoAgente::Instalar));
+        let (texto, acao) = aviso_do_agente(Agente::Codex, true, Some(false)).unwrap();
+        assert_eq!((texto.as_str(), acao), ("O Codex está sem login.", AcaoDoAgente::Entrar));
+        // Com login, ou quando o Vitral não sabe (os ACP), nada.
+        assert_eq!(aviso_do_agente(Agente::Codex, true, Some(true)), None);
+        assert_eq!(aviso_do_agente(Agente::OpenCode, true, None), None);
     }
 }

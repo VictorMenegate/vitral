@@ -430,6 +430,9 @@ pub struct Motor {
     /// O Codex e o Gemini como programas instalados: versão, conta, `update` (`motor/cli_fora.rs`).
     pub cli_codex: crate::cli_agentes::CliFora,
     pub cli_gemini: crate::cli_agentes::CliFora,
+    /// A versão dos agentes ACP instalados (`--version`), lida ao abrir Agentes nas Configurações:
+    /// `Some(None)` quando o programa não disse uma (`motor/cli_fora.rs`).
+    pub versoes_acp: HashMap<Agente, Option<crate::claude::Versao>>,
     /// Se a conta tem os fluxos de agentes (a ferramenta `Workflow`): `false` só depois de um
     /// turno com Ultracode em que eles não vieram. Não trava a opção (a pessoa pode ter mudado a
     /// configuração da conta): só a avisa em âmbar.
@@ -817,6 +820,7 @@ impl Motor {
             resposta_do_claude: None,
             cli_codex: Default::default(),
             cli_gemini: Default::default(),
+            versoes_acp: HashMap::new(),
             fluxos_por_conta: HashMap::new(),
             fundo: HashMap::new(),
             subconversas: Vec::new(),

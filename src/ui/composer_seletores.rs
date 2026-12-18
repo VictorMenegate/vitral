@@ -1083,6 +1083,9 @@ impl Janela {
         let aba = self.aba_do_modelo.filter(|(p, _)| *p == painel).map_or(chat.agente, |(_, a)| a);
         let com_abas = com_abas_de_agente(chat);
         let agentes_das_abas = abas_de_agente(chat);
+        // Os agentes sem login: o ícone ganha o ponto âmbar e a dica diz (como o "Not
+        // authenticated" do seletor do T3 Code); escolher um deles cairia no erro do login.
+        let sem_login: Vec<Agente> = agentes_das_abas.iter().copied().filter(|a| motor.login_do_agente(*a) == Some(false)).collect();
         let largura = b.largura_popover().px();
         // Numa conversa já grande, trocar o modelo do Claude custa uma releitura inteira.
         let aviso_de_troca: Option<SharedString> = aviso_de_troca(chat, aba).map(Into::into);
@@ -1175,8 +1178,12 @@ impl Janela {
                     let botoes = agentes_das_abas.iter().map(|&agente| {
                         let (lista, motor_e, janela, chat_id) = (lista.clone(), motor_e.clone(), janela.clone(), chat_id.clone());
                         let escolhido = agente == aba;
+                        let deslogado = sem_login.contains(&agente);
+                        let dica: SharedString =
+                            if deslogado { tr!("{agente} · sem login", agente = agente.nome()) } else { agente.nome().into() };
                         div()
                             .id(("aba-modelo", painel as usize * 8 + agente as usize))
+                            .relative()
                             .flex_none()
                             .size(r(28.))
                             .flex()
@@ -1187,7 +1194,10 @@ impl Janela {
                             .when(escolhido, |d| d.bg(Cores::selecao()))
                             .when(!escolhido, |d| d.hover(|s| s.bg(Cores::hover())))
                             .child(Simbolo::Marca(Marca::do_agente(agente)).desenhar(16., window))
-                            .dica_no_ponteiro(move |window, cx| Tooltip::new(agente.nome()).build(window, cx))
+                            .when(deslogado, |d| {
+                                d.child(div().absolute().top(r(4.)).right(r(4.)).size(r(6.)).rounded_full().bg(Cores::espera()))
+                            })
+                            .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
                             .on_click(move |_, window, cx| {
                                 let _ = janela.update(cx, |this, cx| {
                                     (this.aba_do_modelo, this.abertos_do_modelo) = (Some((painel, agente)), None);

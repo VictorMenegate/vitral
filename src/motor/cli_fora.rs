@@ -60,6 +60,45 @@ impl Motor {
         }
     }
 
+    /// Se o agente está com login: `Some(true)` com, `Some(false)` sem, `None` quando o Vitral não
+    /// sabe. Do Claude, pelas contas; do Codex, pelo `codex login status` (ou o uso lido); do
+    /// Gemini, pelo uso lido (sem ele, não sabe); dos ACP, nunca sabe.
+    pub fn login_do_agente(&self, agente: Agente) -> Option<bool> {
+        match agente {
+            Agente::Claude => (!self.contas.is_empty()).then(|| self.claude_conectado()),
+            Agente::Codex => match &self.cli_codex.conta {
+                Some(c) if c.entrou() => Some(true),
+                Some(cli_agentes::ContaDoCodex::Fora) => Some(false),
+                _ => self.codex_conectado().then_some(true),
+            },
+            Agente::Gemini => self.gemini.is_some().then_some(true),
+            _ => None,
+        }
+    }
+
+    /// Relê em segundo plano a versão dos agentes ACP instalados, para a lista de Agentes dizer a
+    /// de cada um (como o Claude, o Codex e o Gemini). Cada `--version` tem o prazo da leitura.
+    pub fn reler_versoes_acp(&mut self, cx: &mut Context<Self>) {
+        let instalados: Vec<Agente> = Agente::TODOS.into_iter().filter(|a| crate::agente_acp::perfil(*a).is_some() && a.instalado()).collect();
+        if instalados.is_empty() {
+            return;
+        }
+        cx.spawn(async move |motor, cx| {
+            let lidas: Vec<(Agente, Option<crate::claude::Versao>)> =
+                cx.background_spawn(async move { instalados.into_iter().map(|a| (a, cli_agentes::versao_para_mostrar_de(a))).collect() }).await;
+            let _ = motor.update(cx, |m, cx| {
+                let mut mudou = false;
+                for (agente, versao) in lidas {
+                    mudou |= m.versoes_acp.insert(agente, versao) != Some(versao);
+                }
+                if mudou {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Relê em segundo plano a versão instalada (e, no Codex, a conta): ao abrir a parte do agente
     /// nas Configurações e depois de atualizar, entrar ou sair.
     pub fn reler_cli(&mut self, agente: Agente, cx: &mut Context<Self>) {

@@ -25,6 +25,19 @@ pub fn versao_no_texto(texto: &str) -> Option<Versao> {
     texto.split_whitespace().find_map(crate::claude::versao_de)
 }
 
+/// A versão que um agente ACP diz no `--version`, só para mostrar: aceita o "v" na frente
+/// ("opencode v2.2.3") e o que vem colado depois do terceiro número ("2026.11.22-e9042b2", a data
+/// do Cursor Agent). Para comparar com a publicada, vale a `versao_no_texto`, que recusa as
+/// prévias.
+pub fn versao_para_mostrar(texto: &str) -> Option<Versao> {
+    texto.split_whitespace().find_map(|palavra| {
+        let palavra = palavra.strip_prefix(['v', 'V']).unwrap_or(palavra);
+        let fim = palavra.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(palavra.len());
+        let mut partes = palavra[..fim].split('.').map(|p| p.parse::<u32>().ok());
+        Some((partes.next()??, partes.next()??, partes.next()??))
+    })
+}
+
 /// A versão que a etiqueta `canal` aponta no `dist-tags` de um pacote do npm.
 pub fn publicada_em(json: &str, canal: &str) -> Option<Versao> {
     let valor: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -121,6 +134,10 @@ mod testes {
         assert_eq!(versao_no_texto("2.1.328 (Claude Code)"), Some((2, 1, 328)));
         assert_eq!(versao_no_texto("codex-cli 0.173.0-alpha.4"), None);
         assert_eq!(versao_no_texto("command not found"), None);
+        // Para mostrar, o "v" e a data com o commit dos ACP também valem.
+        assert_eq!(versao_para_mostrar("opencode v2.2.3"), Some((2, 2, 3)));
+        assert_eq!(versao_para_mostrar("2026.11.22-e9042b2"), Some((2026, 11, 22)));
+        assert_eq!(versao_para_mostrar("kimi, version 0.9"), None);
     }
 
     #[test]

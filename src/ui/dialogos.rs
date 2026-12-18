@@ -340,6 +340,12 @@ impl Janela {
         self.abrir_configuracoes_em(|c| c.nos_bots(bot), window, cx);
     }
 
+    /// As Configurações já na parte de um agente (a conta, o Entrar, a versão): o botão do aviso
+    /// da caixa quando o agente do chat está sem login.
+    pub(super) fn configurar_agente(&mut self, agente: crate::modelo::Agente, window: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_configuracoes_em(|c| c.na_ia(agente), window, cx);
+    }
+
     /// As Configurações numa das partes, para as capturas da bancada.
     pub(super) fn configuracoes_na_parte(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.abrir_configuracoes_em(|c| c.na_parte(n), window, cx);
@@ -353,6 +359,9 @@ impl Janela {
         let dica: SharedString = tr!("Gravadas em {caminho}", caminho = com_til(&motor.read(cx).dados.arquivo_config()));
         let janela = cx.entity().downgrade();
         let vista = cx.new(|cx| onde(Configuracoes::new(motor, janela, cx)));
+        // Aberta direto numa parte, ela lê o que a parte mostra (as versões, a conta), como ao
+        // entrar nela pela coluna.
+        vista.update(cx, Configuracoes::ler_da_parte);
         self.foco_antes_do_dialogo(window, cx);
         // Protótipo Linear (25/11/2026): o diálogo é a própria peça, no preto, sem o cabeçalho de
         // cima (o título fica na coluna das partes e o da parte, ao lado do ×). Gravam na hora; o

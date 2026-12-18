@@ -226,6 +226,16 @@ pub fn versao_de(agente: Agente) -> Option<Versao> {
     crate::versoes_agentes::versao_no_texto(&texto)
 }
 
+/// A versão de um agente ACP para a lista de Agentes (`versao_para_mostrar`); `None` sem o
+/// programa ou sem versão no que ele imprimiu.
+pub fn versao_para_mostrar_de(agente: Agente) -> Option<Versao> {
+    if !agente.instalado() {
+        return None;
+    }
+    let (_, texto) = saida_com_prazo(binario(agente), &["--version"], None)?;
+    crate::versoes_agentes::versao_para_mostrar(&texto)
+}
+
 /// O que o `codex login status` diz; `None` sem o Codex ou sem resposta.
 pub fn ler_conta_do_codex() -> Option<ContaDoCodex> {
     if !crate::agente_codex::instalado() {

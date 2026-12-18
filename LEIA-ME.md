@@ -70,7 +70,12 @@ componentes do GPUI Kit.
   o Claude conta como instalado só com o programa achado (`Agente::instalado`, que relê a cada 3 s;
   era `true` sempre), e o chat e o bot novos nascem no padrão se ele estiver instalado, senão no
   primeiro instalado (`Agente::para_novo`). O seletor de modelo só mostra as abas das IAs
-  instaladas; a paleta recusa Importar, Contas e Servidores MCP sem o Claude Code; a página dele
+  instaladas, e a da IA sem login ganha um ponto âmbar, com "sem login" na dica
+  (`Motor::login_do_agente`: o Claude pelas contas, o Codex pelo `codex login status`, o Gemini
+  pelo uso lido; dos ACP o Vitral não sabe). Com a IA do chat sem o programa ou sem login, a
+  caixa avisa em cima ("O Codex está sem login.", "O Kimi não está instalado.") com o botão que
+  resolve: **Instalar…** ou **Entrar…**, que abre as Configurações na parte dela (no jeito do
+  banner de provider do T3 Code, 18/12/2026; antes só o erro depois do envio). A paleta recusa Importar, Contas e Servidores MCP sem o Claude Code; a página dele
   nas Configurações oferece Instalar; as boas-vindas só mostram o modelo do Claude, trazer as
   conversas e a sugestão com ele, e a revisão com duas IAs. O aviso da abertura só aparece sem IA
   nenhuma, e nunca nas boas-vindas, que já têm o passo das IAs. O Codex roda um `codex app-server`
@@ -2620,8 +2625,11 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   `config.json` fica na dica do subtítulo). Desde 23/11/2026 são um diálogo largo
   (`LARGURA_DAS_CONFIGURACOES`) com uma coluna à esquerda das partes (`Parte`: Chats, Agentes,
   Revisão, Notificações, Memória, Aparência, Atalhos e Atualizações; no diálogo estreito, só os
-  ícones). Desde 26/11/2026, **Agentes** junta todas as IAs no alto, na lista **IAs** (dono: "uma
-  aba que junte todas"): cada uma com a marca, a versão instalada ou "Não instalado", o
+  ícones). Desde 26/11/2026, **Agentes** junta todas as IAs no alto (dono: "uma
+  aba que junte todas"), desde 18/12/2026 em dois grupos, **Neste computador** e **Para
+  instalar** (o painel de providers do T3 Code): cada uma com a marca e o estado numa linha,
+  "Versão 2.1.328 · com login · nova 2.1.330" ("sem login" em âmbar; a versão dos ACP sai do
+  `--version` deles, lido ao abrir a parte, `Motor::versoes_acp`), ou "Não instalado", o
   **Instalar…** quando falta (o instalador oficial no terminal; o do Claude Code entrou junto) e a
   seta que abre a parte dela (Claude Code, com as contas do Claude; Codex; Gemini), com a seta de
   voltar no cabeçalho. Os "Instalar…" saíram do menu do logo. À
