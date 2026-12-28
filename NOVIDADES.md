@@ -3,6 +3,29 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.15.13
+
+O app inteiro lapidado: a caixa não muda de altura a cada resposta, os menus têm um desenho só e os
+textos ficaram mais claros.
+
+- **Caixa de mensagem.** O relógio, os passos e o que mudou ficam na linha dos botões. Quando falta
+  espaço, sai primeiro o que importa menos, e o parar e o enviar não saem do lugar.
+- **Vários pedidos de permissão.** Os cartões rolam, e o recolhido mostra o comando. Escrever na
+  caixa nega e explica, e ela avisa antes: “Negar os 3 e dizer o que fazer”.
+- **Plano.** O título aparece no cartão, e o que mudar se escreve na caixa de mensagem.
+- **Menus e listas.** Um desenho só no app inteiro, uma linha por item. O mesmo comando tem o mesmo
+  nome no menu e na paleta.
+- **Lista estreita.** O título fica com a linha toda, e a hora vai para a dica.
+- **Busca na conversa.** Abre numa linha própria, sem cobrir as primeiras mensagens.
+- **Resumo da resposta.** Em painel estreito, o tempo e as falhas ficam à vista.
+- **Tabelas.** A coluna de números não quebra mais no meio.
+- **Fluxos.** A hora marcada ganhou os dias da semana, e a etapa que falhou aparece em vermelho.
+- **Conversa grande.** Gravar uma conversa longa não trava mais a janela, e o app abre mais rápido
+  com muitas conversas.
+- **Depois do `/clear`.** A mensagem escrita com a resposta ainda parando entra na conversa nova.
+- **Textos.** Na tela, “conversa”, “resposta” e “Detalhes” no lugar de “chat”, “turno” e “Este
+  chat”. O inglês e o espanhol foram revistos.
+
 ## 0.15.12
 
 Cada agente mostra se está pronto para usar, e várias telas ganharam acabamento.
