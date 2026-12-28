@@ -31,9 +31,9 @@ use crate::{
     agente_codex::{self, ModeloDoCodex},
     agente_gemini,
     contas,
-    modelo::{Agente, Chat},
+    modelo::{Agente, Chat, com_maiuscula},
     motor::{FLUXOS_DESLIGADOS, Motor, Uso, motivo_sem_versao_exata},
-    tema::{Cores, Lucide, Tipo as _, esp, r, raio, tam},
+    tema::{Cores, Lucide, Tipo as _, dentro_da_borda, esp, linear, r, raio, tam},
 };
 
 /// O que os controles da barra de um painel precisam saber.
@@ -53,10 +53,6 @@ impl Barra {
 
     fn estreita(&self) -> bool {
         self.faixa == FaixaCaixa::Estreita
-    }
-
-    fn larga(&self) -> bool {
-        self.faixa == FaixaCaixa::Larga
     }
 
     /// Os chips da caixa: 26 em qualquer largura (protótipo Linear, 25/11/2026).
@@ -262,7 +258,7 @@ fn itens_de_anexar(menu: PopupMenu, d: &DadosAnexar, com_comandos: bool) -> Popu
 
 fn item_de_comandos(janela: WeakEntity<Janela>, painel: u64) -> PopupMenuItem {
     PopupMenuItem::element(|_, _| rotulo_com_gatilho(tr!("Comandos"), "/"))
-        .icon(Lucide::Slash)
+        .icon(Lucide::Terminal)
         .on_click(move |_, window, cx| {
             let _ = janela.update(cx, |this, cx| this.por_na_caixa(painel, "/", window, cx));
         })
@@ -378,7 +374,8 @@ fn linhas_de_versao(escolhido: Option<&str>, em_uso: Option<&str>, motivo: Optio
 /// No jeito do protótipo (26/11/2026): cada modelo com o glifo da marca e a versão no nome
 /// ("Opus 5.5  Dia a dia"); "Outras versões" com a seta na coluna do símbolo; a conta com a
 /// pessoa. As contas e a linha sem versões vão com o símbolo vazio, para o texto alinhar.
-fn itens_de_modelo(linhas: Vec<LinhaDeModelo>, marca: Marca) -> Vec<ItemDeEscolha> {
+/// `padrao`: a linha do modelo que responde sem ninguém ter escolhido, que leva o selo "padrão".
+fn itens_de_modelo(linhas: Vec<LinhaDeModelo>, marca: Marca, padrao: Option<&str>) -> Vec<ItemDeEscolha> {
     linhas
         .into_iter()
         .map(|l| {
@@ -399,7 +396,10 @@ fn itens_de_modelo(linhas: Vec<LinhaDeModelo>, marca: Marca) -> Vec<ItemDeEscolh
             ItemDeEscolha {
                 simbolo: Some(simbolo),
                 descricao: (!l.descricao.is_empty()).then(|| l.descricao.into()),
-                selos: l.em_uso.then(|| Selo::neutro(tr!("em uso"))).into_iter().collect(),
+                selos: match padrao {
+                    Some(p) if p == l.valor => vec![Selo::neutro(tr!("padrão"))],
+                    _ => l.em_uso.then(|| Selo::neutro(tr!("em uso"))).into_iter().collect(),
+                },
                 termos: Some(termos.into()),
                 desabilitado: l.desabilitada.map(Into::into),
                 seta,
@@ -417,19 +417,24 @@ const DO_CODEX: &str = "codex:";
 /// `gemini:<valor>` um modelo da conta. Escolher uma delas passa o chat para o Gemini.
 const DO_GEMINI: &str = "gemini:";
 
-/// A chave do seletor que corresponde ao que o chat usa hoje.
-fn chave_do_modelo(chat: &Chat, padrao_pasta: &str) -> String {
+/// A chave do seletor que corresponde ao que o chat usa hoje. `visto`: o modelo que responde quando
+/// a conversa não escolheu nenhum (`Motor::modelo_do_padrao`); sem ele e sem escolha, nada leva o
+/// visto.
+fn chave_do_modelo(chat: &Chat, padrao_pasta: &str, visto: Option<&str>) -> String {
     let modelo = chat.modelo.clone().unwrap_or_default();
+    let em_uso = || chat.modelo_atual.clone().filter(|m| !m.is_empty()).or_else(|| visto.map(str::to_string)).unwrap_or_default();
     match chat.agente {
         // Seguindo o padrão (sem linha "Padrão" desde o Linear), o visto vai na família que vale:
         // a do padrão das Configurações ou, sem ele, a do modelo que está rodando.
         Agente::Claude if modelo.is_empty() => {
-            let base = if padrao_pasta.is_empty() { chat.modelo_atual.clone().unwrap_or_default() } else { padrao_pasta.to_string() };
+            let base = if padrao_pasta.is_empty() { em_uso() } else { padrao_pasta.to_string() };
             let base = base.to_lowercase();
             MODELOS[1..].iter().map(|(v, _)| *v).find(|v| base.contains(v)).unwrap_or_default().to_string()
         }
         Agente::Claude => modelo,
+        Agente::Codex if modelo.is_empty() => format!("{DO_CODEX}{}", em_uso()),
         Agente::Codex => format!("{DO_CODEX}{modelo}"),
+        outro if modelo.is_empty() => format!("{}{}", prefixo_acp(outro), em_uso()),
         outro => format!("{}{modelo}", prefixo_acp(outro)),
     }
 }
@@ -537,6 +542,11 @@ impl Abertos {
         Abertos { versoes: chat.agente == Agente::Claude && chat.modelo.as_deref().is_some_and(versao_exata), conta: false }
     }
 
+    /// O seletor aberto já nas contas (o `/conta` sem nome).
+    pub(super) fn nas_contas() -> (Self, SharedString) {
+        (Abertos { versoes: false, conta: true }, A_CONTA.into())
+    }
+
     /// A linha de abrir `chave` foi escolhida: abre o que estava fechado e fecha o que estava aberto.
     fn alternar(mut self, chave: &str) -> Self {
         match chave {
@@ -605,8 +615,8 @@ fn grupos_a_vista(partes: &PartesDoSeletor, abertos: Abertos, busca: &str) -> Ve
 }
 
 /// As linhas viram os itens da lista.
-fn em_grupos(grupos: Vec<(Option<String>, Vec<LinhaDeModelo>)>, marca: Marca) -> Vec<GrupoDeEscolha> {
-    grupos.into_iter().map(|(titulo, linhas)| GrupoDeEscolha { titulo: titulo.map(Into::into), itens: itens_de_modelo(linhas, marca) }).collect()
+fn em_grupos(grupos: Vec<(Option<String>, Vec<LinhaDeModelo>)>, marca: Marca, padrao: Option<&str>) -> Vec<GrupoDeEscolha> {
+    grupos.into_iter().map(|(titulo, linhas)| GrupoDeEscolha { titulo: titulo.map(Into::into), itens: itens_de_modelo(linhas, marca, padrao) }).collect()
 }
 
 /// As partes da aba `aba` do seletor. Claude: as famílias, que é o que se usa no dia a dia, as
@@ -728,13 +738,15 @@ pub(super) fn preparar_modelos(
         m.chat(chat).map(|c| {
             let abertos = abertos.unwrap_or_else(|| Abertos::de_partida(c));
             let aba = aba.unwrap_or(c.agente);
-            (partes_do_seletor(m, c, aba), chave_do_modelo(c, padrao_da_pasta(m, c)), abertos, Marca::do_agente(aba))
+            let chave = chave_do_modelo(c, padrao_da_pasta(m, c), m.modelo_do_padrao(c.agente));
+            (partes_do_seletor(m, c, aba), chave, c.modelo.is_none(), abertos, Marca::do_agente(aba))
         })
     };
-    let Some((partes, escolhido, abertos, marca)) = dados else {
+    let Some((partes, escolhido, no_padrao, abertos, marca)) = dados else {
         return;
     };
-    let grupos = em_grupos(grupos_a_vista(&partes, abertos, ""), marca);
+    let padrao = no_padrao.then(|| escolhido.clone());
+    let grupos = em_grupos(grupos_a_vista(&partes, abertos, ""), marca, padrao.as_deref());
     lista.update(cx, |l, cx| {
         // Como no protótipo (26/11/2026): sem a busca (a lista é curta), uma linha por modelo,
         // com o glifo da marca em cada um.
@@ -742,7 +754,7 @@ pub(super) fn preparar_modelos(
         l.uma_linha(true);
         l.ficha_no_escolhido(true);
         l.cursor_em(cursor);
-        l.filtro_proprio(move |busca| em_grupos(grupos_a_vista(&partes, abertos, busca), marca));
+        l.filtro_proprio(move |busca| em_grupos(grupos_a_vista(&partes, abertos, busca), marca, padrao.as_deref()));
         l.definir(grupos, Some(escolhido.into()), cx);
         l.abrir(window, cx);
     });
@@ -779,6 +791,16 @@ fn alternar_aberto(
 
 // ── Esforço ─────────────────────────────────────────────────────────────
 
+/// As barrinhas do esforço de uma conversa: as do nível escolhido; no automático, as do nível que o
+/// modelo usa, a meia luz; e, enquanto não se sabe qual é, o mostrador.
+pub(in crate::ui) fn barras_do_esforco(atual: usize, padrao: Option<usize>) -> BarrinhasDeSinal {
+    match (atual, padrao) {
+        (0, None) => BarrinhasDeSinal::desconhecido(),
+        (0, Some(p)) => BarrinhasDeSinal::new(p as u8, 5).sugerido(),
+        (n, _) => BarrinhasDeSinal::new(n as u8, 5),
+    }
+}
+
 /// As barrinhas do esforço nas cores do arco-íris: o Ultrathink armado.
 fn barras_arco_iris() -> Simbolo {
     Simbolo::Elemento(BarrinhasDeSinal::new(5, 5).arco_iris().into_any_element())
@@ -787,15 +809,6 @@ fn barras_arco_iris() -> Simbolo {
 /// O Ultracode no chip e no popover: o ícone de fluxo em violeta (a cor da automação).
 fn simbolo_ultracode() -> Simbolo {
     Simbolo::Icone(Lucide::Workflow.into(), Some(Cores::violeta()))
-}
-
-/// O motivo vem do motor em minúscula (ele também vai no meio de um aviso).
-fn com_maiuscula(texto: &str) -> String {
-    let mut letras = texto.chars();
-    letras
-        .next()
-        .map(|p| p.to_uppercase().chain(letras).collect())
-        .unwrap_or_default()
 }
 
 struct DadosEsforco {
@@ -808,6 +821,9 @@ struct DadosEsforco {
     ultracode: bool,
     /// Por que o Ultracode não vale nesta conversa.
     sem_ultracode: Option<SharedString>,
+    /// O Ultracode é do Claude Code: nos outros agentes a linha não aparece (não há o que esperar
+    /// para ela valer).
+    com_ultracode: bool,
     /// Outra conversa roda um Ultracode: este espera a vez.
     outro_ultracode: bool,
     /// Um turno com Ultracode nesta conta mostrou os fluxos de agentes desligados.
@@ -907,6 +923,48 @@ fn corpo_do_esforco(d: &Rc<DadosEsforco>, window: &Window) -> impl IntoElement +
         tecla(|_| ESFORCOS.len() - 1),
     );
     let (d2, d4) = (d.clone(), d.clone());
+    let corpo = CorpoPopover::new(d.largura)
+        // O nível já está na pílula do segmentado, logo abaixo.
+        // Linear (26/11/2026): "Esforço" e o atalho à direita, como no protótipo.
+        .cabecalho(CabecalhoPopover::Escolha {
+            simbolo: None,
+            titulo: tr!("Esforço"),
+            valor: None,
+            direita: crate::ui::componentes::teclas(&AbrirEsforco, Some("Vitral"), window),
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(esp::E8)
+                .child({
+                    let d = d.clone();
+                    ControleSegmentado::new(
+                        ("segmentado-esforco", d.painel as usize),
+                        nomes_dos_niveis(d.estreita),
+                        atual,
+                        move |i, _, cx| d.nivel(i, cx),
+                    )
+                    .cor(Cores::ciano())
+                    .largura_total(true)
+                    .compacto(true)
+                    .no_flutuante(true)
+                    // O nível escolhido é a ficha de metal, como o escolhido dos menus.
+                    .solto(true)
+                    .large()
+                })
+                // No automático, qual nível o modelo usa (dono, 13/11/2026: "faz no auto
+                // mostrar qual tá usando").
+                .child(div().metadado().text_color(Cores::tenue()).child(match d.padrao.filter(|_| atual == 0) {
+                    Some(p) => tr!("Usa o padrão do modelo, que agora é o {nivel}.", nivel = crate::i18n::traduzir(ESFORCOS[p].1)),
+                    None => SharedString::from(crate::i18n::traduzir(descricao_do_esforco(atual))),
+                })),
+        );
+    // Sem o Ultrathink: no Claude Code de agora a palavra não faz nada (o `ultrathink_available` do
+    // init vem falso) e o que sobrava era só subir o esforço desta mensagem para Extra, o mesmo que
+    // escolher o Extra aqui em cima (dono, 17/11/2026: "esse funciona mesmo? se não funcionar tira").
+    // A linha de opção tem margem própria; aqui ela alinha com o resto do popover.
+    let corpo = if d.com_ultracode { corpo.rodape(div().flex().flex_col().ml(-dentro_da_borda(12.)).mr(-linear::ITEM_LADO).my(r(-6.)).child(linha_ultracode(d))) } else { corpo };
     div()
         .flex()
         .flex_col()
@@ -918,59 +976,53 @@ fn corpo_do_esforco(d: &Rc<DadosEsforco>, window: &Window) -> impl IntoElement +
         .on_action(move |_: &SelectLast, _, cx| ultimo(cx))
         .on_action(move |_: &AlternarUltracode, _, cx| d4.armar_ultracode(!d4.ultracode, cx))
         .on_action(move |_: &Confirm, _, cx| abrir_ou_fechar(&d2.janela, d2.painel, PopCaixa::Esforco, false, cx))
-        .child(
-            CorpoPopover::new(d.largura)
-                // O nível já está na pílula do segmentado, logo abaixo.
-                // Linear (26/11/2026): "Esforço" e o atalho à direita, como no protótipo.
-                .cabecalho(CabecalhoPopover::Escolha {
-                    simbolo: None,
-                    titulo: tr!("Esforço"),
-                    valor: None,
-                    dica: gpui_kit::component::kbd::Kbd::binding_for_action(&AbrirEsforco, Some("Vitral"), window)
-                        .map(|k| SharedString::from(k.partes().join(" "))),
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(esp::E8)
-                        .child({
-                            let d = d.clone();
-                            ControleSegmentado::new(
-                                ("segmentado-esforco", d.painel as usize),
-                                nomes_dos_niveis(d.estreita),
-                                atual,
-                                move |i, _, cx| d.nivel(i, cx),
-                            )
-                            .cor(Cores::ciano())
-                            .largura_total(true)
-                            .compacto(true)
-                            .no_flutuante(true)
-                            // O nível escolhido é a ficha de metal, como o escolhido dos menus.
-                            .solto(true)
-                            .large()
-                        })
-                        // No automático, qual nível o modelo usa (dono, 13/11/2026: "faz no auto
-                        // mostrar qual tá usando").
-                        .child(div().metadado().text_color(Cores::tenue()).child(match d.padrao.filter(|_| atual == 0) {
-                            Some(p) => tr!("Usa o padrão do modelo, que agora é o {nivel}.", nivel = crate::i18n::traduzir(ESFORCOS[p].1)),
-                            None => SharedString::from(crate::i18n::traduzir(descricao_do_esforco(atual))),
-                        })),
-                )
-                .rodape(
-                    // A linha de opção tem margem própria; aqui ela alinha com o resto do popover.
-                    div()
-                        .flex()
-                        .flex_col()
-                        .mx(r(-12.))
-                        .my(r(-6.))
-                        // Sem o Ultrathink: no Claude Code de agora a palavra não faz nada (o
-                        // `ultrathink_available` do init vem falso) e o que sobrava era só subir o
-                        // esforço desta mensagem para Extra, o mesmo que escolher o Extra aqui em
-                        // cima (dono, 17/11/2026: "esse funciona mesmo? se não funcionar tira").
-                        .child(linha_ultracode(d)),
-                ),
-        )
+        .child(corpo)
+}
+
+/// Como o modelo da conversa se chama na caixa.
+pub(super) struct NomesDoModelo {
+    /// Curto, no chip: a família no Claude ("Opus"), o modelo nos outros.
+    pub no_chip: String,
+    /// Inteiro, na dica: "Claude Opus 5.5".
+    pub inteiro: String,
+    /// De onde ele vem: "padrão · em uso: claude-opus-5-5".
+    pub detalhe: String,
+}
+
+pub(super) fn nomes_do_modelo(motor: &Motor, chat: &Chat) -> NomesDoModelo {
+    let agente = chat.agente;
+    // Antes da primeira resposta, o que o agente usou na conversa mais recente que também segue
+    // o padrão: "Padrão" (ou o nome do agente) no chip não dizia com quem se ia falar.
+    let em_uso = chat.modelo_atual.clone().filter(|m| !m.is_empty());
+    let visto = em_uso.clone().or_else(|| motor.modelo_do_padrao(agente).filter(|_| chat.modelo.is_none()).map(str::to_string));
+    match agente {
+        Agente::Codex => {
+            let inteiro = chat.modelo.clone().or(visto).map_or_else(|| "Codex".to_string(), |m| agente_codex::nome_do_modelo(&m));
+            let detalhe = if chat.modelo.is_some() { tr!("do Codex, escolhido nesta conversa") } else { tr!("o modelo que o Codex escolher") };
+            NomesDoModelo { no_chip: agente_codex::nome_no_chip(&inteiro), inteiro, detalhe: detalhe.to_string() }
+        }
+        Agente::Gemini => {
+            let nome = chat.modelo.as_deref().map_or_else(|| visto.unwrap_or_else(|| "Gemini".to_string()), agente_gemini::nome_do_modelo);
+            let detalhe = if chat.modelo.is_some() { tr!("pelo Antigravity, escolhido nesta conversa") } else { tr!("o modelo que o Antigravity escolher") };
+            NomesDoModelo { no_chip: nome.clone(), inteiro: nome, detalhe: detalhe.to_string() }
+        }
+        outro if outro.acp() => {
+            let nome = chat.modelo.as_deref().map_or_else(|| visto.unwrap_or_else(|| outro.nome().to_string()), |m| agente_gemini::nome_do_modelo_de(outro, m));
+            let detalhe = if chat.modelo.is_some() { tr!("do {agente}, escolhido nesta conversa", agente = outro.nome()) } else { tr!("o modelo que o {agente} escolher", agente = outro.nome()) };
+            NomesDoModelo { no_chip: nome.clone(), inteiro: nome, detalhe: detalhe.to_string() }
+        }
+        _ => {
+            let efetivo = chat.modelo.clone().unwrap_or_else(|| padrao_da_pasta(motor, chat).to_string());
+            let nome = rotulo_modelo(&efetivo, visto.as_deref());
+            let detalhe = match (&chat.modelo, &em_uso) {
+                (None, Some(m)) => tr!("padrão · em uso: {m}", m = m),
+                (None, None) => tr!("padrão"),
+                (Some(_), Some(m)) => tr!("em uso: {m}", m = m),
+                (Some(_), None) => tr!("escolhido nesta conversa"),
+            };
+            NomesDoModelo { no_chip: super::nome_da_familia(&nome).to_string(), inteiro: com_claude(&nome), detalhe: detalhe.to_string() }
+        }
+    }
 }
 
 impl Janela {
@@ -979,8 +1031,8 @@ impl Janela {
         let mudado = chat.permissao.as_ref().is_some_and(|p| *p != motor.config.permissao);
         // No Codex o modo vira o sandbox dele, e é isso que a dica explica; no Gemini, o modo dele.
         let descricao = match chat.agente {
-            Agente::Codex => SharedString::from(agente_codex::dica_da_permissao(&atual)),
-            Agente::Gemini => SharedString::from(agente_gemini::dica_da_permissao(&atual)),
+            Agente::Codex => SharedString::from(crate::i18n::traduzir(agente_codex::dica_da_permissao(&atual))),
+            Agente::Gemini => SharedString::from(crate::i18n::traduzir(agente_gemini::dica_da_permissao(&atual))),
             Agente::Claude => SharedString::from(crate::i18n::traduzir(descricao_do_modo(&atual))),
             // Os ACP novos: o modo vai pela sessão quando o agente o tem; o Sem perguntar, o
             // Vitral aprova sozinho.
@@ -1013,68 +1065,35 @@ impl Janela {
             .into_any_element()
     }
 
+    /// `com_nome`: o nome da família ao lado da marca, quando a fileira tem lugar (`fileira::Cabe`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn chip_modelo(
         &self,
         motor: &Motor,
         chat: &Chat,
         ix: usize,
         b: &Barra,
+        com_nome: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let padrao = padrao_da_pasta(motor, chat).to_string();
-        let efetivo = chat.modelo.clone().unwrap_or(padrao);
-        let em_uso = chat.modelo_atual.clone().filter(|m| !m.is_empty());
-        let (curto, nome, detalhe) = if chat.agente == Agente::Codex {
-            let curto = chat.modelo.as_deref().map_or_else(|| "Codex".to_string(), agente_codex::nome_do_modelo);
-            let detalhe = if chat.modelo.is_some() { tr!("do Codex, escolhido nesta conversa") } else { tr!("o modelo que o Codex escolher") };
-            (curto.clone(), curto, detalhe.to_string())
-        } else if chat.agente == Agente::Gemini {
-            let curto = chat.modelo.as_deref().map_or_else(
-                || em_uso.clone().unwrap_or_else(|| "Gemini".to_string()),
-                agente_gemini::nome_do_modelo,
-            );
-            let detalhe = if chat.modelo.is_some() { tr!("pelo Antigravity, escolhido nesta conversa") } else { tr!("o modelo que o Antigravity escolher") };
-            (curto.clone(), curto, detalhe.to_string())
-        } else if chat.agente.acp() {
-            let agente = chat.agente;
-            let curto = chat.modelo.as_deref().map_or_else(
-                || em_uso.clone().unwrap_or_else(|| agente.nome().to_string()),
-                |m| agente_gemini::nome_do_modelo_de(agente, m),
-            );
-            let detalhe = if chat.modelo.is_some() { tr!("do {agente}, escolhido nesta conversa", agente = agente.nome()) } else { tr!("o modelo que o {agente} escolher", agente = agente.nome()) };
-            (curto.clone(), curto, detalhe.to_string())
-        } else {
-            let curto = rotulo_modelo(&efetivo, em_uso.as_deref());
-            let detalhe = match (&chat.modelo, &em_uso) {
-                (None, Some(m)) => tr!("padrão · em uso: {m}", m = m),
-                (None, None) => tr!("padrão"),
-                (Some(_), Some(m)) => tr!("em uso: {m}", m = m),
-                (Some(_), None) => tr!("escolhido nesta conversa"),
-            };
-            (curto.clone(), com_claude(&curto), detalhe.to_string())
-        };
+        let NomesDoModelo { no_chip, inteiro, detalhe } = nomes_do_modelo(motor, chat);
         // Na dupla, o chip mostra só quem responde a uma mensagem sem "@" (`AlvoDaDupla::OsDois`
         // vai a `chat.agente`). As duas marcas juntas liam como "a revisão do outro ainda está
         // ligada", mesmo com o outro parado no limite do plano (dono, 25/11/2026: "deixa só o que
         // vai sair se eu mandar uma mensagem normal"). O @ da caixa continua oferecendo os dois.
         let aberto = self.pop_caixa == Some((b.painel, PopCaixa::Modelo));
         let simbolo = Simbolo::Marca(Marca::do_agente(chat.agente));
-        // Na caixa estreita (3 painéis a 150%) o modo e o esforço viram só o ícone, e o modelo
-        // guarda o nome da família ("Opus", "Fable"): é o que diz com quem se fala. Só quando a
-        // largura ainda dá (`modelo_so_icone`, medido como o esforço: `decidir_esforco`).
-        // Linear (25/11/2026): a marca e o nome da família ("Opus") em qualquer largura, sem a
-        // seta; o nome inteiro vai na dica.
-        let familia = self.paineis[ix].modelo_so_icone.is_none();
-        let rotulo_do_chip = if chat.agente == Agente::Claude { super::nome_da_familia(&curto).to_string() } else { curto };
-        let mut chip = Chip::new(b.id("chip-modelo"), rotulo_do_chip)
+        // Linear (25/11/2026): a marca e o nome da família ("Opus"), que é o que diz com quem se
+        // fala, sem a seta; o nome inteiro vai na dica.
+        let mut chip = Chip::new(b.id("chip-modelo"), no_chip)
             .simbolo(simbolo)
             .tamanho(b.tamanho())
             .cor_rotulo(Cores::texto_da_fala())
-            .so_icone(!familia)
+            .so_icone(!com_nome)
             .aberto(aberto);
         if !aberto {
-            chip = chip.dica_acao(tr!("Modelo: {nome}\n{detalhe}", nome = nome, detalhe = detalhe), Box::new(AbrirModelo), Some("Vitral"));
+            chip = chip.dica_acao(tr!("Modelo: {nome}\n{detalhe}", nome = inteiro, detalhe = detalhe), Box::new(AbrirModelo), Some("Vitral"));
         }
         let lista = self.paineis[ix].busca_modelo.clone();
         let foco = lista.read(cx).focus_handle(cx);
@@ -1083,7 +1102,7 @@ impl Janela {
         let aba = self.aba_do_modelo.filter(|(p, _)| *p == painel).map_or(chat.agente, |(_, a)| a);
         let com_abas = com_abas_de_agente(chat);
         let agentes_das_abas = abas_de_agente(chat);
-        // Os agentes sem login: o ícone ganha o ponto âmbar e a dica diz (como o "Not
+        // Os agentes sem login: o ícone ganha o ponto azul-claro e a dica diz (como o "Not
         // authenticated" do seletor do T3 Code); escolher um deles cairia no erro do login.
         let sem_login: Vec<Agente> = agentes_das_abas.iter().copied().filter(|a| motor.login_do_agente(*a) == Some(false)).collect();
         let largura = b.largura_popover().px();
@@ -1236,7 +1255,6 @@ impl Janela {
         chat: &Chat,
         ix: usize,
         b: &Barra,
-        compacto: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1262,10 +1280,9 @@ impl Janela {
             tr!("Esforço: {nivel}", nivel = nome)
         };
         let base = if ultracode {
-            // Com o Ultrathink junto, as barrinhas em arco-íris; só o ícone, o do fluxo.
-            let simbolo = if armado && !b.estreita() && !compacto { barras_arco_iris() } else { simbolo_ultracode() };
+            // Com o Ultrathink junto continua o ícone do fluxo: a dica diz os dois.
             Chip::new(b.id("chip-esforco"), "Ultracode")
-                .simbolo(simbolo)
+                .simbolo(simbolo_ultracode())
                 .cor_rotulo(Cores::violeta())
                 .so_icone(true)
         } else if armado {
@@ -1274,15 +1291,10 @@ impl Janela {
                 .arco_iris()
                 .so_icone(true)
         } else {
-            // No automático, as barrinhas e o rótulo dizem o nível que ele usa ("Auto · Extra").
-            let no_auto = padrao.filter(|_| atual == 0);
-            let rotulo: SharedString = match no_auto.filter(|_| b.larga()) {
-                Some(p) => tr!("Auto · {nivel}", nivel = crate::i18n::traduzir(ESFORCOS[p].1)),
-                None => SharedString::from(nome),
-            };
-            // Só as barrinhas (protótipo Linear, 25/11/2026); o nível vai na dica.
-            let chip = Chip::new(b.id("chip-esforco"), rotulo)
-                .simbolo(Simbolo::Sinal { nivel: no_auto.unwrap_or(atual) as u8, total: 5 })
+            // Só as barrinhas (protótipo Linear, 25/11/2026), com o nível que o automático usa; o
+            // nome vai na dica.
+            let chip = Chip::new(b.id("chip-esforco"), SharedString::from(nome))
+                .simbolo(Simbolo::Elemento(barras_do_esforco(atual, padrao).into_any_element()))
                 .so_icone(true);
             chip.mudado(atual != 0)
         };
@@ -1306,6 +1318,7 @@ impl Janela {
             fluxos_desligados: motor.fluxos_desligados(chat),
             modo_pergunta: !matches!(motor.permissao_de(chat).as_str(), "bypassPermissions" | "auto"),
             sem_ultracode,
+            com_ultracode: chat.agente == Agente::Claude,
             estreita: b.estreita(),
             largura: b.largura_popover(),
             foco: self.paineis[ix].foco_esforco.clone(),
@@ -1393,7 +1406,7 @@ impl Janela {
                                     let _ = janela.update(cx, |this, cx| this.abrir_mapa_de_agentes(chat.clone(), window, cx));
                                 },
                             )),
-                            ItemDoMais::SessaoNova => menu.item(PopupMenuItem::new(tr!("Limpar a conversa")).icon(Lucide::RefreshCw).on_click(move |_, _, cx| {
+                            ItemDoMais::SessaoNova => menu.item(PopupMenuItem::new(tr!("Limpar a conversa")).icon(Lucide::Eraser).on_click(move |_, _, cx| {
                                 if let Some(m) = &motor_e {
                                     m.update(cx, |m, cx| m.nova_sessao(&chat, cx));
                                 }
@@ -1428,8 +1441,8 @@ impl Janela {
     }
 }
 
-/// A largura do "…", a 100%: a do protótipo (o `menu-justo` dele, de 268).
-const LARGURA_DO_MAIS: f32 = 268.;
+/// A largura do "…", a 100%: a dos menus com atalho ou gatilho na ponta (o do painel, o do logo).
+const LARGURA_DO_MAIS: f32 = 260.;
 
 /// O rótulo de cada seção do "…", como no protótipo: "Anexar", "Mandar" e "Conversa". O grupo
 /// é reconhecido pelo primeiro item (`grupos_do_mais` nunca mistura os três).
@@ -1740,7 +1753,7 @@ mod testes {
         assert_eq!(titulos(&linhas), ["Fable", "Opus", "Sonnet", "Haiku"]);
         assert_eq!(linhas[1].versao.as_deref(), Some("5.5"));
         assert_eq!(linhas[1].descricao, "Dia a dia");
-        let itens = super::itens_de_modelo(linhas.clone(), crate::ui::componentes::Marca::Claude);
+        let itens = super::itens_de_modelo(linhas.clone(), crate::ui::componentes::Marca::Claude, None);
         assert_eq!(itens[1].titulo.as_ref(), "Opus 5.5");
         assert!(itens[1].selos.is_empty());
         // Seguindo o padrão, o visto (a chave do chat) diz qual vale: nenhum selo.
@@ -1791,12 +1804,20 @@ mod testes {
         use super::chave_do_modelo;
         use crate::modelo::Chat;
         let mut chat = Chat::novo("c".into(), "t", std::path::PathBuf::from("/p"));
-        assert_eq!(chave_do_modelo(&chat, "sonnet"), "sonnet");
-        assert_eq!(chave_do_modelo(&chat, ""), "");
+        assert_eq!(chave_do_modelo(&chat, "sonnet", None), "sonnet");
+        assert_eq!(chave_do_modelo(&chat, "", None), "");
+        // Antes da primeira resposta, o que respondeu na conversa mais recente que segue o padrão.
+        assert_eq!(chave_do_modelo(&chat, "", Some("claude-fable-5-2")), "fable");
         chat.modelo_atual = Some("claude-opus-5-5".into());
-        assert_eq!(chave_do_modelo(&chat, ""), "opus");
+        assert_eq!(chave_do_modelo(&chat, "", Some("claude-fable-5-2")), "opus");
         chat.modelo = Some("haiku".into());
-        assert_eq!(chave_do_modelo(&chat, "sonnet"), "haiku");
+        assert_eq!(chave_do_modelo(&chat, "sonnet", None), "haiku");
+        // O Codex no padrão marca o modelo que respondeu; antes disso, o que se viu noutra conversa.
+        let mut codex = Chat::novo("x".into(), "t", std::path::PathBuf::from("/x"));
+        codex.agente = crate::modelo::Agente::Codex;
+        assert_eq!(chave_do_modelo(&codex, "", Some("gpt-6.1-sol")), "codex:gpt-6.1-sol");
+        codex.modelo_atual = Some("gpt-6.1-luna".into());
+        assert_eq!(chave_do_modelo(&codex, "", Some("gpt-6.1-sol")), "codex:gpt-6.1-luna");
     }
 
     #[test]

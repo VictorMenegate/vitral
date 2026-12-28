@@ -33,26 +33,26 @@ stop the work, and agents that can work together. That is what Vitral is.
   and what is running sit on top, then pinned chats, then the rest. Ctrl+K searches titles,
   messages and folders.
 - **Each chat works directly in a folder.** The agent runs in your folder, as in a terminal: no
-  copy and no merge step. **New chat in another folder…** offers the folders that already have
+  copy and no merge step. **Chat in another folder…** offers the folders that already have
   chats, any folder on your computer, or **No folder**, just to talk.
-- **Side by side.** Up to 4 conversations in panes, each pane with tabs. Drag a chat to the middle
+- **Side by side.** Up to 4 chats in panes, each pane with tabs. Drag a chat to the middle
   of a pane to make it a tab, or to the edge to open it beside.
-- **Switch agents mid-conversation.** Pick another agent's model and the chat moves to it with what
+- **Switch agents mid-chat.** Pick another agent's model and the chat moves to it with what
   was already said. A second agent can review every edit automatically.
 - **Bring your history.** Claude Code sessions from the terminal and the VS Code extension become
   chats, with their history, in their own folder.
 
 ### See and control what agents do
 
-- **The whole trail of each turn.** A turn folds into one line ("Worked 6 min · 13 commands · edited
-  cart.py") that opens every command, edit and subagent, with tokens and time.
+- **The whole trail of each reply.** The work folds into one line ("Worked 6 min · 13 commands ·
+  edited cart.py") that opens every command, edit and subagent, with tokens and time.
 - **Permissions in plain sight.** Each request is a card with the full command. Anything risky
   (`rm -rf`, `sudo`, `| sh`) asks you to hold the button before allowing.
-- **Review and undo.** The **This chat** panel shows what the chat edited and, under **In the
+- **Review and undo.** The **Details** panel shows what the chat edited and, under **In the
   folder**, everything git sees changed, with the diff and an **Undo** per file. **Restore files**
   on one of your messages puts back what the agent changed since then.
 - **Plan limits do not stop the work.** At an account's limit, the chat continues on another
-  account, or repeats the turn by itself when the limit resets.
+  account, or repeats the request by itself when the limit resets.
 
 ### Bots, channels and workflows
 
@@ -70,7 +70,7 @@ stop the work, and agents that can work together. That is what Vitral is.
 
 ![A channel with three bots, each with its own face: you ask what is missing for a launch, the lead bot hands the work to the writer and the reviewer, and their answers come back to the channel](docs/imagens/bots-canal.png)
 
-![A workflow drawn as a board: the trigger with a daily schedule, then two steps that run together side by side, each with its bot, its request, a condition, the fields its answer must return and its last answer](docs/imagens/fluxo.png)
+![A workflow drawn as a board: the trigger set for Mondays at 8, then two steps that run together side by side, each with its bot, its request, a condition, the fields its answer must return and its last answer](docs/imagens/fluxo.png)
 
 ![Creating a bot: a big face with a color to pick, the name, the role, what it does, the AI, and ready-made templates below](docs/imagens/bot-novo.png)
 
@@ -82,11 +82,13 @@ Agents open pages, read them, click and fill forms in a browser inside Vitral. T
 shows the pages they opened as thumbnails, with what each agent is doing on its page; click one and
 the browser takes the whole window, with the page at full size, the agents' tabs on top and a box
 to talk to the agent below it. The browser belongs to the agent: you can click and type on the same
-page, and an address you open in its tab is one it sees and can use. Each site asks your permission, addresses on your own machine's network never open, and
-what a page says reaches the agent marked as third-party text. When only you can go on (a password,
-a code, a CAPTCHA), the agent asks, the browser comes to the front, and what you type never passes
-through the model. It needs a Chromium-based browser installed (Chrome, Chromium, Edge, Brave or
-Helium); on Linux, Vitral talks to it through a private pipe, with no port open.
+page, and an address you open in its tab is one it sees and can use. The chat tells you when its
+agent opened a page, with a thumbnail and what it is doing there. Each site asks your permission,
+addresses on your own machine's network never open, and what a page says reaches the agent marked as
+third-party text. When only you can go on (a password, a code, a CAPTCHA), the agent asks, the
+browser comes to the front, and what you type never passes through the model. It needs a
+Chromium-based browser installed (Chrome, Chromium, Edge, Brave or Helium); on Linux, Vitral talks
+to it through a private pipe, with no port open.
 
 ![A bot's chat on the left and, in the right panel, the page it opened as a thumbnail: a shop checkout where it applied a discount code](docs/imagens/navegador.png)
 
@@ -98,7 +100,7 @@ your own computer, so the audio never leaves it. The speech model (670 MB) downl
 ### And also
 
 - **Nothing is lost on a crash.** If Vitral closes or the computer shuts down, what was running
-  stays paused with **Resume**. While a chat is working, the computer does not suspend.
+  stays paused with **Resume**. While an agent is working, the computer does not suspend.
 - **Suggested next message.** After each reply the box suggests what to send next; Tab accepts it.
 - **Ideas board** (Ctrl+I) for what to do later.
 - **Team memory.** Connect a shared memory server and agents share what they learn; you search and
@@ -110,7 +112,7 @@ your own computer, so the audio never leaves it. The speech model (670 MB) downl
 
 ### Finding what was said
 
-Ctrl+F searches inside the conversation, with a counter, F3 to move between matches and the matches
+Ctrl+F searches inside the chat, with a counter, F3 to move between matches and the matches
 highlighted, ignoring accents and case.
 
 ![Search inside the conversation: the field with a search term, the match counter and the matches highlighted along the conversation](docs/imagens/busca-na-conversa.png)
@@ -202,7 +204,7 @@ you
 Yes: Vitral runs them in one window, many at once, with their own logins.
 
 **Can I run several AI coding agents in parallel on the same project?**
-Yes. Each chat works in its folder, and the conversation warns you when two chats edit the same file.
+Yes. Each chat works in its folder, and Vitral warns you when two chats edit the same file.
 
 **Does it need an API key?**
 No. It uses the login and the plan of each agent you already have.

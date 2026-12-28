@@ -88,6 +88,15 @@ pub fn com_cor(mut feicao: Feicao, cor: Option<f32>) -> Feicao {
     feicao
 }
 
+/// A cor da lista mais perto do giro `vale`, dando a volta na roda (0,99 é vizinho do 0).
+pub fn cor_mais_perto(vale: f32) -> usize {
+    let distancia = |giro: f32| {
+        let d = (giro - vale).rem_euclid(1.);
+        d.min(1. - d)
+    };
+    (0..CORES_DO_ROSTO.len()).min_by(|a, b| distancia(CORES_DO_ROSTO[*a]).total_cmp(&distancia(CORES_DO_ROSTO[*b]))).unwrap_or(0)
+}
+
 /// As cores que a tela oferece para o rosto: o giro do matiz, a roda inteira em passos iguais.
 pub const CORES_DO_ROSTO: [f32; 12] = [0., 0.083, 0.166, 0.25, 0.333, 0.416, 0.5, 0.583, 0.666, 0.75, 0.833, 0.916];
 
@@ -117,12 +126,22 @@ fn rosto_de(feicao: Feicao, lado: f32, olhar: Olhar) -> impl IntoElement {
 #[cfg(test)]
 mod testes {
     // Sem `use super::*`: o `gpui_kit::*` de lá traz um `test` que toma o lugar do `#[test]`.
-    use super::{Olhar, feicao, pintar_rosto};
+    use super::{CORES_DO_ROSTO, Olhar, cor_mais_perto, feicao, pintar_rosto};
 
     /// A luz (0 a 255) do ponto (fração do lado) e o alfa dele.
     fn ponto(bgra: &[u8], lado: usize, fx: f32, fy: f32) -> (u32, u8) {
         let i = (((fy * lado as f32) as usize).min(lado - 1) * lado + ((fx * lado as f32) as usize).min(lado - 1)) * 4;
         ((u32::from(bgra[i]) + u32::from(bgra[i + 1]) + u32::from(bgra[i + 2])) / 3, bgra[i + 3])
+    }
+
+    #[test]
+    fn a_cor_em_vigor_marca_a_ficha_mais_perto_dando_a_volta_na_roda() {
+        for (i, giro) in CORES_DO_ROSTO.iter().enumerate() {
+            assert_eq!(cor_mais_perto(*giro), i);
+        }
+        assert_eq!(cor_mais_perto(0.26), 3);
+        // Do fim da roda, a mais perto é a primeira.
+        assert_eq!(cor_mais_perto(0.98), 0);
     }
 
     #[test]

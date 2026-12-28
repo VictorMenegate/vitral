@@ -1037,7 +1037,7 @@ pub fn marco(i: &Importada) -> String {
 pub const AVISO_EM_USO: &str = "Esta conversa estava aberta no Claude Code quando foi trazida. A primeira \
 mensagem daqui continua numa cópia dela; a de lá segue como está.";
 
-/// O que "Este chat" diz da conversa trazida. Sem o caminho: ele já está na linha Pasta, logo
+/// O que "Detalhes" diz da conversa trazida. Sem o caminho: ele já está na linha Pasta, logo
 /// abaixo, em mono (relatório de design, 16/11/2026).
 pub fn descricao(i: &Importada) -> String {
     let de = match i.origem.as_str() {

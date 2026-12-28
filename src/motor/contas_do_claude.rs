@@ -362,7 +362,7 @@ impl Motor {
         let nome = self.nome_da_conta(&atual);
         self.avisar(
             chat,
-            &format!("A conta {nome} perdeu o login no Claude Code. Entre nela de novo em Contas do Claude (menu do logo) e use Tentar de novo."),
+            &format!("A conta {nome} perdeu o login no Claude Code. Entre nela de novo em Configurações > Agentes > Claude Code e use Tentar de novo."),
             true,
         );
         false
@@ -573,6 +573,12 @@ impl Motor {
             return;
         }
         let alvo = crate::ui::acentos_normalizados(argumento);
+        // Com uma só, não há o que trocar nem o que listar.
+        if alvo.is_empty() && self.contas.len() < 2 {
+            self.avisar(chat_id, "Só há uma conta do Claude neste computador. Adicione outra em Configurações > Agentes > Claude Code.", false);
+            cx.notify();
+            return;
+        }
         if alvo.is_empty() {
             let escolha = self.escolha_de_conta(&chat);
             let usada = self.conta_para(&chat);
@@ -594,7 +600,7 @@ impl Motor {
                     format!("{}{marca}: {estado}", c.nome)
                 })
                 .collect();
-            let modo = if escolha == contas::AUTOMATICA { " A escolha deste chat é a Automática." } else { "" };
+            let modo = if escolha == contas::AUTOMATICA { " A escolha desta conversa é a Automática." } else { "" };
             self.avisar(chat_id, &format!("Contas do Claude: {}.{modo} Troque com /conta <nome>, /conta automática ou /conta padrão.", linhas.join("; ")), false);
             cx.notify();
             return;
@@ -621,7 +627,7 @@ impl Motor {
         };
         // Sem login, a troca não valeria: o turno iria noutra conta.
         if nova.as_ref().is_some_and(|id| self.conta_sem_login(id)) {
-            self.avisar(chat_id, &format!("A conta {nome} está sem login, e este chat continua na de antes. Entre nela em Contas do Claude (menu do logo)."), false);
+            self.avisar(chat_id, &format!("A conta {nome} está sem login, e esta conversa continua na de antes. Entre nela em Configurações > Agentes > Claude Code."), false);
             cx.notify();
             return;
         }
@@ -630,8 +636,8 @@ impl Motor {
             c.conta = nova;
         }
         let aviso = match volta {
-            Some(volta) => format!("Este chat passa a usar a conta {nome}, que está no limite do plano e volta {}.", crate::modelo::quando_local(volta)),
-            None => format!("Este chat passa a usar a conta {nome}; vale no próximo turno."),
+            Some(volta) => format!("Esta conversa passa a usar a conta {nome}, que está no limite do plano e volta {}.", crate::modelo::quando_local(volta)),
+            None => format!("Esta conversa passa a usar a conta {nome} na próxima resposta."),
         };
         self.avisar(chat_id, &aviso, false);
         self.salvar();

@@ -46,7 +46,7 @@ impl Motor {
                 self.filas.entry(chat_id.to_string()).or_default().push(nota);
             }
         } else {
-            self.avisar(chat_id, &format!("O Codex deste chat passa a usar a conta {}.", nova.nome), false);
+            self.avisar(chat_id, &format!("O Codex desta conversa passa a usar a conta {}.", nova.nome), false);
         }
         self.salvar();
         cx.notify();
@@ -56,7 +56,7 @@ impl Motor {
     /// ela.
     fn entrar_e_usar_conta_codex(&mut self, chat_id: &str, conta: ContaCodex, cx: &mut Context<Self>) {
         self.entrar_conta_codex(&conta.id);
-        self.avisar(chat_id, &format!("A conta {} do Codex está sem login. Entre nela no terminal que abriu: o chat passa a ela em seguida.", conta.nome), false);
+        self.avisar(chat_id, &format!("A conta {} do Codex está sem login. Entre nela no terminal que abriu: a conversa passa a ela em seguida.", conta.nome), false);
         let chat = chat_id.to_string();
         cx.spawn(async move |motor, cx| {
             for _ in 0..200 {
@@ -93,7 +93,7 @@ impl Motor {
         }
         self.avisar(
             chat_id,
-            &format!("O Codex deste chat passa à conta {}, numa sessão nova: a conversa até aqui vai junto com a próxima mensagem.", nova.nome),
+            &format!("O Codex desta conversa passa à conta {}, numa sessão nova: a conversa até aqui vai junto com a próxima mensagem.", nova.nome),
             false,
         );
         let arquivo = arquivo?;
@@ -106,6 +106,15 @@ impl Motor {
         Some(Entrada { de: Some("Vitral".into()), texto, registrada: true, nota: true, ..Entrada::default() })
     }
 
+    /// O agente desta conversa tem mais de uma conta (o `/conta` sem nome só abre o seletor então).
+    pub fn tem_outra_conta(&self, chat: &Chat) -> bool {
+        match chat.agente {
+            crate::modelo::Agente::Claude => self.contas.len() > 1,
+            crate::modelo::Agente::Codex => self.contas_codex.len() > 1,
+            _ => false,
+        }
+    }
+
     /// O `/conta` num chat do Codex: sem nome, as contas e a em uso; com nome (ou o começo dele) ou
     /// "padrão", troca a deste chat.
     pub(super) fn comando_conta_codex(&mut self, chat_id: &str, argumento: &str, cx: &mut Context<Self>) {
@@ -113,6 +122,11 @@ impl Motor {
             return;
         };
         let alvo = crate::ui::acentos_normalizados(argumento);
+        if alvo.is_empty() && self.contas_codex.len() < 2 {
+            self.avisar(chat_id, "Só há uma conta do Codex neste computador. Adicione outra em Configurações > Agentes > Codex.", false);
+            cx.notify();
+            return;
+        }
         if alvo.is_empty() {
             let usada = self.conta_codex_para(chat).id;
             let linhas: Vec<String> = self

@@ -29,7 +29,7 @@ use crate::{
     contas::{self, Conta, Login},
     modelo::novo_id,
     motor::Motor,
-    tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, r},
+    tema::{Cores, FONTE_MONO, Lucide, Tipo as _, dentro_da_borda, esp, r},
 };
 
 enum EstadoLogin {
@@ -251,7 +251,7 @@ impl PainelContas {
                     .next()
                     .filter(|n| !n.is_empty())
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("Conta {}", quantas + 1));
+                    .unwrap_or_else(|| tr!("Conta {nome}", nome = quantas + 1).to_string());
                 let conta = Conta { id, nome, email: email.clone(), plano };
                 self.motor.update(cx, |m, cx| m.adicionar_conta(conta, cx));
                 self.lista_recolhida = false;
@@ -449,9 +449,9 @@ impl PainelContas {
         let (depois, conta) = (self.depois.as_ref()?, self.refazendo.as_ref()?);
         let nome = self.motor.read(cx).nome_da_conta(conta);
         let texto = match depois {
-            DepoisDoLogin::Usar(Alvo::Chat(_)) => tr!("Ao entrar, este chat passa a usar ela."),
+            DepoisDoLogin::Usar(Alvo::Chat(_)) => tr!("Ao entrar, esta conversa passa a usar a conta."),
             DepoisDoLogin::Usar(Alvo::Padrao) => tr!("Ao entrar, ela passa a ser a conta padrão."),
-            DepoisDoLogin::Continuar(_) => tr!("Ao entrar, o chat continua de onde parou."),
+            DepoisDoLogin::Continuar(_) => tr!("Ao entrar, a conversa continua de onde parou."),
         };
         Some(Alerta::new(Tom::Atencao, texto).titulo(tr!("A {conta} está sem login", conta = nome)))
     }
@@ -683,10 +683,10 @@ impl Render for PainelContas {
                 .child(grupo)
                 .child(
                     div()
-                        .px(r(4.))
+                        .px(dentro_da_borda(12.))
                         .metadado()
                         .text_color(Cores::tenue())
-                        .child(tr!("A padrão vale para os chats que não escolheram outra.")),
+                        .child(tr!("A padrão vale para as conversas que não escolheram outra.")),
                 )
                 .into_any_element()
         };
@@ -713,7 +713,7 @@ impl Render for PainelContas {
                 .into_any_element(),
         };
         let erro = self.erro.clone().map(|erro| {
-            Alerta::new(Tom::Erro, erro).titulo(tr!("Não deu para entrar")).acao(
+            Alerta::new(Tom::Erro, erro).titulo(tr!("Não entrou. Tente de novo")).acao(
                 botao_fantasma("login-de-novo", Some(Lucide::RotateCw.into()), tr!("Tentar de novo"), TamanhoBotao::Barra, window, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.de_novo(window, cx))),
             )
@@ -754,7 +754,7 @@ pub(super) fn confirmar_desconectar(motor: Entity<Motor>, id: String, window: &m
                 icone: Lucide::Unplug.into(),
                 titulo: tr!("Sair da conta principal?").into(),
                 texto: tr!("O Claude Code sai do login dela neste computador. Depois, entre de novo com a conta que quiser.").into(),
-                detalhes: vec![(Lucide::MessagesSquare.into(), tr!("Os chats ficam; o próximo turno pede o login").into(), false)],
+                detalhes: vec![(Lucide::MessagesSquare.into(), tr!("As conversas ficam; a próxima resposta pede o login").into(), false)],
                 ok: tr!("Sair").into(),
                 cancelar: tr!("Cancelar").into(),
                 ok_perigo: true,

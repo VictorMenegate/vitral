@@ -412,6 +412,11 @@ pub struct Motor {
     limpar_ao_parar: HashSet<String>,
     /// Chats com mensagens ainda não gravadas: vão para o disco a cada poucos segundos.
     chats_sujos: HashSet<String>,
+    /// Quando cada conversa pode voltar ao disco numa passada (`gravar_sujos`): a que demora para
+    /// copiar espera mais.
+    proxima_gravacao: HashMap<String, std::time::Instant>,
+    /// Quando começou o turno que espera uma resposta sua: o relógio dele continua daí depois dela.
+    turno_desde: HashMap<String, u64>,
     /// Chats cujo turno já foi repetido depois de um erro de sessão (uma vez só).
     repetidos_sessao: HashSet<String>,
     /// Chats cuja sessão do Claude Code é nova (a antiga expirou ou a última mensagem foi
@@ -513,6 +518,8 @@ pub struct Motor {
     /// Chats que algum painel aberto mostra (a Janela atualiza a cada quadro): o texto parcial
     /// dos outros não redesenha a janela.
     pub visiveis: HashSet<String>,
+    /// As conversas com algo escrito e não enviado (quem sabe é a janela: `ui/rascunhos.rs`).
+    pub com_rascunho: HashSet<String>,
     /// Os chats abertos cujo texto cresceu no lote de sinais em curso (ver `aviso_do_lote`).
     texto_chegando: Vec<String>,
     servidor: Option<mcp::Servidor>,
@@ -811,6 +818,8 @@ impl Motor {
             titulos_pedidos: HashMap::new(),
             limpar_ao_parar: HashSet::new(),
             chats_sujos: HashSet::new(),
+            proxima_gravacao: HashMap::new(),
+            turno_desde: HashMap::new(),
             repetidos_sessao: HashSet::new(),
             passagens: HashMap::new(),
             ciclos: Ciclos::default(),
@@ -850,6 +859,7 @@ impl Motor {
             subconversa_do_mapa: None,
             avisos: Arc::default(),
             visiveis: HashSet::new(),
+            com_rascunho: HashSet::new(),
             texto_chegando: Vec::new(),
             servidor,
             sinais,
@@ -1091,6 +1101,8 @@ impl Motor {
     /// "Marcar tudo como lido" da caixa do sino.
     pub fn marcar_lidos(&mut self, ids: &[String], cx: &mut Context<Self>) {
         for id in ids {
+            // Também a que você tinha marcado como não lida: "tudo" é tudo.
+            self.visitar(id);
             self.marcar_lido(id);
         }
         self.salvar();
@@ -1135,7 +1147,10 @@ impl Motor {
             self.revisoes_do_par.remove(id);
             self.marcas_do_codex.remove(id);
             self.parados_por_voce.remove(id);
+            self.turno_desde.remove(id);
+            self.proxima_gravacao.remove(id);
             self.visiveis.remove(id);
+            self.com_rascunho.remove(id);
         }
         self.interrompidos.retain(|c| !saiu(c));
         let (deles, outros): (Vec<_>, Vec<_>) = self.permissoes.drain(..).partition(|p| saiu(&p.chat));
@@ -1181,7 +1196,7 @@ impl Motor {
     }
 
     /// As pastas onde já há chat (sem as pastas só de um chat), da usada há menos tempo para a mais
-    /// antiga, sem repetir: o "Novo chat em outra pasta…" as oferece.
+    /// antiga, sem repetir: o "Conversa em outra pasta…" as oferece.
     pub fn pastas_dos_chats(&self) -> Vec<PathBuf> {
         let avulsos = self.dados.pasta_avulso("");
         let mut chats: Vec<&Chat> = self.chats.iter().filter(|c| !c.cwd.starts_with(&avulsos)).collect();
@@ -1226,21 +1241,31 @@ impl Motor {
             self.alternar_arquivado(chat, cx);
         }
         // Comandos que o Vitral resolve sozinho.
-        if matches!(texto.as_str(), "/clear" | "/nova" | "/new") {
-            self.nova_sessao(chat, cx);
-            return;
+        match ComandoDoVitral::de(&texto) {
+            Some(ComandoDoVitral::SessaoNova) => return self.nova_sessao(chat, cx),
+            Some(ComandoDoVitral::Conta(argumento)) => return self.comando_conta(chat, argumento, cx),
+            None => {}
         }
-        if let Some(argumento) = texto.strip_prefix("/conta").filter(|resto| resto.is_empty() || resto.starts_with(' ')) {
-            self.comando_conta(chat, argumento.trim(), cx);
-            return;
-        }
-        // O título sai da primeira mensagem.
-        if let Some(c) = self.chat_mut(chat)
+        // Um anexo apagado do disco entre a colagem e o envio não segura a mensagem: ela vai sem
+        // ele, e a conversa diz qual foi. Antes ela morria em "Não consegui abrir o Claude Code".
+        let (anexos, de_fora): (Vec<PathBuf>, Vec<PathBuf>) = anexos.into_iter().partition(|a| motivo_do_anexo_de_fora(a).is_none());
+        let vai = !texto.is_empty() || !anexos.is_empty();
+        // O título sai da primeira mensagem, antes de os avisos dos anexos entrarem na conversa.
+        if vai
+            && let Some(c) = self.chat_mut(chat)
             && c.itens.is_empty()
             && c.titulo == "Nova conversa"
             && !texto.starts_with('/')
         {
             c.titulo = titulo_de(&texto);
+        }
+        for anexo in &de_fora {
+            let nome = anexo.file_name().unwrap_or(anexo.as_os_str()).to_string_lossy();
+            self.avisar(chat, &format!("{}{nome}", motivo_do_anexo_de_fora(anexo).unwrap_or(ANEXO_SUMIDO)), false);
+        }
+        if !vai {
+            cx.notify();
+            return;
         }
         // O usuário falou: os ciclos de mensagens automáticas desse chat recomeçam, e a oferta de
         // continuar depois do Esc some (item 6.2).
@@ -1283,14 +1308,8 @@ impl Motor {
             }
         }
         if self.revisando.contains_key(chat) && self.processos.contains_key(chat) {
-            let escreveu = self.chat_gravado(chat).is_some_and(|c| {
-                let desde = self.revisando.get(chat).map_or(c.itens.len(), |r| r.desde_item);
-                revisao_escreveu(&c.itens[desde.min(c.itens.len())..])
-            });
             self.filas.entry(chat.to_string()).or_default().push(entrada);
-            if !escreveu {
-                self.parar(chat, cx);
-            }
+            self.cortar_revisao(chat, cx);
             self.salvar();
             cx.notify();
             return;
@@ -1311,10 +1330,16 @@ impl Motor {
                 }
             }
         }
+        // Escrita depois do Parar, com o processo ainda saindo: ela é a próxima mensagem, e entra
+        // no fim dele (antes ficava na fila até você mandar outra).
+        entrada.apos_parar = self.processos.contains_key(chat) && self.interrompidos.iter().any(|c| c == chat);
         self.entregar_entrada(chat, entrada, cx);
     }
 
     pub fn parar(&mut self, chat: &str, cx: &mut Context<Self>) {
+        for entrada in self.filas.get_mut(chat).into_iter().flatten() {
+            entrada.apos_parar = false;
+        }
         // A fila fica guardada: entra junto com a próxima mensagem (ou em "Entregar agora").
         // Mensagem dirigida ainda engatilhada na fila interna do Claude Code: o `interrupt` não a
         // descarta (ele a rodaria como turno novo, depois do Parar). O Parar a tira de lá antes
@@ -1360,6 +1385,39 @@ impl Motor {
             ));
         }
         cx.notify();
+    }
+
+    /// O que o Vitral faz sozinho depois da resposta (a revisão da memória, a revisão pelo outro
+    /// agente) dá a vez ao que você pediu. A da memória que já está gravando termina antes: cortada
+    /// no meio, ela deixaria um arquivo pela metade. Devolve se dá para seguir logo.
+    pub fn cortar_revisao(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
+        if self.revisando.contains_key(chat) {
+            let escreveu = self.chat_gravado(chat).is_some_and(|c| {
+                let desde = self.revisando.get(chat).map_or(c.itens.len(), |r| r.desde_item);
+                revisao_escreveu(&c.itens[desde.min(c.itens.len())..])
+            });
+            if escreveu {
+                return false;
+            }
+        } else if !self.revisoes_do_par.contains_key(chat) {
+            return true;
+        }
+        self.parar(chat, cx);
+        true
+    }
+
+    /// O turno que você parou acabou. Se você já escreveu depois do Parar, a mensagem entra agora;
+    /// senão, a caixa oferece continuar.
+    fn parou_a_pedido(&mut self, chat: &str, cx: &mut Context<Self>) {
+        self.avisar(chat, "Interrompido.", false);
+        // O `/clear` que parou a resposta limpa antes: o que você escreveu depois dele já é da
+        // conversa nova, e não sobrou de onde continuar.
+        let limpou = self.limpar_se_pedido(chat, cx);
+        if escreveu_depois_de_parar(self.filas.get(chat)) {
+            self.entregar_fila(chat, cx);
+        } else if !limpou {
+            self.parados_por_voce.insert(chat.to_string(), agora());
+        }
     }
 
     /// O Claude Code interrompido pela entrada sai em menos de um segundo. Se o mesmo processo ainda
@@ -1470,9 +1528,18 @@ impl Motor {
     /// Um pedido do chat foi respondido: sem outro esperando, o turno volta a rodar.
     fn pedido_respondido(&mut self, chat: &str, cx: &mut Context<Self>) {
         if !self.permissoes.iter().any(|p| p.chat == chat) && self.execucao(chat) == Execucao::EsperandoVoce {
-            self.execucao.insert(chat.to_string(), Execucao::Rodando { desde: agora() });
+            let desde = self.turno_desde.remove(chat).unwrap_or_else(agora);
+            self.execucao.insert(chat.to_string(), Execucao::Rodando { desde });
         }
         cx.notify();
+    }
+
+    /// O turno passa a esperar uma resposta sua. O começo dele fica guardado: depois dela, o relógio
+    /// continua de onde vinha, como conta o "Trabalhou…" do fim (antes ele voltava a zero).
+    fn esperar_voce(&mut self, chat: &str) {
+        if let Some(Execucao::Rodando { desde }) = self.execucao.insert(chat.to_string(), Execucao::EsperandoVoce) {
+            self.turno_desde.insert(chat.to_string(), desde);
+        }
     }
 
     /// Permite o pedido e guarda a regra na conversa: os pedidos iguais passam sem perguntar, já
@@ -1566,8 +1633,8 @@ impl Motor {
 
     /// "Arquivar" no menu do chat: o chat vazio sai do Vitral em vez de ir para Arquivadas (com a
     /// pasta do chat sem pasta, se ela continua vazia). Devolve se apagou.
-    pub fn arquivar_chat(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
-        if !self.chat_vazio(chat) {
+    pub fn arquivar_chat(&mut self, chat: &str, com_rascunho: bool, cx: &mut Context<Self>) -> bool {
+        if com_rascunho || !self.chat_vazio(chat) {
             if self.chat_gravado(chat).is_some_and(|c| !c.arquivado) {
                 self.alternar_arquivado(chat, cx);
             }
@@ -1622,6 +1689,8 @@ impl Motor {
             .iter()
             .filter(|c| candidata_a_arquivar(c, limite))
             .filter(|c| !self.nao_lido(c) && self.na_fila(&c.id) == 0)
+            // Aberta num painel ou com algo escrito e não enviado: ainda está em uso.
+            .filter(|c| !self.visiveis.contains(&c.id) && !self.com_rascunho.contains(&c.id))
             .filter(|c| {
                 self.execucao(&c.id) == Execucao::Parado
                     // Parou no meio (espera o Retomar).
@@ -1685,7 +1754,7 @@ impl Motor {
                 let pid = std::process::id().to_string();
                 let mut comando = crate::processos::novo_comando("systemd-inhibit");
                 comando
-                    .args(["--what=sleep", "--who=Vitral", "--why=Um chat está trabalhando", "--mode=block", "tail", "--pid", &pid, "-f", "/dev/null"])
+                    .args(["--what=sleep", "--who=Vitral", "--why=Uma conversa está trabalhando", "--mode=block", "tail", "--pid", &pid, "-f", "/dev/null"])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null());
@@ -1823,7 +1892,13 @@ impl Motor {
             let fila = self.filas.entry(chat.to_string()).or_default();
             fila.splice(0..0, suas);
         }
-        self.revisando.remove(chat);
+        // Cortada antes de abrir, a revisão da memória volta a ser pedida no próximo fim, como a
+        // cortada no meio.
+        if self.revisando.remove(chat).is_some()
+            && let Some(c) = self.chat_mut(chat)
+        {
+            c.memoria_da_sessao = None;
+        }
         self.desfazer_revisao_do_par(chat);
         self.execucao.insert(chat.to_string(), Execucao::Parado);
         self.salvar();
@@ -1833,6 +1908,12 @@ impl Motor {
     /// novo, continuar) não entram por cima.
     fn com_turno(&self, chat: &str) -> bool {
         self.processos.contains_key(chat) || self.a_abrir.contains_key(chat)
+    }
+
+    /// Há um processo deste chat (ou um a caminho), mesmo que para você ele esteja parado: a
+    /// revisão da memória e a do outro agente contam aqui e não em `execucao`.
+    pub fn ocupado(&self, chat: &str) -> bool {
+        self.com_turno(chat)
     }
 
     /// Um processo que já tinha terminado o turno mandou o `init` de outro (um aviso de tarefa
@@ -1958,11 +2039,12 @@ impl Motor {
         self.permissoes.iter().filter(|p| p.chat == chat).count()
     }
 
-    /// Tudo o que este chat tem aberto é pergunta com opções (AskUserQuestion): escrever na caixa
-    /// é responder a ela (a dica do Enviar diz isso, em vez de falar em negar).
-    pub fn so_perguntas_abertas(&self, chat: &str) -> bool {
+    /// Tudo o que este chat tem aberto é de uma ferramenta só. Com perguntas (AskUserQuestion),
+    /// escrever na caixa é responder; com o plano (ExitPlanMode), é dizer o que mudar nele: a caixa
+    /// e a dica do Enviar dizem isso, em vez de falar em negar.
+    pub fn so_abertos_de(&self, chat: &str, ferramenta: &str) -> bool {
         let mut pedidos = self.permissoes.iter().filter(|p| p.chat == chat).peekable();
-        pedidos.peek().is_some() && pedidos.all(|p| p.ferramenta == "AskUserQuestion")
+        pedidos.peek().is_some() && pedidos.all(|p| p.ferramenta == ferramenta)
     }
 
     /// Escrever com um pedido de permissão aberto é responder a ele: o Enter nega os pedidos
@@ -2089,18 +2171,18 @@ impl Motor {
             return Dirigido::NaFila(None);
         }
         if self.chat_gravado(chat_id).is_some_and(|c| mensagem_para_outro(c.agente, entrada)) {
-            return Dirigido::NaFila(Some("Esta mensagem chama o outro agente; ela espera o turno atual terminar."));
+            return Dirigido::NaFila(Some("Esta mensagem chama outra IA e espera a resposta atual terminar."));
         }
         // O que vale para o turno inteiro não cabe no meio dele: o esforço do Ultrathink e do
         // Ultracode são argumentos do processo. Um comando de barra no meio do turno mexeria na
         // sessão por fora do Vitral.
         if entrada.ultrathink || entrada.ultracode {
             return Dirigido::NaFila(Some(
-                "O Ultrathink e o Ultracode valem para o turno inteiro: esta mensagem espera na fila.",
+                "Ultrathink e Ultracode valem para a resposta inteira: esta mensagem espera na fila.",
             ));
         }
         if entrada.texto.starts_with('/') {
-            return Dirigido::NaFila(Some("Um comando de barra espera o turno acabar."));
+            return Dirigido::NaFila(Some("Um comando de barra espera a resposta terminar."));
         }
         let (texto, imagens) = texto_do_turno(std::slice::from_ref(entrada));
         let mensagem = Mensagem { texto: &texto, imagens: &imagens, marca: None };
@@ -2151,7 +2233,7 @@ impl Motor {
     /// do turno que está rodando. Quando o turno não recebe mensagem agora, ela fica na fila e
     /// volta o motivo.
     pub fn mandar_da_fila_agora(&mut self, chat: &str, indice: usize, cx: &mut Context<Self>) -> Result<(), &'static str> {
-        const NAO_DEU: &str = "Este turno não recebe mensagem agora; ela continua na fila.";
+        const NAO_DEU: &str = "A resposta em andamento não recebe mensagem agora; ela continua na fila.";
         let Some(entrada) = self.filas.get(chat).and_then(|f| f.get(indice)).filter(|e| !e.nota).cloned() else {
             return Err("Esta mensagem já saiu da fila.");
         };
@@ -2504,7 +2586,7 @@ impl Motor {
             return;
         }
         if chat.arquivado {
-            self.esperar_na_fila(chat_id, mensagens, "Este chat está arquivado; a mensagem entra quando ele for desarquivado.");
+            self.esperar_na_fila(chat_id, mensagens, "Esta conversa está arquivada; a mensagem entra quando ela for desarquivada.");
             self.salvar();
             cx.notify();
             return;
@@ -2561,7 +2643,7 @@ impl Motor {
                         self.avisar(
                             chat_id,
                             &format!(
-                                "Este chat já tem o {} e o {} juntos; o {} não entra nele. Respondeu o {}.",
+                                "Esta conversa já tem o {} e o {}; o {} não entra nela. Respondeu o {}.",
                                 chat.agente.nome(),
                                 parceiro.nome(),
                                 agente.nome(),
@@ -2817,9 +2899,22 @@ impl Motor {
     pub fn esforco_automatico(&self, chat: &Chat) -> Option<String> {
         match self.chave_do_esforco(chat) {
             Some((conta, modelo)) => claude::esforco_padrao(conta.as_deref(), &modelo),
-            None if chat.agente == Agente::Codex => chat.modelo.as_deref().and_then(crate::agente_codex::esforco_padrao),
+            None if chat.agente == Agente::Codex => {
+                chat.modelo.as_deref().or(chat.modelo_atual.as_deref()).or(self.modelo_do_padrao(Agente::Codex)).and_then(crate::agente_codex::esforco_padrao)
+            }
             None => None,
         }
+    }
+
+    /// O modelo que `agente` usa quando a conversa não escolhe nenhum: o que respondeu na mais
+    /// recente que também segue o padrão dele. `None` enquanto nenhuma respondeu.
+    pub fn modelo_do_padrao(&self, agente: Agente) -> Option<&str> {
+        self.chats
+            .iter()
+            .filter(|c| c.agente == agente && c.modelo.is_none())
+            .filter_map(|c| Some((c.atualizado_em, c.modelo_atual.as_deref().filter(|m| !m.is_empty())?)))
+            .max_by_key(|(quando, _)| *quando)
+            .map(|(_, modelo)| modelo)
     }
 
     /// A pasta vazia, só do Vitral, onde rodam as perguntas ao Claude Code e ao Codex.
@@ -2955,7 +3050,7 @@ impl Motor {
             return true;
         }
         if self.processos.contains_key(chat_id) {
-            self.avisar(chat_id, "Troque de agente quando este turno terminar.", false);
+            self.avisar(chat_id, "Troque de IA quando esta resposta terminar.", false);
             cx.notify();
             return false;
         }
@@ -2983,7 +3078,7 @@ impl Motor {
         // A dupla é de dois: com outro parceiro já no chat, o terceiro não entra.
         if let Some(parceiro) = self.chat(chat_id).and_then(|c| c.parceiro.as_ref()).map(|p| p.agente) {
             let aviso = format!(
-                "Este chat já tem o {} e o {} juntos; separe os dois para trocar para o {}.",
+                "Esta conversa já tem o {} e o {}; separe os dois para trocar para o {}.",
                 antes.nome(),
                 parceiro.nome(),
                 agente.nome()
@@ -3529,6 +3624,7 @@ impl Motor {
         self.parcial.remove(chat);
         self.sugestoes.remove(chat);
         self.repetidos_sessao.remove(chat);
+        self.parados_por_voce.remove(chat);
         self.avisar(chat, &format!("Conversa limpa: o {nome} começa do zero."), false);
         if let Some(c) = self.chat_gravado(chat) {
             let _ = self.dados.salvar_chat(c);
@@ -3537,11 +3633,14 @@ impl Motor {
         cx.notify();
     }
 
-    /// O `/clear` que esperava o turno parar: o processo saiu, a limpeza vem agora.
-    fn limpar_se_pedido(&mut self, chat: &str, cx: &mut Context<Self>) {
-        if !self.processos.contains_key(chat) && self.limpar_ao_parar.remove(chat) {
+    /// O `/clear` que esperava o turno parar: o processo saiu, a limpeza vem agora. Devolve se
+    /// limpou.
+    fn limpar_se_pedido(&mut self, chat: &str, cx: &mut Context<Self>) -> bool {
+        let agora = !self.processos.contains_key(chat) && self.limpar_ao_parar.remove(chat);
+        if agora {
             self.limpar_conversa(chat, cx);
         }
+        agora
     }
 
     /// Trata um sinal e diz se a janela precisa redesenhar: o pedaço de texto de uma conversa
@@ -3911,7 +4010,7 @@ impl Motor {
                 }
                 for (caminho, outro) in mexidos {
                     let nome = caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.avisar(chat_id, &format!("O chat “{outro}” também editou {nome} nas últimas horas, na mesma pasta: confira se um não desfaz o outro."), false);
+                    self.avisar(chat_id, &format!("A conversa “{outro}” também editou {nome} nas últimas horas, na mesma pasta: confira se uma não desfaz a outra."), false);
                 }
             }
             Evento::ResultadoFerramenta { id, conteudo, erro, no_fundo } => {
@@ -4050,7 +4149,7 @@ impl Motor {
                     let entrada = dirigidas.remove(indice);
                     if !aceita {
                         self.filas.entry(chat_id.to_string()).or_default().push(Entrada { registrada: true, ..entrada });
-                        self.avisar(chat_id, "O turno já estava terminando; a mensagem ficou na fila para o próximo.", false);
+                        self.avisar(chat_id, "A resposta já estava terminando; a mensagem ficou na fila para a próxima.", false);
                         self.salvar();
                     }
                 }
@@ -4083,7 +4182,7 @@ impl Motor {
                     motivo_do_hook: None,
                     chamada,
                 });
-                self.execucao.insert(chat_id.to_string(), Execucao::EsperandoVoce);
+                self.esperar_voce(chat_id);
                 self.registrar("permissao", chat_id, chat_id, &pedido);
                 if !self.janela_ativa
                     && let Some(chat) = self.chat(chat_id)
@@ -4232,10 +4331,7 @@ impl Motor {
                             }
                             self.entregar_fila(chat_id, cx);
                         }
-                        None => {
-                            self.avisar(chat_id, "Interrompido.", false);
-                            self.parados_por_voce.insert(chat_id.to_string(), agora());
-                        }
+                        None => self.parou_a_pedido(chat_id, cx),
                     }
                     if let Some(c) = self.chat_gravado(chat_id) {
                         let _ = self.dados.salvar_chat(c);
@@ -4301,6 +4397,8 @@ impl Motor {
                 self.trocas.remove(chat_id);
                 // O processo saiu: o que ele rodava em segundo plano foi junto.
                 self.segundo_plano.remove(chat_id);
+                // Ninguém mais lê a resposta de um pedido dele: o cartão sai da conversa e do sino.
+                self.permissoes.retain(|p| p.chat != chat_id);
                 // Saiu depois de um `result` adiado, sem outro: os agentes acabaram sem outro turno
                 // (o fim normal, com o texto daquele `result`) ou foram cortados junto com o
                 // processo (teto da espera, queda), e aí o turno termina com erro.
@@ -4377,9 +4475,8 @@ impl Motor {
                         }
                         self.entregar_fila(chat_id, cx);
                     } else if interrompido {
-                        self.avisar(chat_id, "Interrompido.", false);
                         self.execucao.insert(chat_id.to_string(), Execucao::Parado);
-                        self.parados_por_voce.insert(chat_id.to_string(), agora());
+                        self.parou_a_pedido(chat_id, cx);
                     } else if self.consertar_sessao(chat_id, &stderr, cx) {
                         // Repetido com a sessão certa.
                     } else {
@@ -4712,8 +4809,7 @@ impl Motor {
                     chamada: a["tool_use_id"].as_str().filter(|id| !id.is_empty()).map(str::to_string),
                     resposta: chamada.resposta,
                 });
-                self.execucao
-                    .insert(chat.id.clone(), Execucao::EsperandoVoce);
+                self.esperar_voce(&chat.id);
                 let pedido = texto_do_pedido(a["tool_name"].as_str().unwrap_or("?"), &a["input"]);
                 self.registrar("permissao", &chat.id, &chat.id, &pedido);
                 // Como os outros avisos, só com a janela sem foco: com ela à frente, o pedido já
@@ -4785,6 +4881,11 @@ impl Motor {
     pub fn gravar_antes_de_fechar(&mut self) {
         if self.somente_leitura.is_some() {
             return;
+        }
+        // O que você mandou e ainda esperava o processo anterior sair volta para a fila: ela é
+        // gravada, e a espera não.
+        for chat in self.a_abrir.keys().cloned().collect::<Vec<_>>() {
+            self.desistir_de_abrir(&chat);
         }
         for id in std::mem::take(&mut self.chats_sujos) {
             if let Some(c) = self.chat_gravado(&id) {
@@ -4923,9 +5024,15 @@ impl Motor {
             return;
         }
         for id in std::mem::take(&mut self.chats_sujos) {
+            let agora_mesmo = std::time::Instant::now();
+            if self.proxima_gravacao.get(&id).is_some_and(|quando| *quando > agora_mesmo) {
+                self.chats_sujos.insert(id);
+                continue;
+            }
             if let Some(c) = self.chat_gravado(&id) {
                 let _ = self.dados.salvar_chat(c);
             }
+            self.proxima_gravacao.insert(id, agora_mesmo + descanso_da_gravacao(agora_mesmo.elapsed()));
         }
         // O lido que mudou desde a última passada (`marcar_lido`).
         if std::mem::take(&mut self.estado_sujo) {
@@ -5595,6 +5702,64 @@ pub fn nunca_rodou(c: &Chat) -> bool {
     c.importada.is_none()
         && !c.sessao_criada
         && c.itens.iter().all(|i| matches!(i, Item::Aviso { .. }))
+}
+
+/// O começo do aviso de um anexo que não estava mais no disco na hora de enviar (o nome vem depois).
+pub const ANEXO_SUMIDO: &str = "O anexo não está mais no disco e não foi junto: ";
+
+/// O começo do aviso de um anexo com o nome fora do UTF-8 (comum em zip antigo): o caminho dele não
+/// cabe na mensagem nem no JSON da conversa.
+const ANEXO_ILEGIVEL: &str = "O nome do anexo tem letras que não dá para ler. Renomeie e anexe de novo: ";
+
+/// Por que um anexo não vai na mensagem, ou `None` quando vai.
+fn motivo_do_anexo_de_fora(anexo: &Path) -> Option<&'static str> {
+    if anexo.to_str().is_none() {
+        Some(ANEXO_ILEGIVEL)
+    } else if !anexo.exists() {
+        Some(ANEXO_SUMIDO)
+    } else {
+        None
+    }
+}
+
+/// Na fila há uma mensagem que você escreveu depois de parar a resposta.
+fn escreveu_depois_de_parar(fila: Option<&Vec<Entrada>>) -> bool {
+    fila.is_some_and(|f| f.iter().any(|e| e.apos_parar))
+}
+
+/// Um comando que o Vitral resolve sozinho, sem mandar nada ao agente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComandoDoVitral<'a> {
+    /// "/clear", "/nova" e "/new".
+    SessaoNova,
+    /// "/conta" e o que veio depois dele.
+    Conta(&'a str),
+}
+
+impl<'a> ComandoDoVitral<'a> {
+    fn de(texto: &'a str) -> Option<Self> {
+        let texto = texto.trim();
+        if matches!(texto, "/clear" | "/nova" | "/new") {
+            return Some(Self::SessaoNova);
+        }
+        let resto = texto.strip_prefix("/conta")?;
+        (resto.is_empty() || resto.starts_with(' ')).then(|| Self::Conta(resto.trim()))
+    }
+}
+
+/// O texto é um comando que o Vitral resolve sozinho. A caixa pergunta antes de enviar: os anexos
+/// que estavam nela não iriam a lugar nenhum, e por isso ficam.
+pub fn comando_do_vitral(texto: &str) -> bool {
+    ComandoDoVitral::de(texto).is_some()
+}
+
+/// Quanto uma conversa espera para voltar ao disco, pelo tempo que a cópia dela tomou da janela
+/// agora: um milésimo do relógio, no máximo. As de até 5 ms vão a toda passada (5 s); a de 39 MB,
+/// que leva uns 30, vai a cada meio minuto. O começo e o fim do turno gravam na hora de qualquer jeito.
+fn descanso_da_gravacao(levou: std::time::Duration) -> std::time::Duration {
+    const MAXIMO: std::time::Duration = std::time::Duration::from_secs(30);
+    let descanso = levou.saturating_mul(1_000).min(MAXIMO);
+    if descanso <= std::time::Duration::from_secs(5) { std::time::Duration::ZERO } else { descanso }
 }
 
 /// O que o arquivamento automático olha no próprio chat: não arquivado, não fixado e sem uso desde
@@ -6705,6 +6870,31 @@ impl gpui_kit::EventEmitter<TextoChegando> for Motor {}
 mod testes {
     use super::*;
 
+    /// A caixa e o motor decidem pela mesma conta o que não vai ao agente: divergindo, os anexos
+    /// sumiam com um comando que não os leva.
+    #[test]
+    fn so_o_comando_exato_e_do_vitral() {
+        for texto in ["/clear", " /nova ", "/new", "/conta", "/conta trabalho"] {
+            assert!(comando_do_vitral(texto), "{texto}");
+        }
+        for texto in ["/clear tudo", "/contas", "/compact", "olha /clear", "clear", ""] {
+            assert!(!comando_do_vitral(texto), "{texto}");
+        }
+        assert_eq!(ComandoDoVitral::de("/conta  trabalho "), Some(ComandoDoVitral::Conta("trabalho")));
+        assert_eq!(ComandoDoVitral::de("/conta"), Some(ComandoDoVitral::Conta("")));
+    }
+
+    /// A conversa pequena vai ao disco a cada passada; a de 39 MB, que leva 30 ms só para copiar,
+    /// espera meio minuto.
+    #[test]
+    fn a_conversa_grande_descansa_entre_gravacoes() {
+        use std::time::Duration;
+        assert_eq!(descanso_da_gravacao(Duration::from_micros(300)), Duration::ZERO);
+        assert_eq!(descanso_da_gravacao(Duration::from_millis(5)), Duration::ZERO);
+        assert_eq!(descanso_da_gravacao(Duration::from_millis(12)), Duration::from_secs(12));
+        assert_eq!(descanso_da_gravacao(Duration::from_millis(80)), Duration::from_secs(30));
+    }
+
     /// O chat cortado no meio da continuação de uma queda não continua de novo sozinho.
     #[test]
     fn a_continuacao_da_queda_nao_vira_laco() {
@@ -7378,6 +7568,33 @@ mod testes {
         assert_ne!(turno_do_lote(Some(&primeiro), &[nota, nova.clone()]), primeiro);
         assert_ne!(turno_do_lote(Some(&primeiro), &[]), primeiro);
         assert_ne!(turno_do_lote(None, &[repetida]), primeiro);
+    }
+
+    /// A marca é da mensagem: tirar da fila a que você escreveu depois do Parar devolve a fila ao
+    /// que ela era, sem começar sozinha o que o Parar segurou. E ela não vai para o disco.
+    #[test]
+    fn so_a_mensagem_escrita_depois_de_parar_solta_a_fila() {
+        let de_antes = Entrada { texto: "mandar depois".into(), ..Default::default() };
+        let depois = Entrada { texto: "escrita depois".into(), apos_parar: true, ..Default::default() };
+        let mut fila = vec![de_antes, depois.clone()];
+        assert!(super::escreveu_depois_de_parar(Some(&fila)));
+        fila.pop();
+        assert!(!super::escreveu_depois_de_parar(Some(&fila)));
+        assert!(!super::escreveu_depois_de_parar(None));
+        let lida: Entrada = serde_json::from_value(serde_json::to_value(&depois).unwrap()).unwrap();
+        assert!(!lida.apos_parar);
+    }
+
+    #[test]
+    fn o_anexo_que_nao_vai_diz_por_que() {
+        assert_eq!(super::motivo_do_anexo_de_fora(std::path::Path::new("/nao/existe.png")), Some(super::ANEXO_SUMIDO));
+        assert_eq!(super::motivo_do_anexo_de_fora(&std::env::temp_dir()), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            let ilegivel = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/liga\xe7\xe3o.png"));
+            assert_eq!(super::motivo_do_anexo_de_fora(ilegivel), Some(super::ANEXO_ILEGIVEL));
+        }
     }
 
     #[test]

@@ -655,7 +655,7 @@ impl Janela {
                 por_no_editor(&estado, texto, window, cx);
                 self.esquecer_pagina();
             }
-            Err(erro) => window.push_notification(aviso(Tom::Erro, tr!("Não deu para recarregar: {erro}", erro = erro)).chave("salvar-arquivo"), cx),
+            Err(erro) => window.push_notification(aviso(Tom::Erro, tr!("Não recarregou, feche e abra o arquivo: {erro}", erro = erro)).chave("salvar-arquivo"), cx),
         }
         cx.notify();
     }
@@ -796,7 +796,7 @@ impl Janela {
         if editor.copia.as_ref().is_some_and(|(copiado, caminho)| *copiado == texto && caminho.is_file()) {
             return Ok(());
         }
-        let pasta = pasta.ok_or_else(|| "a pasta de dados do Vitral não está aberta".to_string())?;
+        let pasta = pasta.ok_or_else(|| tr!("a pasta de dados do Vitral não está aberta").to_string())?;
         let caminho = guardar_nao_salvo(&pasta, editor.sessao.caminho(), &texto).map_err(|erro| erro.to_string())?;
         editor.copia = Some((texto, caminho));
         Ok(())

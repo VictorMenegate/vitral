@@ -1,4 +1,4 @@
-//! As abas do painel da direita: "Este chat" e o arquivo aberto, no jeito do Linear (25/11/2026):
+//! As abas do painel da direita: "Detalhes" e o arquivo aberto, no jeito do Linear (25/11/2026):
 //! a escolhida com o nome, as outras só com o símbolo e o nome na dica.
 
 use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
@@ -77,7 +77,7 @@ impl Janela {
         cx.notify();
     }
 
-    /// O conteúdo da direita pela aba: o arquivo ou "Este chat".
+    /// O conteúdo da direita pela aba: o arquivo ou "Detalhes".
     pub(super) fn conteudo_da_direita(&mut self, motor: &Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.aba_visivel(motor.read(cx)) {
             AbaDireita::Arquivo(_) => self.painel_arquivo(motor, window, cx),
@@ -88,7 +88,7 @@ impl Janela {
     }
 
     /// A faixa de cima da direita, no jeito do Linear (25/11/2026), arrastando a janela: as abas
-    /// de 24 (a escolhida com o nome no fundo elevado, as outras só com o símbolo e o nome na dica)
+    /// de 24 (a escolhida com o nome, em azul, as outras só com o símbolo e o nome na dica)
     /// e, na ponta, o recolher. O × da janela fica sempre na última conversa.
     pub(super) fn barra_de_abas(
         &self,
@@ -106,7 +106,7 @@ impl Janela {
         if let Some(chat) = chat {
             let ativa = visivel == AbaDireita::Chat;
             let dica = self.dica_do_chat(motor, chat);
-            let aba = aba_da_direita("aba-este-chat", Lucide::MessageCircle, tr!("Este chat"), ativa, window)
+            let aba = aba_da_direita("aba-este-chat", Lucide::MessageCircle, tr!("Detalhes"), ativa, window)
                 .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
                 .when(!ativa, |a| a.on_click(cx.listener(|this, _, _, cx| this.escolher_aba(AbaDireita::Chat, cx))));
             abas.push(super::sem_arrastar().flex().flex_none().child(aba).into_any_element());
@@ -256,10 +256,10 @@ impl Janela {
         cx.notify();
     }
 
-    /// A dica da aba "Este chat": a pasta e o painel do chat selecionado.
+    /// A dica da aba "Detalhes": a pasta e o painel do chat selecionado.
     fn dica_do_chat(&self, motor: &Motor, chat: &Chat) -> SharedString {
         let pasta = if motor.sem_pasta(chat) { tr!("sem pasta").to_string() } else { super::dialogos::com_til(&chat.cwd) };
-        let mut dica = tr!("Este chat · {pasta}", pasta = pasta).to_string();
+        let mut dica = tr!("Detalhes · {pasta}", pasta = pasta).to_string();
         if let Some((n, _)) = self.painel_da_conversa(&chat.id) {
             dica.push_str(&tr!(" · painel {n}", n = n));
         }
@@ -267,8 +267,9 @@ impl Janela {
     }
 }
 
-/// Uma aba da direita: 24 de altura; a escolhida com o nome em 12,5 no fundo elevado, as outras
-/// só com o símbolo de 14 (protótipo Linear, 25/11/2026).
+/// Uma aba da direita: 24 de altura; a escolhida com o nome em 12,5 no azul do escolhido, como a
+/// aba à vista das conversas ao lado (era o cinza elevado, outra cor para a mesma coisa), e as
+/// outras só com o símbolo de 14 (protótipo Linear, 25/11/2026).
 fn aba_da_direita(id: &'static str, simbolo: Lucide, nome: SharedString, ativa: bool, window: &Window) -> Stateful<Div> {
     aba_da_direita_com(id, simbolo, nome, ativa, false, window)
 }
@@ -297,8 +298,8 @@ fn aba_da_direita_com(
                 d.flex_shrink(1.)
                     .px(esp::E8)
                     .gap(esp::E6)
-                    .bg(Cores::cartao_elevado())
-                    .text_color(Cores::texto())
+                    .bg(Cores::selecao())
+                    .text_color(Cores::forte())
                     .when(simbolo_na_ativa, |d| d.child(div().flex_none().child(super::componentes::icone(simbolo, 14., window))))
                     .child(
                         div()

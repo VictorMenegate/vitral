@@ -30,7 +30,9 @@ fn entidades(texto: &str) -> String {
     while let Some(i) = resto.find('&') {
         saida.push_str(&resto[..i]);
         resto = &resto[i..];
-        let Some(fim) = resto[..resto.len().min(12)].find(';') else {
+        // Nos bytes: doze deles podem acabar no meio de um "ç" ("Cama &amp; Colchão"), e cortar o
+        // texto ali derrubava o app.
+        let Some(fim) = resto.as_bytes().iter().take(12).position(|b| *b == b';') else {
             saida.push('&');
             resto = &resto[1..];
             continue;
@@ -154,7 +156,9 @@ fn arvore(html: &str) -> Vec<No> {
         let attrs = atributos(&corpo[fim_nome..]);
         if IGNORADOS.contains(&tag.as_str()) {
             let fecho = format!("</{tag}");
-            let achou = resto.to_lowercase().find(&fecho);
+            // Só o ASCII: o `to_lowercase` muda o tamanho de algumas letras, e o lugar achado não
+            // valia no texto original.
+            let achou = resto.to_ascii_lowercase().find(&fecho);
             resto = achou.and_then(|p| resto[p..].find('>').map(|f| &resto[p + f + 1..])).unwrap_or("");
             continue;
         }
@@ -415,6 +419,16 @@ mod testes {
         // Link cujo texto é o próprio endereço, e link vazio.
         assert_eq!(md(r#"<a href="https://a.com">https://a.com</a>"#), "https://a.com");
         assert_eq!(md(r##"<a href="#topo">ir</a> <a href="javascript:x()">y</a>"##), "ir y");
+    }
+
+    /// O "&" perto de letra acentuada: a conta era em bytes e parava no meio dela.
+    #[test]
+    fn entidade_perto_de_acento_nao_derruba() {
+        assert_eq!(md("<p><b>Cama &amp; Colchão</b></p>"), "**Cama & Colchão**");
+        assert_eq!(md("<p><b>Segurança &amp; proteção</b></p>"), "**Segurança & proteção**");
+        assert_eq!(md("<p><i>R&D ação ação</i></p>"), "*R&D ação ação*");
+        assert_eq!(md("<p><i>a &açãoção b</i></p>"), "*a &açãoção b*");
+        assert_eq!(md("<style>İİİİ{}</style><p><b>x</b></p>"), "**x**");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Buscar dentro da conversa aberta (Ctrl+F): a barra que flutua no alto do painel, o índice das
-//! ocorrências e o realce delas no texto.
+//! Buscar dentro da conversa aberta (Ctrl+F): a barra no alto do painel, o índice das ocorrências e o
+//! realce delas no texto.
 //!
 //! A busca não liga para maiúsculas nem para acento ("codigo" acha "código"), e o índice conta
 //! também o que está dentro de um bloco fechado (a saída de uma ferramenta, o relatório de um
@@ -25,12 +25,12 @@ use gpui_kit::*;
 
 use super::{
     Janela,
-    componentes::{Flutuante as _, LarguraPainel, TamanhoBotao, botao_icone, campo_de_busca},
+    componentes::{LarguraPainel, TamanhoBotao, botao_icone, campo_de_busca_com_fim},
     movimento::{self, De},
 };
 use crate::{
     modelo::Item,
-    tema::{Cores, Lucide, Tipo as _, esp, r, raio, tam},
+    tema::{Cores, Lucide, Tipo as _, esp, r, tam},
 };
 
 actions!(vitral, [BuscarNaConversa, AchadoSeguinte, AchadoAnterior, FecharBuscaConversa]);
@@ -222,7 +222,7 @@ impl Indice {
         Some(tr!("{n} de {total}", n = self.atual + 1, total = self.achados.len()).to_string())
     }
 
-    /// O contador da barra estreita: "2/7" e, sem achado, "0" (em âmbar; a frase vai na dica).
+    /// O contador da barra estreita: "2/7" e, sem achado, "0" (a frase vai na dica).
     pub fn contador_curto(&self) -> Option<String> {
         if self.termo.is_empty() {
             return None;
@@ -555,6 +555,9 @@ pub(super) fn recuo_da_direita(painel_na_borda: bool, reserva: Option<Pixels>, r
 impl Janela {
     /// Ctrl+F: abre (ou refoca) a busca do painel ativo, com o termo de antes selecionado.
     pub(super) fn abrir_busca_na_conversa(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tela_na_frente() {
+            return;
+        }
         let Some(painel) = self.paineis.get_mut(self.ativo) else {
             return;
         };
@@ -583,7 +586,7 @@ impl Janela {
     /// abrindo o bloco dela se estiver fechado.
     pub(super) fn andar_na_busca(&mut self, passo: i32, cx: &mut Context<Self>) {
         let ix = self.ativo;
-        if !self.paineis.get(ix).is_some_and(|p| p.busca.aberta) {
+        if self.tela_na_frente() || !self.paineis.get(ix).is_some_and(|p| p.busca.aberta) {
             return;
         }
         if let Some(item) = self.paineis[ix].busca.indice.andar(passo) {
@@ -636,8 +639,8 @@ impl Janela {
         }
     }
 
-    /// A barra da busca, flutuando no alto da conversa: o campo, o contador, as setas e o fechar.
-    /// Entra uma vez, quando abre.
+    /// A barra da busca, no alto da conversa: o campo com o contador, as setas e o fechar. Entra uma
+    /// vez, quando abre.
     pub(super) fn barra_de_busca(&mut self, ix: usize, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let painel = self.paineis.get_mut(ix)?;
         if !painel.busca.aberta {
@@ -652,7 +655,6 @@ impl Janela {
         // painéis ele mostrava uma letra só (teste de usabilidade, 16/11/2026).
         let estreita = painel.medida.nivel != LarguraPainel::Largo;
         let contador = painel.busca.indice.contador();
-        let sem_achado = total == 0 && contador.is_some();
         let contador_longo = contador.clone().map(SharedString::from);
         let contador = if estreita { painel.busca.indice.contador_curto() } else { contador };
         let seta = |nome: &'static str, icone: Lucide, dica: SharedString, acao: &dyn Action, passo: i32| {
@@ -661,71 +663,49 @@ impl Janela {
                 .disabled(total == 0)
                 .on_click(cx.listener(move |this, _, _, cx| this.andar_na_busca(passo, cx)))
         };
+        let contador = contador.map(|texto| {
+            div()
+                .id(SharedString::from(format!("contador-busca-{id}")))
+                .flex_none()
+                .metadado()
+                .text_color(Cores::tenue())
+                .child(texto)
+                .when_some(contador_longo.filter(|_| estreita), |s, longo| s.dica_no_ponteiro(move |window, cx| Tooltip::new(longo.clone()).build(window, cx)))
+                .into_any_element()
+        });
+        let caixa_estreita = painel.medida.faixa == super::componentes::FaixaCaixa::Estreita;
+        // Uma fileira do painel, em cima da conversa, na mesma coluna da caixa: flutuando, ela tapava
+        // as duas primeiras linhas, e o achado do alto ficava embaixo dela.
         let barra = h_flex()
             .id(SharedString::from(format!("busca-conversa-{id}")))
             .key_context("BuscaConversa")
-            .relative()
-            .w_full()
-            .p(esp::E8)
+            .map(|s| super::mensagens::coluna(s, caixa_estreita))
+            .pb(esp::E8)
             .gap(esp::E4)
-            .rounded(raio::PECA)
-            .flutuante(cx)
             .on_action(cx.listener(|this, _: &FecharBuscaConversa, window, cx| this.fechar_busca_na_conversa(window, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w(r(96.))
                     .on_action(cx.listener(|this, _: &Escape, window, cx| this.fechar_busca_na_conversa(window, cx)))
-                    .child(
-                        campo_de_busca(SharedString::from(format!("campo-busca-{id}")), &painel.busca.campo, None, window, cx)
-                            .bg(Cores::recuo_no_flutuante()),
-                    ),
+                    .child(campo_de_busca_com_fim(SharedString::from(format!("campo-busca-{id}")), &painel.busca.campo, contador, window)),
             )
-            .children(contador.map(|texto| {
-                div()
-                    .id(SharedString::from(format!("contador-busca-{id}")))
-                    .flex_none()
-                    .px(esp::E4)
-                    .metadado()
-                    .text_color(if sem_achado { Cores::ambar() } else { Cores::tenue() })
-                    .child(texto)
-                    .when_some(contador_longo.filter(|_| estreita), |s, longo| {
-                        s.dica_no_ponteiro(move |window, cx| Tooltip::new(longo.clone()).build(window, cx))
-                    })
-            }))
-            .child(seta("achado-anterior", Lucide::ChevronUp, tr!("Achado anterior"), &AchadoAnterior, -1))
-            .child(seta("achado-seguinte", Lucide::ChevronDown, tr!("Próximo achado"), &AchadoSeguinte, 1))
+            // As setas só com o que percorrer.
+            .when(total > 0, |s| {
+                s.child(seta("achado-anterior", Lucide::ChevronUp, tr!("Achado anterior"), &AchadoAnterior, -1))
+                    .child(seta("achado-seguinte", Lucide::ChevronDown, tr!("Próximo achado"), &AchadoSeguinte, 1))
+            })
             .child(
                 botao_icone(SharedString::from(format!("fechar-busca-{id}")), Lucide::X, tr!("Fechar a busca"), TamanhoBotao::Barra, window, cx)
                     .tooltip_with_action(tr!("Fechar a busca"), &FecharBuscaConversa, Some("BuscaConversa"))
                     .on_click(cx.listener(|this, _, window, cx| this.fechar_busca_na_conversa(window, cx))),
             );
-        // A barra fica por cima da conversa, encostada no alto e à direita, e nunca mais larga
-        // que o painel (no painel mínimo ela ocupa tudo menos as margens). No painel que encosta
-        // na direita da janela ela guarda o lugar dos anéis de uso, que flutuam ali por cima
-        // (dono, 24/11/2026: a barra ficava por baixo deles). A reserva vem de
+        // No painel que encosta na direita da janela ela guarda o lugar dos anéis de uso, que
+        // flutuam ali por cima (dono, 24/11/2026: a barra ficava por baixo deles). A reserva vem de
         // `reserva_dos_aneis`, a mesma do cabeçalho do arquivo: sem anel nenhum não há reserva.
-        let recuo = recuo_da_direita(
-            self.painel_na_borda_da_janela(ix),
-            self.reserva_dos_aneis(window, cx),
-            crate::tema::tam(window, 8.),
-        );
-        Some(
-            div()
-                .absolute()
-                .top(esp::E8)
-                .right(recuo)
-                .left(esp::E8)
-                .flex()
-                .justify_end()
-                .child(
-                    div()
-                        .w(r(380.))
-                        .max_w(relative(1.))
-                        .child(movimento::entrada(("entra-busca", id), nova, De::Cima, barra)),
-                )
-                .into_any_element(),
-        )
+        let respiro = crate::tema::tam(window, 8.);
+        let recuo = recuo_da_direita(self.painel_na_borda_da_janela(ix), self.reserva_dos_aneis(window, cx), respiro);
+        Some(div().flex_none().w_full().pr(recuo - respiro).child(movimento::entrada(("entra-busca", id), nova, De::Cima, barra)).into_any_element())
     }
 }
 

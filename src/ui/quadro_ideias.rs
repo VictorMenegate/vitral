@@ -33,9 +33,10 @@ use super::{
     Janela,
     componentes::{
         AnelGirando, CabecalhoDialogo, ControleSegmentado, Etiqueta, PreviaArrasto, Segmento, Simbolo, TamanhoBotao, Tom, aviso,
-        aviso_com_acao, botao_fantasma, botao_icone, botao_perigo, botao_primario, campo_de_busca_pequeno, icone, icone_de_estado, sinal_do_chat,
+        aviso_com_acao, botao_fantasma, botao_icone, botao_perigo, botao_primario, campo_de_busca_pequeno, icone, icone_de_estado, simbolo_da_tela, sinal_do_chat,
+        topo_da_tela,
     },
-    configuracoes::{Opcao, menu_escolha},
+    configuracoes::{Opcao, menu_escolha, menu_escolha_campo},
     dialogos::{com_til, nome_da_pasta},
     tempo_relativo,
 };
@@ -98,7 +99,7 @@ fn vazia_da_coluna(coluna: Coluna) -> SharedString {
     match coluna {
         Coluna::Ideias => tr!("Escreva aqui em cima o que você não quer esquecer."),
         Coluna::Proximas => tr!("Arraste para cá o que vem a seguir."),
-        Coluna::Fazendo => tr!("Ao abrir o chat de uma ideia, ela vem para cá."),
+        Coluna::Fazendo => tr!("Ao abrir a conversa de uma ideia, ela vem para cá."),
         Coluna::Feitas => tr!("Arraste para cá o que ficou pronto."),
     }
 }
@@ -151,7 +152,7 @@ fn estado_do_chat(m: &Motor, c: &Chat) -> SharedString {
         Execucao::EsperandoVoce => tr!("esperando você"),
         Execucao::Erro(_) => tr!("com erro"),
         Execucao::Parado if m.nao_lido(c) => tr!("resposta nova"),
-        Execucao::Parado => tr!("parado"),
+        Execucao::Parado => tr!("parada"),
     }
 }
 
@@ -260,7 +261,7 @@ impl QuadroDeIdeias {
         let pedido = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(5, 14)
-                .placeholder(tr!("O que o chat deve fazer: o contexto, onde mexer, como saber que ficou pronto."))
+                .placeholder(tr!("O que a conversa deve fazer: o contexto, onde mexer, como saber que ficou pronto."))
                 .default_value(ideia.pedido.clone())
         });
         let (id_t, id_p) = (ideia.id.clone(), ideia.id.clone());
@@ -306,7 +307,7 @@ impl QuadroDeIdeias {
         cx.notify();
     }
 
-    /// "Mandar no chat" (a ideia de um chat vai para ele, na fila) ou "Abrir chat" (um novo, com o
+    /// "Mandar na conversa" (a ideia de um chat vai para ele, na fila) ou "Abrir conversa" (um novo, com o
     /// pedido; `novo` força o novo mesmo com chat). O quadro fecha e a conversa aparece.
     fn mandar(&mut self, id: &str, novo: bool, window: &mut Window, cx: &mut Context<Self>) {
         let pasta = self.pasta_padrao.clone();
@@ -400,12 +401,11 @@ impl QuadroDeIdeias {
         opcoes.extend(m.pastas_dos_chats().iter().map(|p| Opcao::new(p.to_string_lossy(), nome_da_pasta(p)).descricao(com_til(p))));
         let atual = self.pasta.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         let vista = cx.entity().downgrade();
-        menu_escolha(
+        menu_escolha_campo(
             "pasta-do-quadro",
             Anchor::TopLeft,
             opcoes,
             &atual,
-            "",
             move |valor, _, cx| {
                 let pasta = (!valor.is_empty()).then(|| PathBuf::from(valor));
                 let _ = vista.update(cx, |q, cx| {
@@ -449,24 +449,25 @@ impl QuadroDeIdeias {
                         .on_click(cx.listener(|q, _, _, cx| q.motor.update(cx, |m, cx| m.desligar_linear(cx))))
                         .into_any_element(),
                 ];
-                (texto, if erro.is_some() { Cores::vermelho() } else { Cores::apagado() }, botoes)
+                (texto, if erro.is_some() { Cores::vermelho() } else { Cores::tenue() }, botoes)
             }
         };
-        h_flex()
-            .flex_none()
-            .h(r(32.))
-            .gap(esp::E8)
-            .child(div().flex_none().text_color(Cores::tenue()).child(icone(Lucide::Lightbulb, 18., window)))
-            .child(div().flex_none().text_size(r(18.)).line_height(r(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::forte()).child(tr!("Ideias")))
-            // Carregando: o anel do "trabalhando" ao lado do texto, até o Linear responder.
-            .children(m.lendo_o_linear().then(|| div().flex_none().child(AnelGirando::new(14.).cor(Cores::destaque()).vivo("ideias-lendo"))))
-            .child(cortado().flex_1().metadado().text_color(cor).child(texto))
-            .children(botoes)
-            .child(
-                botao_icone("fechar-quadro", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx)
-                    .on_click(cx.listener(|q, _, window, cx| q.fechar(window, cx))),
-            )
-            .into_any_element()
+        let mut botoes = botoes;
+        botoes.push(
+            botao_icone("fechar-quadro", Lucide::X, tr!("Voltar às conversas (Esc)"), TamanhoBotao::Linha, window, cx)
+                .on_click(cx.listener(|q, _, window, cx| q.fechar(window, cx)))
+                .into_any_element(),
+        );
+        // Carregando: o anel do "trabalhando" ao lado do texto, até o Linear responder.
+        let subtitulo = (!texto.is_empty()).then(|| {
+            h_flex()
+                .gap(esp::E6)
+                .text_color(cor)
+                .children(m.lendo_o_linear().then(|| div().flex_none().child(AnelGirando::new(12.).cor(Cores::destaque()).vivo("ideias-lendo"))))
+                .child(cortado().child(texto))
+                .into_any_element()
+        });
+        topo_da_tela(simbolo_da_tela(Lucide::Lightbulb, window), tr!("Ideias"), subtitulo, botoes).into_any_element()
     }
 
     /// A fileira dos filtros: o chat do quadro de um chat (com o × que mostra todas), a pasta, a
@@ -537,10 +538,14 @@ impl QuadroDeIdeias {
             .child(div().flex_none().metadado().text_color(Cores::tenue()).child(n.to_string()))
             .child(div().flex_1())
             .children(mais);
-        // O campo de ideia nova no cinza dos cartões, sem a borda clara (o `.nova-ideia` do protótipo).
+        // O campo de ideia nova no cinza dos cartões, sem a borda clara (o `.nova-ideia` do
+        // protótipo), com a altura dos outros campos.
         let entrada = (coluna == Coluna::Ideias).then(|| {
             div()
                 .flex_none()
+                .h(r(32.))
+                .flex()
+                .items_center()
                 .px(esp::E4)
                 .rounded(raio::controle())
                 .bg(Cores::cartao_elevado())
@@ -559,18 +564,30 @@ impl QuadroDeIdeias {
                 v_flex().px(esp::E8).py(esp::E12).text_center().metadado().text_color(Cores::apagado()).child(vazia_da_coluna(coluna))
             }
         });
+        // O fundo vai só até onde há cartão (com um mínimo, na coluna vazia): pintada até o pé, uma
+        // coluna com uma ideia era um retângulo preto de ponta a ponta. Soltar vale na altura toda.
         let corpo = div()
-            .id(("raia-do-quadro", ordem))
+            .id(("solta-na-raia", ordem))
             .flex_1()
             .min_h_0()
+            .flex()
+            .flex_col()
             .rounded(raio::cartao())
-            .bg(Cores::flutuante())
-            .overflow_y_scroll()
             .drag_over::<ArrastoIdeia>(|s, _, _, _| s.bg(Cores::tinta_leve(Cores::destaque())))
             .on_drop(cx.listener(move |this, a: &ArrastoIdeia, _, cx| {
                 this.motor.update(cx, |m, cx| m.mover_ideia(&a.id, coluna, None, cx));
             }))
-            .child(v_flex().p(esp::E8).gap(esp::E8).children(entrada).children(cartoes).children(vazia));
+            .child(
+                div()
+                    .id(("raia-do-quadro", ordem))
+                    .flex_initial()
+                    .min_h(r(120.))
+                    .max_h_full()
+                    .rounded(raio::cartao())
+                    .bg(Cores::flutuante())
+                    .overflow_y_scroll()
+                    .child(v_flex().p(esp::E8).gap(esp::E8).children(entrada).children(cartoes).children(vazia)),
+            );
         v_flex().flex_1().min_w(r(LARGURA_DA_RAIA)).h_full().gap(esp::E6).child(cabeca).child(corpo).into_any_element()
     }
 
@@ -591,7 +608,7 @@ impl QuadroDeIdeias {
         if let Some(no) = &ideia.linear {
             fatos.push(Etiqueta::new(no.identificador.clone()).baixa().into_any_element());
             if let Some(quem) = &no.responsavel {
-                fatos.push(Etiqueta::new(quem.clone()).icone(Lucide::CircleUser).baixa().into_any_element());
+                fatos.push(Etiqueta::new(quem.clone()).icone(Lucide::CircleUserRound).baixa().into_any_element());
             }
         }
         fatos.extend(ideia.etiquetas.iter().map(|e| Etiqueta::new(e.clone()).baixa().into_any_element()));
@@ -616,12 +633,12 @@ impl QuadroDeIdeias {
             Some(c) => botao_icone(
                 SharedString::from(format!("mandar-{}", ideia.id)),
                 Lucide::Send,
-                tr!("Mandar no chat “{titulo}”", titulo = c.titulo),
+                tr!("Mandar na conversa “{titulo}”", titulo = c.titulo),
                 TamanhoBotao::Linha,
                 window,
                 cx,
             ),
-            None => botao_icone(SharedString::from(format!("mandar-{}", ideia.id)), Lucide::Send, tr!("Abrir chat com esta ideia"), TamanhoBotao::Linha, window, cx),
+            None => botao_icone(SharedString::from(format!("mandar-{}", ideia.id)), Lucide::Send, tr!("Abrir conversa com esta ideia"), TamanhoBotao::Linha, window, cx),
         }
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -722,7 +739,7 @@ impl QuadroDeIdeias {
         // O chat da ideia: um novo (na pasta escolhida) ou uma conversa que já existe.
         let mut conversas: Vec<&crate::modelo::Chat> = m.chats.iter().filter(|c| !c.arquivado).collect();
         conversas.sort_by_key(|c| std::cmp::Reverse(c.atualizado_em));
-        let mut opcoes = vec![Opcao::new("", tr!("Um chat novo")).descricao(tr!("Criado com o pedido, quando você mandar"))];
+        let mut opcoes = vec![Opcao::new("", tr!("Uma conversa nova")).descricao(tr!("Criado com o pedido, quando você mandar"))];
         let atual = chat.map(|c| c.id.clone()).unwrap_or_default();
         let fora_da_lista = chat.filter(|c| !conversas.iter().take(CHATS_NA_ESCOLHA).any(|o| o.id == c.id));
         for c in conversas.iter().take(CHATS_NA_ESCOLHA).copied().chain(fora_da_lista) {
@@ -765,7 +782,7 @@ impl QuadroDeIdeias {
                 pastas.insert(0, p.clone());
             }
             let mut opcoes: Vec<Opcao> = pastas.iter().map(|p| Opcao::new(p.to_string_lossy(), nome_da_pasta(p)).descricao(com_til(p))).collect();
-            opcoes.push(Opcao::new("", tr!("Sem pasta")).descricao(tr!("Uma pasta vazia só do chat")));
+            opcoes.push(Opcao::new("", tr!("Sem pasta")).descricao(tr!("Uma pasta vazia só da conversa")));
             let atual = pasta_do_cartao.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
             let (motor, id) = (self.motor.clone(), ideia.id.clone());
             h_flex().gap(esp::E8).child(rotulo(tr!("Pasta"))).child(menu_escolha(
@@ -806,7 +823,7 @@ impl QuadroDeIdeias {
             .on_click(cx.listener(move |this, _, window, cx| this.apagar(&id_apagar, window, cx)));
         let ir = chat.map(|c| {
             let chat = c.id.clone();
-            botao_fantasma("ir-ao-chat-da-ideia", Some(Lucide::MessageSquare.into()), tr!("Ir ao chat"), TamanhoBotao::Controle, window, cx)
+            botao_fantasma("ir-ao-chat-da-ideia", Some(Lucide::MessageSquare.into()), tr!("Ir à conversa"), TamanhoBotao::Controle, window, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.ir_ao_chat(chat.clone(), window, cx)))
         });
         let no_linear = ideia.linear.as_ref().filter(|l| !l.url.is_empty()).map(|l| {
@@ -814,7 +831,7 @@ impl QuadroDeIdeias {
             botao_fantasma("abrir-no-linear", Some(Lucide::ExternalLink.into()), tr!("{id} no Linear", id = l.identificador), TamanhoBotao::Controle, window, cx)
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });
-        let rotulo_mandar = if chat.is_some() { tr!("Mandar no chat") } else { tr!("Abrir chat") };
+        let rotulo_mandar = if chat.is_some() { tr!("Mandar na conversa") } else { tr!("Abrir conversa") };
         let mandar = botao_primario("mandar-ideia", Some(Lucide::Send.into()), rotulo_mandar, TamanhoBotao::Controle, window, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.mandar(&id_mandar, false, window, cx)));
         let vista = cx.entity().downgrade();
@@ -826,9 +843,9 @@ impl QuadroDeIdeias {
                 CabecalhoDialogo::new(tr!("Ideia"))
                     .sem_fechar()
                     .subtitulo(div().font_weight(FontWeight::NORMAL).child(if chat.is_some() {
-                        tr!("O pedido entra na fila do chat dela")
+                        tr!("O pedido entra na fila da conversa dela")
                     } else {
-                        tr!("O pedido vai como a primeira mensagem de um chat novo")
+                        tr!("O pedido vai como a primeira mensagem de uma conversa nova")
                     }))
                     .voltar(move |window, cx| {
                         let _ = vista.update(cx, |q, cx| q.voltar(window, cx));
@@ -841,7 +858,7 @@ impl QuadroDeIdeias {
                     .mx_auto()
                     .gap(esp::E12)
                     .child(v_flex().gap(esp::E4).child(rotulo(tr!("Título"))).child(Input::new(&edicao.titulo)))
-                    .child(v_flex().gap(esp::E4).child(rotulo(tr!("Pedido para o chat"))).child(Textarea::new(&edicao.pedido)).child(
+                    .child(v_flex().gap(esp::E4).child(rotulo(tr!("Pedido para a conversa"))).child(Textarea::new(&edicao.pedido)).child(
                         div().metadado().text_color(Cores::apagado()).child(tr!("Vazio, vai o título. O texto se grava sozinho.")),
                     ))
                     .children(nota)
@@ -850,7 +867,7 @@ impl QuadroDeIdeias {
                             .flex_wrap()
                             .gap_x(esp::E24)
                             .gap_y(esp::E8)
-                            .child(h_flex().gap(esp::E8).child(rotulo(tr!("Chat"))).child(escolha_do_chat))
+                            .child(h_flex().gap(esp::E8).child(rotulo(tr!("Conversa"))).child(escolha_do_chat))
                             .children(pasta)
                             .child(h_flex().gap(esp::E8).child(rotulo(tr!("Coluna"))).child(coluna)),
                     )
@@ -890,9 +907,9 @@ fn menu_do_cartao(menu: PopupMenu, vista: WeakEntity<QuadroDeIdeias>, d: &DadosD
     let (a, b, e, x) = (id.clone(), id.clone(), id.clone(), id.clone());
     let mut menu = match &d.chat {
         Some(titulo) => menu
-            .item(item(&tr!("Mandar no chat “{titulo}”", titulo = titulo), Lucide::Send, Box::new(move |q, w, cx| q.mandar(&a, false, w, cx))))
-            .item(item(&tr!("Abrir num chat novo"), Lucide::MessageSquarePlus, Box::new(move |q, w, cx| q.mandar(&b, true, w, cx)))),
-        None => menu.item(item(&tr!("Abrir chat com esta ideia"), Lucide::Send, Box::new(move |q, w, cx| q.mandar(&a, true, w, cx)))),
+            .item(item(&tr!("Mandar na conversa “{titulo}”", titulo = titulo), Lucide::Send, Box::new(move |q, w, cx| q.mandar(&a, false, w, cx))))
+            .item(item(&tr!("Abrir em nova conversa"), Lucide::MessageSquarePlus, Box::new(move |q, w, cx| q.mandar(&b, true, w, cx)))),
+        None => menu.item(item(&tr!("Abrir conversa com esta ideia"), Lucide::Send, Box::new(move |q, w, cx| q.mandar(&a, true, w, cx)))),
     };
     menu = menu.item(item(&tr!("Editar"), Lucide::Pencil, Box::new(move |q, w, cx| q.editar(&e, w, cx))));
     if let Some(url) = d.linear.clone() {
@@ -912,7 +929,7 @@ fn menu_do_cartao(menu: PopupMenu, vista: WeakEntity<QuadroDeIdeias>, d: &DadosD
 fn dica_da_nova(origem: Origem, do_chat: bool) -> SharedString {
     match (origem, do_chat) {
         (Origem::Vitral, _) => tr!("Nova ideia só no Vitral"),
-        (_, true) => tr!("Ideia para este chat"),
+        (_, true) => tr!("Ideia para esta conversa"),
         _ => tr!("Nova ideia"),
     }
 }
@@ -953,7 +970,8 @@ impl Render for QuadroDeIdeias {
         let quadro = v_flex()
             .id("quadro-de-ideias")
             .size_full()
-            .child(v_flex().flex_none().px(esp::E16).pt(esp::E12).pb(esp::E12).gap(esp::E8).child(self.cabecalho_do_quadro(m, window, cx)).child(self.filtros(m, window, cx)))
+            .child(self.cabecalho_do_quadro(m, window, cx))
+            .child(div().flex_none().px(esp::E16).pb(esp::E12).child(self.filtros(m, window, cx)))
             .child(
                 div()
                     .id("tabuleiro")

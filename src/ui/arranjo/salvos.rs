@@ -89,7 +89,7 @@ impl Arranjos {
             return Err("Dê um nome ao arranjo");
         }
         if arranjo.paineis.iter().all(|p| p.chat.is_none()) {
-            return Err("Abra pelo menos um chat antes de salvar o arranjo");
+            return Err("Abra pelo menos uma conversa antes de salvar o arranjo");
         }
         match self.posicao(&nome) {
             Some(i) => self.salvos[i] = Salvo { nome: nome.clone(), arranjo },
@@ -211,7 +211,7 @@ impl Janela {
             moldura(dialogo, largura::P, window)
                 .title(topo(cabecalho(
                     tr!("Salvar o arranjo"),
-                    Some(tr!("Guarda os chats de cada painel, as abas e as larguras com um nome. O mesmo nome salva por cima.").to_string()),
+                    Some(tr!("Guarda as conversas de cada painel, as abas e as larguras com um nome. O mesmo nome salva por cima.").to_string()),
                 )))
                 .child(Input::new(&campo))
                 .footer(
@@ -256,7 +256,7 @@ impl Janela {
         let mut arranjos = self.arranjos_salvos();
         arranjos.apagar(nome);
         arranjos.gravar();
-        window.push_notification(aviso(Tom::Info, tr!("Arranjo “{nome}” apagado (os chats continuam na lista)", nome = nome)), cx);
+        window.push_notification(aviso(Tom::Info, tr!("Arranjo “{nome}” apagado (as conversas continuam na lista)", nome = nome)), cx);
     }
 
     /// Ctrl+Alt+PageDown e PageUp: o arranjo vizinho do em uso.
@@ -265,7 +265,7 @@ impl Janela {
         match arranjos.vizinho(passo).map(str::to_string) {
             Some(nome) => self.trocar_de_arranjo(&nome, window, cx),
             None if arranjos.salvos.is_empty() => {
-                window.push_notification(aviso(Tom::Info, tr!("Nenhum arranjo salvo ainda: “Salvar o arranjo atual…”, no menu do logo")), cx);
+                window.push_notification(aviso(Tom::Info, tr!("Nenhum arranjo salvo. Salve o atual pela paleta de comandos.")), cx);
             }
             None => window.push_notification(aviso(Tom::Info, tr!("Só há este arranjo salvo")), cx),
         }
@@ -287,7 +287,7 @@ impl Janela {
             motor.read(cx).chats.iter().filter(|c| !c.arquivado).map(|c| c.id.clone()).collect();
         if alvo.reabrivel(|id| abriveis.contains(id)).0.is_empty() {
             window.push_notification(
-                aviso(Tom::Atencao, tr!("Os chats do arranjo “{nome}” não existem mais (arquivados ou apagados)", nome = nome)),
+                aviso(Tom::Atencao, tr!("As conversas do arranjo “{nome}” não existem mais (arquivadas ou apagadas)", nome = nome)),
                 cx,
             );
             return;

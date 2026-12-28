@@ -625,12 +625,17 @@ pub fn vista(trechos: &[Trecho], arquivo: &[impl AsRef<str>]) -> Vista {
     }
     m.fechar(None);
     if !perdidos.is_empty() {
-        let nota = if perdidos.len() == trechos.len() {
-            tr!("O arquivo mudou depois desta edição. O que ela trocou:").to_string()
-        } else {
-            tr!("{quantos} não está mais no arquivo:", quantos = super::componentes::contagem(perdidos.len(), &tr!("trecho"), &tr!("trechos"))).to_string()
+        // Curta: ela mora entre as linhas do código, que rolam para o lado em vez de quebrar. Sem
+        // linha nenhuma (o arquivo saiu do disco ou ficou vazio) não há do que separar, e a faixa
+        // do alto já diz o que houve.
+        let nota = match perdidos.len() {
+            n if n == trechos.len() => tr!("O arquivo mudou depois desta edição:"),
+            1 => tr!("1 trecho não está mais no arquivo:"),
+            n => tr!("{n} trechos não estão mais no arquivo:", n = n),
         };
-        m.igual(Fileira::Nota(nota), None);
+        if total > 0 {
+            m.igual(Fileira::Nota(nota.to_string()), None);
+        }
         for (i, &t) in perdidos.iter().enumerate() {
             if i > 0 {
                 m.igual(Fileira::Nota("…".into()), None);
@@ -692,7 +697,7 @@ pub struct AbrirEdicao {
     pub caminho: Option<String>,
 }
 
-/// Onde o arquivo de uma edição aberta está na lista de Mudanças de "Este chat": a lista em que
+/// Onde o arquivo de uma edição aberta está na lista de Mudanças de "Detalhes": a lista em que
 /// ele aparece ("Neste turno" ou "Antes") e a posição nela, para as setas da edição passarem ao
 /// arquivo seguinte. O arquivo é o da chamada `itens[0]` (com o `caminho`, quando o pedido o diz).
 pub(super) fn lugar_na_revisao<'a>(
@@ -742,6 +747,10 @@ impl super::Janela {
             (entram, saem) = gravados.iter().fold((0, 0), |(e, s), (e2, s2)| (e + e2, s + s2));
         }
         let sem_registro = trechos.is_empty();
+        if sem_registro && !inteiro.exists() {
+            window.push_notification(aviso(Tom::Info, tr!("{caminho} não existe mais", caminho = caminho)), cx);
+            return;
+        }
         let origem = Origem::Chat { chat: pedido.chat.clone(), itens: pedido.itens.clone(), caminho: pedido.caminho.clone() };
         self.edicao_pedida = Some(std::rc::Rc::new(Edicao { trechos, entram, saem, sem_registro, origem }));
         self.abrir_arquivo(raiz, relativo, window, cx);
@@ -751,6 +760,23 @@ impl super::Janela {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// O arquivo que saiu do disco abre vazio: a edição inteira aparece solta, com as linhas que
+    /// entraram e as que saíram, e as setas ainda têm uma mudança para ir.
+    #[test]
+    fn a_edicao_de_um_arquivo_apagado_aparece_solta() {
+        let trecho = Trecho {
+            linhas: vec![(Marca::Igual, "fn a() {".into()), (Marca::Sai, "    1".into()), (Marca::Entra, "    2".into()), (Marca::Igual, "}".into())],
+            inicio: Some(3),
+            entram_a_mais: 0,
+            saem_a_mais: 0,
+        };
+        let v = vista(&[trecho], &[] as &[&str]);
+        assert_eq!(v.perdidos, 1);
+        assert!(v.fileiras.contains(&Fileira::Solta(Marca::Sai, "    1".into())));
+        assert!(v.fileiras.contains(&Fileira::Solta(Marca::Entra, "    2".into())));
+        assert_eq!(v.mudancas.len(), 1);
+    }
 
     /// Um arquivo de 20 linhas com a linha 10 (índice 9) entrando: 3 de contexto de cada lado,
     /// e o resto dobrado em "N linhas iguais". A dobra aberta volta inteira, e a mudança continua
@@ -886,9 +912,19 @@ mod testes {
         let t = trechos("- velho\n+ novo");
         let v = vista(&t, &arquivo);
         assert_eq!(v.perdidos, 1);
-        assert_eq!(v.fileiras[2], Fileira::Nota("O arquivo mudou depois desta edição. O que ela trocou:".into()));
+        assert_eq!(v.fileiras[2], Fileira::Nota("O arquivo mudou depois desta edição:".into()));
         assert_eq!(v.fileiras[3], Fileira::Solta(Marca::Sai, "velho".into()));
         assert_eq!(v.mudancas, vec![Mudanca { fileira: 3, linhas: None }]);
+        // Fora do disco (ou vazio), só o que a edição trocou: a faixa do alto já diz o que houve.
+        let v = vista(&t, &[] as &[&str]);
+        assert_eq!(v.fileiras, [Fileira::Solta(Marca::Sai, "velho".into()), Fileira::Solta(Marca::Entra, "novo".into())]);
+        assert_eq!(v.mudancas, vec![Mudanca { fileira: 0, linhas: None }]);
+        // Parte dos trechos some: um no singular, vários no plural.
+        let nota = |v: &Vista| v.fileiras.iter().find_map(|f| if let Fileira::Nota(t) = f { Some(t.clone()) } else { None });
+        let achado = "@@ -1 +1 @@\n-x\n+a\n@@ -5 +5 @@\n-velho\n+novo";
+        assert_eq!(nota(&vista(&trechos(achado), &arquivo)).as_deref(), Some("1 trecho não está mais no arquivo:"));
+        let dois = format!("{achado}\n@@ -9 +9 @@\n-outro\n+mais");
+        assert_eq!(nota(&vista(&trechos(&dois), &arquivo)).as_deref(), Some("2 trechos não estão mais no arquivo:"));
         // Tabulação e branco no fim não atrapalham.
         let v = vista(&trechos("- x\n+ \tfoo  "), &["    foo"]);
         assert_eq!(v.perdidos, 0);

@@ -16,7 +16,7 @@ Gratuito y de código abierto (MIT). Linux y Windows. Interfaz en español, ingl
 Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi y Grok. Vitral usa el inicio de sesión y el
 plan de cada agente, así que **no hay clave de API que pegar**.
 
-![La ventana de Vitral: la lista de chats a la izquierda, con lo que te espera arriba, y una conversación abierta con un plan, un bloque de código y la caja de mensaje](docs/imagens/conversa.png)
+![La ventana de Vitral: la lista de conversaciones a la izquierda, con lo que te espera arriba, y una conversación abierta con un plan, un bloque de código y la caja de mensaje](docs/imagens/conversa.png)
 
 ## Por qué un ADE
 
@@ -31,30 +31,31 @@ Vitral.
 
 ### Varios agentes en paralelo
 
-- **Una lista con todos los chats.** Lo que te necesita (un permiso, un plan, una parada, un error,
-  una respuesta nueva) y lo que se está ejecutando van arriba, después los fijados, después el
-  resto. Ctrl+K busca en los títulos, los mensajes y las carpetas.
-- **Cada chat trabaja directamente en una carpeta.** El agente se ejecuta en tu carpeta, como en una
-  terminal: sin copia y sin paso de unir. **Nuevo chat en otra carpeta…** ofrece las carpetas que ya
-  tienen chats, cualquier carpeta de tu computadora o **Sin carpeta**, solo para conversar.
-- **Lado a lado.** Hasta 4 conversaciones en paneles, cada panel con pestañas. Arrastra un chat al
-  centro de un panel para que sea una pestaña, o al borde para abrirlo al lado.
-- **Cambia de agente a mitad de la conversación.** Elige el modelo de otro agente y el chat pasa a
-  él con lo que ya se dijo. Un segundo agente puede revisar cada edición automáticamente.
+- **Una lista con todas las conversaciones.** Lo que te necesita (un permiso, un plan, una parada,
+  un error, una respuesta nueva) y lo que se está ejecutando van arriba, después las fijadas,
+  después el resto. Ctrl+K busca en los títulos, los mensajes y las carpetas.
+- **Cada conversación trabaja directamente en una carpeta.** El agente se ejecuta en tu carpeta,
+  como en una terminal: sin copia y sin paso de unir. **Conversación en otra carpeta…** ofrece las
+  carpetas que ya tienen conversaciones, cualquier carpeta de tu computadora o **Sin carpeta**, solo
+  para conversar.
+- **Lado a lado.** Hasta 4 conversaciones en paneles, cada panel con pestañas. Arrastra una
+  conversación al centro de un panel para que sea una pestaña, o al borde para abrirla al lado.
+- **Cambia de agente a mitad de la conversación.** Elige el modelo de otro agente y la conversación
+  pasa a él con lo que ya se dijo. Un segundo agente puede revisar cada edición automáticamente.
 - **Trae tu historial.** Las sesiones de Claude Code de la terminal y de la extensión de VS Code se
-  vuelven chats, con su historial, en su propia carpeta.
+  vuelven conversaciones, con su historial, en su propia carpeta.
 
 ### Ver y controlar lo que hacen los agentes
 
-- **El rastro completo de cada turno.** Un turno se pliega en una línea ("Trabajó 6 min · 13
+- **El rastro completo de cada respuesta.** El trabajo se pliega en una línea ("Trabajó 6 min · 13
   comandos · editó carrito.py") que abre cada comando, edición y subagente, con tokens y tiempo.
 - **Permisos a la vista.** Cada pedido es una tarjeta con el comando completo. Lo que tiene una
   parte riesgosa (`rm -rf`, `sudo`, `| sh`) pide mantener presionado el botón antes de permitir.
-- **Revisar y deshacer.** El panel **Este chat** muestra lo que editó el chat y, en **En la
+- **Revisar y deshacer.** El panel **Detalles** muestra lo que editó la conversación y, en **En la
   carpeta**, todo lo que git ve cambiado, con el diff y un **Deshacer** por archivo. **Devolver los
   archivos**, en uno de tus mensajes, deja de nuevo lo que el agente cambió desde entonces.
-- **Los límites del plan no detienen el trabajo.** En el límite de una cuenta, el chat sigue en otra
-  cuenta, o repite el turno solo cuando el límite se renueva.
+- **Los límites del plan no detienen el trabajo.** En el límite de una cuenta, la conversación
+  sigue en otra cuenta, o repite el pedido sola cuando el límite se renueva.
 
 ### Bots, canales y flujos
 
@@ -72,7 +73,7 @@ Vitral.
 
 ![Un canal con tres bots, cada uno con su cara: preguntas qué falta para un lanzamiento, el bot líder le pasa el trabajo al redactor y al revisor, y sus respuestas vuelven al canal](docs/imagens/bots-canal.png)
 
-![Un flujo dibujado como un tablero: el disparador con horario diario y, debajo, dos etapas que se ejecutan juntas, lado a lado, cada una con su bot, su pedido, una condición, los campos que debe traer su respuesta y su última respuesta](docs/imagens/fluxo.png)
+![Un flujo dibujado como un tablero: el disparador programado para los lunes a las 8 y, debajo, dos etapas que se ejecutan juntas, lado a lado, cada una con su bot, su pedido, una condición, los campos que debe traer su respuesta y su última respuesta](docs/imagens/fluxo.png)
 
 ![La creación de un bot: una cara grande con un color para elegir, el nombre, el rol, lo que hace, la IA y plantillas listas abajo](docs/imagens/bot-novo.png)
 
@@ -85,8 +86,8 @@ Vitral. El panel derecho muestra en miniatura las páginas que abrieron, con lo 
 hace en la suya; un clic en una y el navegador ocupa toda la ventana, con la página a tamaño real,
 las pestañas de los agentes arriba y una caja para hablar con el agente abajo. El navegador es del
 agente: puedes hacer clic y escribir en la misma página, y la dirección que abres en su pestaña él
-la ve y la usa. La conversación avisa cuando su agente
-abrió una página, con una miniatura y lo que está haciendo en ella. Cada sitio pide tu permiso, las direcciones de la red de tu propia máquina
+la ve y la usa. La conversación avisa cuando su agente abrió una página, con una miniatura y lo que
+está haciendo en ella. Cada sitio pide tu permiso, las direcciones de la red de tu propia máquina
 nunca se abren, y lo que dice una página llega al agente marcado como texto de terceros. Cuando solo
 tú puedes seguir (una contraseña, un código, un CAPTCHA), el agente lo pide, el navegador pasa al
 frente y lo que escribes nunca pasa por el modelo. Necesita un navegador basado en Chromium
@@ -104,16 +105,16 @@ primera vez.
 ### Y además
 
 - **Nada se pierde si algo se cae.** Si Vitral se cierra o la computadora se apaga, lo que se estaba
-  ejecutando queda en pausa con **Reanudar**. Con un chat trabajando, la computadora no se suspende.
+  ejecutando queda en pausa con **Reanudar**. Con un agente trabajando, la computadora no se suspende.
 - **Siguiente mensaje sugerido.** Después de cada respuesta, la caja sugiere qué enviar; Tab lo
   acepta.
 - **Tablero de ideas** (Ctrl+I) para lo que harás después.
 - **Memoria del equipo.** Conecta un servidor de memoria compartida y los agentes comparten lo que
   aprenden; tú lo buscas y lo lees dentro de Vitral.
 
-### Un chat nuevo en cualquier carpeta
+### Una conversación nueva en cualquier carpeta
 
-![La paleta de chat nuevo: las carpetas que ya tienen chats, con la ruta debajo de cada nombre, otra carpeta y sin carpeta](docs/imagens/novo-chat-em-outra-pasta.png)
+![La paleta de conversación nueva: las carpetas que ya tienen conversaciones, con la ruta debajo de cada nombre, otra carpeta y sin carpeta](docs/imagens/novo-chat-em-outra-pasta.png)
 
 ### Encontrar lo que se dijo
 
@@ -129,7 +130,7 @@ coincidencias resaltadas, sin importar acentos ni mayúsculas.
 - **Al menos un agente** instalado y con la sesión iniciada (cualquiera de los de arriba). Vitral
   ofrece instalarte Codex y Gemini.
 - **Git.**
-- Un **plan** que aguante varios chats a la vez. Vitral muestra el uso de cada plan.
+- Un **plan** que aguante varios agentes a la vez. Vitral muestra el uso de cada plan.
 - Lo que falte aparece como un aviso en la ventana.
 
 ### Linux (x86_64)
@@ -150,7 +151,7 @@ Necesita glibc 2.39 o más nueva (Ubuntu 24.04, Fedora 40 y posteriores).
 
 **Las actualizaciones son automáticas.** Vitral busca la versión nueva, comprueba su firma, la
 instala en segundo plano y te avisa una vez: "Versión X lista · Reiniciar". **Nunca se reinicia
-solo**, y pregunta antes si hay chats trabajando. En **Configuración › Actualizaciones** eliges
+solo**, y pregunta antes si hay agentes trabajando. En **Configuración › Actualizaciones** eliges
 Automáticas, Solo avisar o Desactivadas. Si una versión nueva no abre dos veces, el siguiente intento
 vuelve a la anterior y te avisa.
 
@@ -190,16 +191,18 @@ sha256sum -c SHA256SUMS --ignore-missing
 ```
 tú
  │
- ├─ chat "Cupón en el carrito" ─── directamente en ~/Proyectos/tienda
- ├─ chat "Pie de página nuevo" ─── directamente en ~/Proyectos/sitio
- ├─ bot  "Revisor"             ─── en ~/Proyectos/tienda, llamado por los otros chats
+ ├─ conversación "Cupón en el carrito" ─── directamente en ~/Proyectos/tienda
+ ├─ conversación "Pie de página nuevo" ─── directamente en ~/Proyectos/sitio
+ ├─ bot          "Revisor"             ─── en ~/Proyectos/tienda, llamado por las conversaciones
  └─ ...
 ```
 
-- **Un chat, una carpeta.** Cada chat ejecuta su agente directamente en su carpeta: lo que cambia ya
-  está en tu carpeta. El modo de permisos, el modelo, el esfuerzo y la cuenta se eligen por chat.
-- **Chats que hablan entre sí.** Un chat le manda un mensaje a otro, abre uno nuevo o le pide algo a
-  un bot. Después de 6 mensajes automáticos seguidos entre los mismos dos chats, Vitral te espera.
+- **Una conversación, una carpeta.** Cada conversación ejecuta su agente directamente en su carpeta:
+  lo que cambia ya está en tu carpeta. El modo de permisos, el modelo, el esfuerzo y la cuenta se
+  eligen por conversación.
+- **Conversaciones que hablan entre sí.** El agente de una conversación le manda un mensaje a otra,
+  abre una nueva o le pide algo a un bot. Después de 6 mensajes automáticos seguidos entre las mismas
+  dos, Vitral te espera.
 - **Tus datos se quedan contigo.** Las conversaciones viven en tu computadora, guardadas de una forma
   que resiste un corte de luz. El agente llama a su propio modelo con su propia sesión; la voz se
   transcribe localmente.
@@ -210,8 +213,7 @@ tú
 Sí: Vitral los ejecuta en una ventana, varios a la vez, cada uno con su propia sesión.
 
 **¿Puedo ejecutar varios agentes de IA en paralelo en el mismo proyecto?**
-Sí. Cada chat trabaja en su carpeta, y la conversación te avisa cuando dos chats editan el mismo
-archivo.
+Sí. Cada conversación trabaja en su carpeta, y Vitral te avisa cuando dos editan el mismo archivo.
 
 **¿Necesita una clave de API?**
 No. Usa la sesión y el plan de cada agente que ya tienes.
@@ -222,7 +224,7 @@ No. El código va solo a donde tu agente ya lo envía, y la voz se transcribe en
 ## Lo que Vitral no es
 
 - **No es un editor.** Vitral organiza y supervisa a los agentes; ellos escriben el código.
-- **No es un modelo.** No tiene IA propia: usa los planes de tus agentes, y varios chats a la vez
+- **No es un modelo.** No tiene IA propia: usa los planes de tus agentes, y varios a la vez
   gastan más de ellos.
 - **No es un servidor.** No hay servicio en segundo plano: cerrar la ventana deja en pausa lo que
   trabajaba, con **Reanudar** en la siguiente apertura, y los flujos con horario corren mientras

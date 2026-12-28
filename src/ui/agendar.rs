@@ -20,7 +20,7 @@ use super::{
     dialogos::{cabecalho, moldura, topo},
 };
 use crate::{
-    modelo::{agora, quando_local},
+    modelo::agora,
     tema::{Cores, Lucide, Tipo as _, esp},
 };
 
@@ -92,9 +92,9 @@ pub(super) fn hora_pedida(texto: &str, agora: u64) -> Option<u64> {
     proxima_hora(hora, minuto, agora)
 }
 
-/// O selo da mensagem agendada na fila: "sai às 15:10", "sai em 19/11 às 08:00".
+/// O selo da mensagem agendada na fila: "sai às 15:10", "sai amanhã às 08:00".
 pub(super) fn selo_da_hora(quando: u64) -> String {
-    tr!("sai {quando}", quando = quando_local(quando)).to_string()
+    tr!("sai {quando}", quando = super::quando(quando)).to_string()
 }
 
 impl Janela {
@@ -111,7 +111,7 @@ impl Janela {
         if let Some(p) = self.paineis.iter_mut().find(|p| p.id == painel) {
             p.fila_aberta = true;
         }
-        let texto = tr!("Mensagem agendada: {selo}. Ela espera na fila deste chat.", selo = selo_da_hora(quando));
+        let texto = tr!("Mensagem agendada: {selo}. Ela espera na fila desta conversa.", selo = selo_da_hora(quando));
         window.push_notification(aviso(Tom::Info, texto), cx);
         cx.notify();
     }

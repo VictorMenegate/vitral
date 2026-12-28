@@ -166,7 +166,8 @@ pub enum CabecalhoPopover {
         simbolo: Option<Simbolo>,
         titulo: SharedString,
         valor: Option<(SharedString, Hsla)>,
-        dica: Option<SharedString>,
+        /// O que vai na ponta direita (as teclas do atalho).
+        direita: Option<AnyElement>,
     },
     Objeto {
         simbolo: Simbolo,
@@ -176,8 +177,7 @@ pub enum CabecalhoPopover {
     },
 }
 
-/// Símbolo, nome e detalhe. `sobre_placa`: em cima do véu da placa de metal só vão `forte` e
-/// `texto`, e o detalhe passa à etiqueta mono.
+/// Símbolo, nome e detalhe. `sobre_placa`: o cabeçalho de um menu, com o nome em `forte`.
 fn linha_objeto(
     simbolo: Option<AnyElement>,
     nome: SharedString,
@@ -187,7 +187,8 @@ fn linha_objeto(
     div()
         .flex()
         .items_center()
-        .gap(esp::E12)
+        // No menu, o nome começa na coluna do texto dos itens.
+        .gap(if sobre_placa { esp::E8 } else { esp::E12 })
         .min_w_0()
         .children(simbolo)
         .child(
@@ -211,7 +212,8 @@ fn linha_objeto(
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
-                            .map(|d| if sobre_placa { d.etiqueta().text_color(Cores::texto()) } else { d.metadado().text_color(Cores::tenue()) })
+                            .metadado()
+                            .text_color(Cores::tenue())
                             .child(d),
                     )
                 }),
@@ -287,13 +289,9 @@ impl RenderOnce for CorpoPopover {
         let largura = (tam(window, self.largura.px()) - tam(window, 32.))
             .min(window.viewport_size().width - px(64.));
         let cabecalho = self.cabecalho.map(|c| match c {
-            CabecalhoPopover::Escolha { simbolo, titulo, valor, dica } => linha_escolha(
-                simbolo.map(|s| s.desenhar(14., window)),
-                titulo,
-                valor,
-                dica.map(|d| div().metadado().text_color(Cores::tenue()).child(d).into_any_element()),
-                window,
-            ),
+            CabecalhoPopover::Escolha { simbolo, titulo, valor, direita } => {
+                linha_escolha(simbolo.map(|s| s.desenhar(14., window)), titulo, valor, direita, window)
+            }
             CabecalhoPopover::Objeto { simbolo, nome, detalhe, selo } => {
                 linha_objeto(Some(simbolo.desenhar(20., window)), nome, detalhe, false)
                     .child(div().flex_1())
@@ -923,17 +921,58 @@ impl RenderOnce for EstadoVazio {
     }
 }
 
+/// O topo de uma tela que entra no lugar das conversas (o canal, o fluxo, as Ideias): 56 de altura,
+/// o símbolo de 32, o título em 15 com o subtítulo em 12 embaixo e os botões na ponta. Eram três
+/// cabeçalhos, com o símbolo de 18, 32 e 36, o título de 15 a 18 e um fio em dois deles.
+pub fn topo_da_tela(simbolo: impl IntoElement, titulo: impl IntoElement, subtitulo: Option<AnyElement>, botoes: Vec<AnyElement>) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .flex()
+        .items_center()
+        .h(r(56.))
+        .px(esp::E16)
+        .gap(esp::E12)
+        .child(div().flex_none().size(r(32.)).flex().items_center().justify_center().child(simbolo))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(r(15.))
+                        .line_height(r(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Cores::forte())
+                        .child(titulo),
+                )
+                .children(subtitulo.map(|s| div().min_w_0().truncate().text_size(r(12.)).line_height(r(16.)).text_color(Cores::tenue()).child(s))),
+        )
+        .child(div().flex_none().flex().items_center().gap(esp::E8).children(botoes))
+}
+
+/// O símbolo de uma tela sem rosto (o fluxo, as Ideias): o ícone de 16 numa caixa de 32.
+pub fn simbolo_da_tela(icone: Lucide, window: &Window) -> Div {
+    div()
+        .flex_none()
+        .size(r(32.))
+        .rounded(raio::de(32.))
+        .bg(Cores::cartao_elevado())
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(Cores::tenue())
+        .child(super::icone(icone, 16., window))
+}
+
 /// Teclas separadas de uma combinação, cada uma no desenho único de tecla (o do kit, que a dica e
 /// o menu também usam): chapada, mono 10, sem borda nem relevo.
 pub fn desenho_teclas(partes: Vec<SharedString>) -> AnyElement {
     desenho_de_teclas(partes, Cores::hover(), Cores::tenue(), FONTE_MONO.into(), raio::de(18.)).into_any_element()
-}
-
-/// O atalho de uma ação sem o fundo de tecla, só o texto mono no tênue (o Esc da linha de estado
-/// da caixa; dono, 27/11/2026: "deixa esse esc sem esse fundo").
-pub fn teclas_soltas(acao: &dyn Action, contexto: Option<&str>, window: &Window) -> Option<AnyElement> {
-    let kbd = Kbd::binding_for_action(acao, contexto, window)?;
-    Some(desenho_de_teclas(kbd.partes(), transparent_black(), Cores::tenue(), FONTE_MONO.into(), raio::de(18.)).into_any_element())
 }
 
 /// O atalho de uma ação, tirado do keymap, em teclas separadas (rodapés de dica).
@@ -963,7 +1002,7 @@ mod testes {
         assert_eq!(partes("ctrl-+"), ["Ctrl", "+"]);
         assert_eq!(partes("escape"), ["Esc"]);
         assert_eq!(partes("super-a"), ["Super", "A"]);
-        assert_eq!(partes("alt-shift-pageup"), ["Alt", "Shift", "Page Up"]);
+        assert_eq!(partes("alt-shift-pageup"), ["Alt", "Shift", "PgUp"]);
         assert_eq!(Kbd::format(&Keystroke::parse("super-a").unwrap()), "Super+A");
     }
 

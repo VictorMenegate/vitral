@@ -5,7 +5,7 @@
 //!   miniatura, a do chat à vista primeiro, cada uma com o rosto de quem a abriu, o título e o que
 //!   o agente faz nela agora. Um clique abre a página.
 //! - **Na janela inteira** (`TelaDoNavegador`, por cima de tudo, como o navegador do OpenBot): as
-//!   abas em cima com o "Voltar ao chat", voltar, avançar, recarregar e o endereço, e a página no
+//!   abas em cima com o "Voltar à conversa", voltar, avançar, recarregar e o endereço, e a página no
 //!   espaço todo, no tamanho dele (a aba passa a ter esse tamanho: `Pedido::Tamanho`). Embaixo,
 //!   flutuando, a caixa de falar com o agente dono da aba; em cima, o que ele faz agora.
 //!
@@ -976,7 +976,7 @@ impl Render for TelaDoNavegador {
         };
         let (_, bot) = quem_e(self.motor.read(cx), &self.dono);
         let com_voce = !self.dono.is_empty() && self.motor.read(cx).pagina_com_voce(&self.dono);
-        // Em cima, como no OpenBot: as abas e o "Voltar ao chat".
+        // Em cima, como no OpenBot: as abas e o "Voltar à conversa".
         let topo = h_flex()
             .flex_none()
             .h(r(44.))
@@ -988,7 +988,7 @@ impl Render for TelaDoNavegador {
                     .on_click(cx.listener(|this, _, window, cx| this.flutuar(window, cx))),
             )
             .child(
-                botao_fantasma("voltar-ao-chat", Some(Lucide::ArrowLeft.into()), tr!("Voltar ao chat"), TamanhoBotao::Controle, window, cx)
+                botao_fantasma("voltar-ao-chat", Some(Lucide::ArrowLeft.into()), tr!("Voltar à conversa"), TamanhoBotao::Controle, window, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.voltar_ao_chat(window, cx))),
             );
         let barra = h_flex()
@@ -1040,8 +1040,8 @@ impl Render for TelaDoNavegador {
             // A primeira página leva alguns segundos (o navegador sobe junto): a tela diz que está
             // abrindo, em vez de continuar pedindo um endereço.
             (None, None) if estado.carregando => Some(aviso(tr!("Abrindo a página…"), false)),
-            (None, None) if self.dono.is_empty() => Some(aviso(tr!("Escreva um endereço acima. Os chats e os bots também abrem páginas aqui."), false)),
-            (None, None) => Some(aviso(tr!("Esta é a aba deste chat: peça para ele abrir uma página ou escreva o endereço acima."), false)),
+            (None, None) if self.dono.is_empty() => Some(aviso(tr!("Escreva um endereço acima. Conversas e bots também abrem páginas aqui."), false)),
+            (None, None) => Some(aviso(tr!("Esta é a aba desta conversa: peça uma página ou escreva o endereço acima."), false)),
             _ => None,
         };
         // A página no espaço todo: a aba passa a ter o tamanho dele (uma vez por tamanho novo) e,
@@ -1127,7 +1127,6 @@ impl Render for TelaDoNavegador {
                 .occlude()
                 .w_full()
                 .max_w(r(560.))
-                .mx(esp::E16)
                 .mb(esp::E8)
                 .pl(esp::E12)
                 .pr(esp::E4)
@@ -1154,17 +1153,16 @@ impl Render for TelaDoNavegador {
                             this.resposta_fechada = em;
                             cx.notify();
                         })))
-                        .child(botao_icone("resposta-no-chat", Lucide::MessageCircle, tr!("Ver no chat"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.voltar_ao_chat(window, cx)))),
+                        .child(botao_icone("resposta-no-chat", Lucide::MessageCircle, tr!("Ver na conversa"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, window, cx| this.voltar_ao_chat(window, cx)))),
                 )
         });
         let caixa = (!self.dono.is_empty()).then(|| {
-            v_flex().absolute().bottom(esp::E16).left_0().right_0().items_center().children(cartao_da_resposta).child(
+            v_flex().absolute().bottom(esp::E16).left_0().right_0().px(esp::E16).items_center().children(cartao_da_resposta).child(
                 h_flex()
                     .id("doca-do-navegador")
                     .occlude()
                     .w_full()
                     .max_w(r(560.))
-                    .mx(esp::E16)
                     .h(r(44.))
                     .pl(esp::E12)
                     .pr(esp::E6)
@@ -1271,10 +1269,10 @@ impl Janela {
         cx.notify();
     }
 
-    /// O "Voltar ao chat": o navegador sai da janela inteira e a conversa volta. A página que
+    /// O "Voltar à conversa": o navegador sai da janela inteira e a conversa volta. A página que
     /// você tinha assumido volta para o agente.
     ///
-    /// Não lê a tela: o "Voltar ao chat" e o "Deixar flutuando" chamam daqui de dentro dela, e
+    /// Não lê a tela: o "Voltar à conversa" e o "Deixar flutuando" chamam daqui de dentro dela, e
     /// ler a tela no meio da atualização dela derrubava o app (02/12/2026). Só se assume página
     /// pela tela cheia, então fechar devolve todas.
     pub(super) fn fechar_navegador_cheio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1286,7 +1284,7 @@ impl Janela {
         cx.notify();
     }
 
-    /// Fecha o navegador: a aba dele sai da direita, que volta para "Este chat".
+    /// Fecha o navegador: a aba dele sai da direita, que volta para "Detalhes".
     pub(super) fn fechar_navegador(&mut self, cx: &mut Context<Self>) {
         if let Some(motor) = self.motor.clone() {
             motor.update(cx, |m, cx| m.devolver_paginas(cx));
@@ -1458,7 +1456,7 @@ impl Janela {
                 .p(esp::E24)
                 .child(div().text_color(Cores::apagado()).child(super::componentes::icone(Lucide::Compass, 28., window)))
                 .child(div().rotulo().text_color(Cores::forte()).child(tr!("Nenhuma página aberta")))
-                .child(div().max_w(r(280.)).text_center().metadado().text_color(Cores::tenue()).child(tr!("Peça a um chat para abrir uma página, ou abra uma você.")))
+                .child(div().max_w(r(280.)).text_center().metadado().text_color(Cores::tenue()).child(tr!("Peça uma página numa conversa, ou abra uma você.")))
                 .child(botao_fantasma("abrir-uma-pagina", Some(Lucide::Compass.into()), tr!("Abrir o navegador"), TamanhoBotao::Controle, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_navegador_cheio(dono_vazio.clone(), window, cx))))
                 .into_any_element()
         } else {
@@ -1469,7 +1467,7 @@ impl Janela {
 
     /// Abre a página de um chat no navegador da janela inteira (o Ver da faixa, uma miniatura, ou
     /// um chat que pede para você assumir a página: `navegador_pedir_ajuda`). A conversa dele fica
-    /// selecionada embaixo, para o "Voltar ao chat" cair nela.
+    /// selecionada embaixo, para o "Voltar à conversa" cair nela.
     pub(super) fn ver_pagina_do_chat(&mut self, chat: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecionado.as_deref() != Some(chat) {
             self.selecionar(Some(chat.to_string()), window, cx);

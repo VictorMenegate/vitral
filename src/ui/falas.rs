@@ -129,10 +129,19 @@ pub(super) fn estado_do_chat(motor: &Motor, chat: &Chat) -> String {
         Execucao::Rodando { .. } => crate::tr!("Rodando").to_string(),
         Execucao::Erro(texto) => crate::tr!("Erro · {motivo}", motivo = primeira_frase(&texto)).to_string(),
         _ => match motor.parada(&chat.id) {
-            Some(motivo) => crate::tr!("Parada · {motivo}", motivo = super::componentes::motivo_curto(&motivo)).to_string(),
+            Some(motivo) => crate::tr!("Interrompida · {motivo}", motivo = super::componentes::motivo_curto(&motivo)).to_string(),
             None if motor.nao_lido(chat) => crate::tr!("Terminou").to_string(),
             None => String::new(),
         },
+    }
+}
+
+/// A frase sem o ponto do fim, para emendar com " · ": "Subi as duas. · há 3 min" lia mal. As
+/// reticências, a exclamação e a interrogação ficam.
+pub(super) fn sem_ponto_final(frase: &str) -> String {
+    match frase.strip_suffix('.') {
+        Some(resto) if !resto.ends_with('.') => resto.to_string(),
+        _ => frase.to_string(),
     }
 }
 
@@ -151,7 +160,7 @@ pub(super) fn estado_e_fala(motor: &Motor, chat: &Chat) -> String {
 
 #[cfg(test)]
 mod testes {
-    use super::{o_que_o_turno_fez, primeira_frase, ultima_fala};
+    use super::{o_que_o_turno_fez, primeira_frase, sem_ponto_final, ultima_fala};
     use crate::modelo::{Chat, Item};
 
     #[test]
@@ -166,6 +175,15 @@ mod testes {
         let longa = "palavra ".repeat(40);
         assert!(primeira_frase(&longa).chars().count() <= 140);
         assert_eq!(primeira_frase("   \n  "), "");
+    }
+
+    #[test]
+    fn o_ponto_do_fim_sai_e_o_resto_fica() {
+        assert_eq!(sem_ponto_final("Subi as duas."), "Subi as duas");
+        assert_eq!(sem_ponto_final("Lendo…"), "Lendo…");
+        assert_eq!(sem_ponto_final("Lendo..."), "Lendo...");
+        assert_eq!(sem_ponto_final("Quer que eu suba?"), "Quer que eu suba?");
+        assert_eq!(sem_ponto_final(""), "");
     }
 
     #[test]

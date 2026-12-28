@@ -15,7 +15,7 @@ fn descricao(copia: &Copia) -> String {
     let onde = super::dialogos::com_til(&copia.caminho);
     match &copia.ramo {
         Some(ramo) => format!("{ramo} · {onde}"),
-        None => format!("cabeça solta em {} · {onde}", copia.commit),
+        None => format!("{} · {onde}", crate::tr!("cabeça solta em {commit}", commit = copia.commit)),
     }
 }
 

@@ -18,7 +18,7 @@ pub(super) fn botao(chave: &str, painel: u64, ix: usize, window: &Window, cx: &C
     botao_icone(
         SharedString::from(format!("bifurcar-{chave}")),
         Lucide::GitFork,
-        tr!("Continuar daqui em outro chat\nAbre ao lado um chat novo com a conversa até este ponto; este fica como está"),
+        tr!("Continuar daqui em outra conversa\nAbre ao lado uma conversa nova com o histórico até este ponto; esta fica como está"),
         TamanhoBotao::Linha,
         window,
         cx,
@@ -76,7 +76,7 @@ impl Janela {
             tr!("o agente recebe as últimas mensagens como resumo")
         };
         let onde = if ao_lado { tr!("ao lado") } else { tr!("numa aba (não cabia outro painel)") };
-        window.push_notification(aviso(Tom::Info, tr!("Chat novo aberto {onde}: {como}.", onde = onde, como = como)), cx);
+        window.push_notification(aviso(Tom::Info, tr!("Nova conversa aberta {onde}: {como}.", onde = onde, como = como)), cx);
         cx.notify();
     }
 }

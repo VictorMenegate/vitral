@@ -61,9 +61,9 @@ impl Periodo {
 
     fn vazio(self) -> SharedString {
         match self {
-            Periodo::Hoje => tr!("Nenhum chat trabalhou hoje"),
-            Periodo::Ontem => tr!("Nenhum chat trabalhou ontem"),
-            Periodo::SeteDias => tr!("Nenhum chat trabalhou nos últimos 7 dias"),
+            Periodo::Hoje => tr!("Nenhuma conversa trabalhou hoje"),
+            Periodo::Ontem => tr!("Nenhuma conversa trabalhou ontem"),
+            Periodo::SeteDias => tr!("Nenhuma conversa trabalhou nos últimos 7 dias"),
         }
     }
 
@@ -213,7 +213,7 @@ pub(super) fn por_pasta(chats: Vec<(String, ChatNoResumo)>) -> Vec<PastaNoResumo
 
 /// "42 min 10 s em 3 turnos".
 fn tempo_e_turnos(chat: &ChatNoResumo) -> String {
-    tr!("{tempo} em {turnos}", tempo = duracao_curta(chat.trabalhado), turnos = contagem(chat.turnos, &tr!("turno"), &tr!("turnos"))).to_string()
+    tr!("{tempo} em {turnos}", tempo = duracao_curta(chat.trabalhado), turnos = contagem(chat.turnos, &tr!("resposta"), &tr!("respostas"))).to_string()
 }
 
 /// "+10 −2", "novo, +40", ou nada quando a chamada não guardou a conta.
@@ -240,7 +240,7 @@ fn linhas_do_arquivo(a: &ArquivoNoResumo) -> String {
 pub(super) fn markdown(titulo: &str, pastas: &[PastaNoResumo]) -> String {
     let mut saida = format!("# {titulo}\n");
     if pastas.is_empty() {
-        saida.push_str(&format!("\n{}\n", tr!("Nenhum chat trabalhou no período.")));
+        saida.push_str(&format!("\n{}\n", tr!("Nenhuma conversa trabalhou no período.")));
     }
     for pasta in pastas {
         saida.push_str(&format!("\n## {}\n", pasta.pasta));
@@ -329,11 +329,9 @@ impl ResumoDoDia {
                     h_flex()
                         .flex_none()
                         .gap(esp::E6)
-                        .font_family(FONTE_MONO)
                         .metadado()
                         .when(a.novo, |s| s.child(div().text_color(Cores::verde()).child(tr!("novo"))))
-                        .when(a.entram > 0, |s| s.child(div().text_color(Cores::verde()).child(format!("+{}", a.entram))))
-                        .when(a.saem > 0, |s| s.child(div().text_color(Cores::vermelho()).child(format!("−{}", a.saem)))),
+                        .child(super::este_chat::mais_e_menos(a.entram as usize, a.saem as usize)),
                 )
         });
         let a_mais = chat.arquivos.len().saturating_sub(ARQUIVOS_NA_TELA);
@@ -353,7 +351,7 @@ impl ResumoDoDia {
                     .cursor_pointer()
                     .hover(|s| s.text_color(Cores::destaque_texto()))
                     .child(chat.titulo.clone())
-                    .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Abrir este chat")).build(window, cx))
+                    .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Abrir esta conversa")).build(window, cx))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         let _ = janela.update(cx, |this, cx| this.selecionar(Some(id.clone()), window, cx));
@@ -386,7 +384,7 @@ impl Render for ResumoDoDia {
         let copiar = botao_fantasma("copiar-resumo-do-dia", Some(Lucide::Copy.into()), tr!("Copiar como Markdown"), TamanhoBotao::Barra, window, cx)
             .on_click(move |_, window, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(texto.clone()));
-                window.push_notification(aviso(Tom::Pronto, tr!("Resumo copiado em Markdown.")), cx);
+                window.push_notification(aviso(Tom::Pronto, tr!("Resumo copiado em Markdown")), cx);
             });
         // A altura acompanha a janela, e o corpo rola.
         let altura = (window.viewport_size().height - tam(window, 280.)).max(tam(window, 200.)).min(tam(window, 620.));
@@ -412,7 +410,7 @@ impl Render for ResumoDoDia {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(EstadoVazio::new(Lucide::CalendarClock, self.periodo.vazio()).texto(tr!("Só entra o chat em que o agente respondeu ou usou uma ferramenta no período.")))
+                .child(EstadoVazio::new(Lucide::CalendarClock, self.periodo.vazio()).texto(tr!("Só entra a conversa em que o agente respondeu ou usou uma ferramenta no período.")))
                 .into_any_element()
         } else {
             div()
@@ -443,8 +441,8 @@ impl Janela {
             let v = vista.read(cx);
             let chats: usize = v.pastas.iter().map(|p| p.chats.len()).sum();
             let subtitulo = match chats {
-                0 => tr!("O que os chats fizeram, por pasta").to_string(),
-                n => tr!("{chats} em {pastas}", chats = contagem(n, &tr!("chat"), &tr!("chats")), pastas = contagem(v.pastas.len(), &tr!("pasta"), &tr!("pastas"))).to_string(),
+                0 => tr!("O que as conversas fizeram, por pasta").to_string(),
+                n => tr!("{chats} em {pastas}", chats = contagem(n, &tr!("conversa"), &tr!("conversas")), pastas = contagem(v.pastas.len(), &tr!("pasta"), &tr!("pastas"))).to_string(),
             };
             moldura(dialogo, largura::G, window)
                 .title(topo(cabecalho(v.periodo.titulo(), Some(subtitulo))))
@@ -561,20 +559,20 @@ mod testes {
             "# Resumo de hoje\n\
              \n## ~/central\n\
              \n### Pesagem\n\n\
-             - Trabalhou 1 min 05 s em 1 turno\n\
+             - Trabalhou 1 min 05 s em 1 resposta\n\
              \n## ~/loja\n\
              \n### Frete por CEP\n\n\
              Pronto, o frete sai pelo CEP.\n\n\
-             - Trabalhou 1 min 05 s em 1 turno\n\
+             - Trabalhou 1 min 05 s em 1 resposta\n\
              - Pendente: Parada · Vitral fechou\n\
              - 3 arquivos mudados:\n\
              \x20 - `src/frete.rs` (+10 −2)\n\
              \x20 - `docs/frete.md` (novo, +40)\n\
              \x20 - `antigo.txt`\n\
              \n### Banner\n\n\
-             - Trabalhou 1 min 05 s em 1 turno\n"
+             - Trabalhou 1 min 05 s em 1 resposta\n"
         );
-        assert_eq!(markdown("Resumo de ontem", &[]), "# Resumo de ontem\n\nNenhum chat trabalhou no período.\n");
+        assert_eq!(markdown("Resumo de ontem", &[]), "# Resumo de ontem\n\nNenhuma conversa trabalhou no período.\n");
     }
 
     #[test]

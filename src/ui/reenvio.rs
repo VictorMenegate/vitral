@@ -48,7 +48,7 @@ pub(super) fn precisa_perguntar(depois: usize, rodando: bool, caixa_com_texto: b
 pub(super) fn pergunta(depois: usize, rodando: bool, tem_sessao: bool, caixa_com_texto: bool) -> Confirmacao {
     let mut detalhes = Vec::new();
     if rodando {
-        detalhes.push((Lucide::Square.into(), tr!("O turno que está rodando para agora"), true));
+        detalhes.push((Lucide::Square.into(), tr!("A resposta em andamento para agora"), true));
     }
     if caixa_com_texto {
         detalhes.push((
@@ -78,7 +78,7 @@ pub(super) fn pergunta(depois: usize, rodando: bool, tem_sessao: bool, caixa_com
         tom: TomConfirmacao::Atencao,
         icone: Lucide::Pencil.into(),
         titulo: tr!("Corrigir esta mensagem?"),
-        texto: tr!("O texto volta para a caixa, com os anexos e o reforço, e a conversa volta ao ponto antes dela. Ao enviar, o turno roda de novo."),
+        texto: tr!("O texto volta para a caixa, com os anexos e o reforço, e a conversa volta ao ponto antes dela. Ao enviar, a resposta é feita de novo."),
         detalhes,
         ok: tr!("Corrigir"),
         cancelar: tr!("Deixar como está"),
@@ -142,8 +142,22 @@ impl Janela {
         let Some(motor) = self.motor.clone() else {
             return;
         };
+        // Parado para você, com o Vitral ainda revendo a memória: a revisão dá a vez, e o pedido
+        // segue quando ela sair (antes mandava parar uma resposta que não havia).
+        let revendo = {
+            let m = motor.read(cx);
+            m.ocupado(&chat) && !m.execucao(&chat).rodando()
+        };
+        if revendo {
+            let voltas = dar_a_vez(&motor, &chat, window, cx);
+            let id = chat.clone();
+            quando_parar(cx.entity().downgrade(), motor, chat, voltas, window, cx, move |this, window, cx| {
+                this.pedir_volta_dos_arquivos(id, marca, window, cx)
+            });
+            return;
+        }
         let Some((pasta, conta, sessao)) = motor.read(cx).onde_voltar_arquivos(&chat) else {
-            window.push_notification(aviso(Tom::Info, tr!("Pare o turno (Esc) antes de voltar os arquivos.")), cx);
+            window.push_notification(aviso(Tom::Info, tr!("Pare a resposta (Esc) antes de voltar os arquivos.")), cx);
             return;
         };
         cx.spawn_in(window, async move |_, cx| {
@@ -166,7 +180,7 @@ impl Janela {
                 let linhas = format!("+{} −{}", volta.entram, volta.saem);
                 let detalhes = vec![
                     (Lucide::FileDiff.into(), tr!("{quantos}: {nomes}", quantos = contagem(volta.arquivos.len(), &tr!("arquivo"), &tr!("arquivos")), nomes = nomes_dos_arquivos(&volta.arquivos)), true),
-                    (Lucide::MessagesSquare.into(), tr!("A conversa fica como está; o agente vê os arquivos de novo no próximo turno"), false),
+                    (Lucide::MessagesSquare.into(), tr!("A conversa fica como está; o agente relê os arquivos na próxima resposta"), false),
                     (Lucide::TriangleAlert.into(), tr!("O que você mudou à mão nesses arquivos depois também volta"), false),
                 ];
                 let (motor, chat) = (motor.clone(), chat.clone());
@@ -287,26 +301,46 @@ impl Janela {
         };
         // Nada a perder (a mensagem é o último bloco, nada roda e a caixa está vazia): vai direto.
         if !precisa_perguntar(depois, rodando, caixa_com_texto) {
-            self.aplicar_correcao(painel, chat, ix, window, cx);
+            self.corrigir_quando_der(painel, chat, ix, window, cx);
             return;
         }
         let janela = cx.entity().downgrade();
-        let (motor_e, id) = (motor, chat);
         confirmar(
             pergunta(depois, rodando, tem_sessao, caixa_com_texto),
             move |window, cx| {
-                let (janela, motor_e, id) = (janela.clone(), motor_e.clone(), id.clone());
-                if rodando {
-                    motor_e.update(cx, |m, cx| m.parar(&id, cx));
-                    esperar_e_corrigir(janela, motor_e, id, painel, ix, window, cx);
-                } else {
-                    let _ = janela.update(cx, |this, cx| this.aplicar_correcao(painel, id.clone(), ix, window, cx));
-                }
+                let chat = chat.clone();
+                let _ = janela.update(cx, |this, cx| this.corrigir_quando_der(painel, chat, ix, window, cx));
             },
             None,
             window,
             cx,
         );
+    }
+
+    /// Corrige já, com o chat livre; senão, para a resposta (ou corta a revisão que o Vitral faz
+    /// sozinho, que não aparece como resposta) e corrige quando o processo sair.
+    fn corrigir_quando_der(&mut self, painel: u64, chat: String, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(motor) = self.motor.clone() else {
+            return;
+        };
+        let (rodando, ocupado) = {
+            let m = motor.read(cx);
+            (m.execucao(&chat).rodando(), m.ocupado(&chat))
+        };
+        if !rodando && !ocupado {
+            self.aplicar_correcao(painel, chat, ix, window, cx);
+            return;
+        }
+        let voltas = if rodando {
+            motor.update(cx, |m, cx| m.parar(&chat, cx));
+            VOLTAS_DO_PARAR
+        } else {
+            dar_a_vez(&motor, &chat, window, cx)
+        };
+        let id = chat.clone();
+        quando_parar(cx.entity().downgrade(), motor, chat, voltas, window, cx, move |this, window, cx| {
+            this.aplicar_correcao(painel, id, ix, window, cx)
+        });
     }
 
     /// Tira a mensagem da conversa e a põe de volta na caixa, com os anexos e o reforço. Os
@@ -333,7 +367,18 @@ impl Janela {
         if retirada.reforco.ultracode {
             self.ultracode.insert(chat.clone());
         }
-        self.escrever_na_caixa(painel, &retirada.texto, window, cx);
+        // A conversa pode ter saído do painel enquanto a resposta parava: o texto vai para a caixa em
+        // que ela está agora, ou fica como rascunho dela. Nunca na caixa de outra.
+        let onde = self
+            .paineis
+            .iter()
+            .filter(|p| p.chat.as_deref() == Some(chat.as_str()))
+            .min_by_key(|p| p.id != painel)
+            .map(|p| p.id);
+        match onde {
+            Some(painel) => self.escrever_na_caixa(painel, &retirada.texto, window, cx),
+            None => self.guardar_rascunho(chat.clone(), retirada.texto.clone(), cx),
+        }
         // A mensagem já saiu do disco da conversa: o rascunho com ela vai para o disco agora, e
         // não daqui a pouco, para uma queda logo depois não levar as duas (teste de usabilidade,
         // 16/11/2026).
@@ -345,33 +390,45 @@ impl Janela {
     }
 }
 
-/// Depois do "parar": espera o turno sair (ele cai em menos de um segundo) e então corrige. Em 6 s
-/// sem sair, avisa em vez de mexer na conversa com o Claude ainda escrevendo nela.
-fn esperar_e_corrigir(
+/// Quantas conferidas, de 150 ms, até desistir de esperar: 6 s para a resposta parada sair (ela cai
+/// em menos de um segundo) e 30 s para a revisão da memória que já está gravando terminar.
+const VOLTAS_DO_PARAR: usize = 40;
+const VOLTAS_DA_REVISAO: usize = 200;
+
+/// Pede a vez à revisão que o Vitral faz sozinho e diz quanto esperar por ela.
+fn dar_a_vez(motor: &Entity<Motor>, chat: &str, window: &mut Window, cx: &mut Context<Janela>) -> usize {
+    if motor.update(cx, |m, cx| m.cortar_revisao(chat, cx)) {
+        return VOLTAS_DO_PARAR;
+    }
+    window.push_notification(aviso(Tom::Info, tr!("Terminando de gravar a memória…")), cx);
+    VOLTAS_DA_REVISAO
+}
+
+/// Espera o processo do chat sair e então segue com `depois`. Sem sair a tempo, avisa em vez de
+/// mexer na conversa com o agente ainda escrevendo nela.
+fn quando_parar(
     janela: WeakEntity<Janela>,
     motor: Entity<Motor>,
     chat: String,
-    painel: u64,
-    ix: usize,
+    voltas: usize,
     window: &mut Window,
     cx: &mut App,
+    depois: impl FnOnce(&mut Janela, &mut Window, &mut Context<Janela>) + 'static,
 ) {
     window
         .spawn(cx, async move |cx| {
-            for _ in 0..40 {
-                let parou = cx
-                    .update(|_, cx| !motor.read(cx).execucao(&chat).rodando())
-                    .unwrap_or(true);
-                if parou {
+            for _ in 0..voltas {
+                let livre = cx.update(|_, cx| !motor.read(cx).ocupado(&chat)).unwrap_or(true);
+                if livre {
                     let _ = cx.update(|window, cx| {
-                        let _ = janela.update(cx, |this, cx| this.aplicar_correcao(painel, chat.clone(), ix, window, cx));
+                        let _ = janela.update(cx, |this, cx| depois(this, window, cx));
                     });
                     return;
                 }
                 cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
             }
             let _ = cx.update(|window, cx| {
-                window.push_notification(aviso(Tom::Atencao, tr!("O turno não parou; tente corrigir de novo.")), cx);
+                window.push_notification(aviso(Tom::Atencao, tr!("A resposta não parou; tente de novo.")), cx);
             });
         })
         .detach();

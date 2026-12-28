@@ -184,8 +184,10 @@ impl Kbd {
             "enter" => keys.push('⏎'),
             #[cfg(not(target_os = "macos"))]
             "enter" => keys.push_str("Enter"),
-            "pagedown" => keys.push_str("Page Down"),
-            "pageup" => keys.push_str("Page Up"),
+            // Vitral: o nome curto, o que está escrito na tecla ("Page Down" fazia uma cápsula três
+            // vezes maior que as outras, ao lado do "PgDn" das linhas escritas à mão).
+            "pagedown" => keys.push_str("PgDn"),
+            "pageup" => keys.push_str("PgUp"),
             #[cfg(target_os = "macos")]
             "left" => keys.push('←'),
             #[cfg(not(target_os = "macos"))]
@@ -340,11 +342,11 @@ mod tests {
             assert_eq!(Kbd::format(&Keystroke::parse("cmd-f12").unwrap()), "⌘F12");
             assert_eq!(
                 Kbd::format(&Keystroke::parse("shift-pagedown").unwrap()),
-                "⇧Page Down"
+                "⇧PgDn"
             );
             assert_eq!(
                 Kbd::format(&Keystroke::parse("shift-pageup").unwrap()),
-                "⇧Page Up"
+                "⇧PgUp"
             );
             assert_eq!(
                 Kbd::format(&Keystroke::parse("shift-space").unwrap()),

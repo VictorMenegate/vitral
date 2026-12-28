@@ -29,6 +29,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -81,8 +82,8 @@ struct IndiceDoArquivo {
 
 impl IndiceDoArquivo {
     /// Põe o índice em dia; `true` quando o termo é outro (aí o painel rola até o primeiro achado).
-    fn atualizar(&mut self, termo: &str, linhas: &Rc<Vec<SharedString>>) -> bool {
-        let endereco = Rc::as_ptr(linhas) as usize;
+    fn atualizar(&mut self, termo: &str, linhas: &Linhas) -> bool {
+        let endereco = Arc::as_ptr(linhas) as usize;
         let mesmo_termo = self.termo == termo;
         if mesmo_termo && self.linhas == endereco {
             return false;
@@ -173,6 +174,9 @@ const LIMITE_IMAGEM: u64 = 20_000_000;
 /// Cores de sintaxe de cada linha do código (faixas em bytes dentro da linha).
 type CoresDasLinhas = Rc<Vec<Vec<(Range<usize>, HighlightStyle)>>>;
 
+/// As linhas do arquivo, prontas para desenhar. `Arc`, e não `Rc`: a releitura vem de outra thread.
+type Linhas = Arc<Vec<SharedString>>;
+
 /// Arquivo aberto já lido, para o painel não ir ao disco a cada quadro.
 pub(super) struct ArquivoLido {
     caminho: PathBuf,
@@ -189,6 +193,8 @@ pub(super) struct ArquivoLido {
     cores: Option<CoresDasLinhas>,
     rolagem: UniformListScrollHandle,
     _colorindo: Option<Task<()>>,
+    /// O arquivo mudou no disco e está sendo relido em segundo plano; até chegar, fica o de antes.
+    relendo: Option<Task<()>>,
     /// Lido para mostrar pronto (o markdown renderizado, o SVG desenhado) ou em linhas; a edição
     /// pede as linhas mesmo no .md e no .svg.
     rico: bool,
@@ -203,7 +209,7 @@ enum Conteudo {
     /// O texto e quantas linhas tem.
     Markdown(SharedString, usize),
     /// Linhas do código e o índice da mais longa (dá a largura da rolagem para o lado).
-    Codigo(Rc<Vec<SharedString>>, usize),
+    Codigo(Linhas, usize),
     /// Imagem: desenhada, e não "arquivo binário".
     Imagem,
 }
@@ -228,6 +234,12 @@ fn segmento_da_faixa(id: &'static str, rotulo: SharedString, escolhido: bool) ->
         .when(escolhido, |s| s.bg(Cores::selecao()).text_color(Cores::forte()))
         .when(!escolhido, |s| s.text_color(Cores::tenue()).cursor_pointer().hover(|s| s.text_color(Cores::texto())))
         .child(rotulo)
+}
+
+impl Default for Conteudo {
+    fn default() -> Self {
+        Self::Aviso(Aviso::Vazio)
+    }
 }
 
 /// Por que o arquivo não aparece aqui.
@@ -290,7 +302,7 @@ fn ler_arquivo(completo: &Path, rico: bool) -> Conteudo {
     }
     let linhas: Vec<SharedString> = texto.lines().map(|l| SharedString::from(linha_desenhada(l, grande))).collect();
     let mais_longa = (0..linhas.len()).max_by_key(|&i| linhas[i].chars().count()).unwrap_or(0);
-    Conteudo::Codigo(Rc::new(linhas), mais_longa)
+    Conteudo::Codigo(Arc::new(linhas), mais_longa)
 }
 
 /// "1,2 MB", "450 KB" (em potências de mil, como o limite).
@@ -534,7 +546,7 @@ fn fileira_de_codigo(
 }
 
 /// Uma nota entre as fileiras da edição ("… mais 12 linhas saíram", "O arquivo mudou depois
-/// desta edição"), na coluna do texto, em tom tênue.
+/// desta edição:"), na coluna do texto, em tom tênue.
 fn nota_de_codigo(texto: SharedString, largura_numero: Rems) -> AnyElement {
     div()
         .flex()
@@ -755,6 +767,7 @@ fn nome_da_raiz(motor: &Motor, raiz: &std::path::Path) -> String {
 
 /// O que o painel mostra do arquivo lido: o conteúdo, as cores do código se já chegaram, a
 /// rolagem, o tamanho do arquivo e, no .md, a prévia pronta.
+#[derive(Default)]
 struct Visto {
     conteudo: Conteudo,
     cores: Option<CoresDasLinhas>,
@@ -770,9 +783,47 @@ struct PreviaLida {
     corpo: SharedString,
 }
 
+/// Uma leitura do arquivo: a data e o tamanho de quando foi lido, e o que ele tem.
+struct Lida {
+    modificado: Option<SystemTime>,
+    bytes: u64,
+    conteudo: Conteudo,
+}
+
+impl Lida {
+    fn do_disco(completo: &Path, rico: bool) -> Self {
+        // A data antes do conteúdo: uma gravação no meio da leitura aparece na conferida seguinte.
+        let dados = std::fs::metadata(completo).ok();
+        Self {
+            modificado: dados.as_ref().and_then(|d| d.modified().ok()),
+            bytes: dados.map_or(0, |d| d.len()),
+            conteudo: ler_arquivo(completo, rico),
+        }
+    }
+}
+
+/// Relê o arquivo fora da linha da janela e troca o que está na tela quando ele chega, se ainda for
+/// o mesmo arquivo do mesmo jeito.
+fn reler(raiz: &Path, completo: &Path, rico: bool, cx: &Context<Janela>) -> Task<()> {
+    let (raiz, caminho) = (raiz.to_path_buf(), completo.to_path_buf());
+    cx.spawn(async move |janela, cx| {
+        let lido = caminho.clone();
+        let lida = cx.background_spawn(async move { Lida::do_disco(&lido, rico) }).await;
+        let _ = janela.update(cx, |janela, cx| {
+            let ainda = janela.arquivo_lido.borrow().as_ref().is_some_and(|l| l.caminho == caminho && l.rico == rico && !l.velho);
+            if ainda {
+                janela.guardar_leitura(&raiz, &caminho, rico, lida, cx);
+                cx.notify();
+            }
+        });
+    })
+}
+
 impl Janela {
     /// O conteúdo do arquivo aberto, relido só quando ele muda (a data é conferida no máximo a
-    /// cada segundo), com as cores do código se já chegaram e a rolagem.
+    /// cada segundo), com as cores do código se já chegaram e a rolagem. O que já está na tela é
+    /// relido em segundo plano: são até 5 MB, e com o agente gravando nele a janela parava a cada
+    /// segundo para ler e partir tudo em linhas.
     fn conteudo_arquivo(&self, raiz: &Path, completo: &Path, rico: bool, cx: &Context<Self>) -> Visto {
         let mut lido = self.arquivo_lido.borrow_mut();
         let data = || std::fs::metadata(completo).and_then(|m| m.modified()).ok();
@@ -792,19 +843,26 @@ impl Janela {
                 return visto(l);
             }
             l.conferido = Instant::now();
-            if data() == l.modificado {
-                return visto(l);
+            if data() != l.modificado && l.relendo.is_none() {
+                l.relendo = Some(reler(raiz, completo, rico, cx));
             }
+            return visto(l);
         }
-        // O mesmo arquivo relido continua onde estava rolado; outro começa do topo.
+        drop(lido);
+        self.guardar_leitura(raiz, completo, rico, Lida::do_disco(completo, rico), cx);
+        self.arquivo_lido.borrow().as_ref().map(visto).unwrap_or_default()
+    }
+
+    /// Põe no painel o que foi lido do disco: a prévia do .md pronta e as cores a caminho. O mesmo
+    /// arquivo relido continua onde estava rolado; outro começa do topo.
+    fn guardar_leitura(&self, raiz: &Path, completo: &Path, rico: bool, lida: Lida, cx: &Context<Self>) {
+        let Lida { modificado, bytes, conteudo } = lida;
+        let mut lido = self.arquivo_lido.borrow_mut();
         let rolagem = lido
             .as_ref()
             .filter(|l| l.caminho == completo)
             .map(|l| l.rolagem.clone())
             .unwrap_or_default();
-        let modificado = data();
-        let bytes = std::fs::metadata(completo).map(|m| m.len()).unwrap_or(0);
-        let conteudo = ler_arquivo(completo, rico);
         let colorindo = match &conteudo {
             // O arquivo grande sai sem cor: colorir alguns MB levaria dezenas de segundos.
             Conteudo::Codigo(linhas, _) if bytes <= LIMITE => Some(colorir(completo, modificado, linhas, cx)),
@@ -819,7 +877,11 @@ impl Janela {
             }
             _ => None,
         };
-        let novo = ArquivoLido {
+        // As cores de antes ficam até as novas chegarem, no mesmo arquivo com o mesmo tanto de
+        // linhas: sem isso o código piscava sem cor a cada gravação do agente.
+        let de_antes = lido.as_ref().filter(|l| l.caminho == completo).and_then(|l| l.cores.clone());
+        let cores = de_antes.filter(|c| matches!(&conteudo, Conteudo::Codigo(linhas, _) if linhas.len() == c.len()));
+        *lido = Some(ArquivoLido {
             caminho: completo.to_path_buf(),
             modificado,
             conferido: Instant::now(),
@@ -827,15 +889,13 @@ impl Janela {
             bytes,
             velho: false,
             previa,
-            cores: None,
+            cores,
             rolagem,
             _colorindo: colorindo,
+            relendo: None,
             rico,
             vista: None,
-        };
-        let resposta = visto(&novo);
-        *lido = Some(novo);
-        resposta
+        });
     }
 
     pub(super) fn painel_arquivo(&self, motor: &Entity<Motor>, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -860,12 +920,21 @@ impl Janela {
         // a cada gravação.
         let editando = self.editando(&completo);
         let Visto { conteudo, cores, rolagem: rolagem_codigo, bytes, previa } = if editando {
-            Visto { conteudo: Conteudo::Aviso(Aviso::Vazio), cores: None, rolagem: Default::default(), bytes: 0, previa: None }
+            Visto::default()
         } else {
             self.conteudo_arquivo(&raiz, &completo, rico, cx)
         };
+        // O arquivo saiu do disco (ou ficou vazio) e a edição do agente guardou o que trocou nele: o
+        // registro aparece no lugar do "não existe mais".
+        let guardada = edicao.as_ref().is_some_and(|e| !e.sem_registro);
+        let sumiu = guardada && matches!(conteudo, Conteudo::Aviso(Aviso::NaoExiste));
+        let esvaziou = guardada && matches!(conteudo, Conteudo::Aviso(Aviso::Vazio));
+        let conteudo = match conteudo {
+            Conteudo::Aviso(Aviso::NaoExiste | Aviso::Vazio) if guardada => Conteudo::Codigo(Default::default(), 0),
+            outro => outro,
+        };
         // O arquivo que abre inteiro se edita com um clique no texto; o grande é só para ler.
-        let editavel = bytes <= LIMITE;
+        let editavel = bytes <= LIMITE && !sumiu;
         let janela = cx.entity().downgrade();
         let na_gaveta = self.gaveta == Some(Gaveta::Direita);
         let medir = self.medir_direita(cx);
@@ -897,6 +966,8 @@ impl Janela {
         };
         // O aviso discreto do arquivo que abre só para ler, e a pergunta do conflito no editor.
         let faixa_de_leitura = match &conteudo {
+            _ if sumiu => Some(faixa_de_nota(tr!("O arquivo não está mais no disco").to_string(), reserva, na_gaveta, window)),
+            _ if esvaziou => Some(faixa_de_nota(tr!("O arquivo está vazio agora").to_string(), reserva, na_gaveta, window)),
             Conteudo::Codigo(..) => nota_de_so_leitura(bytes).map(|nota| faixa_de_nota(nota, reserva, na_gaveta, window)),
             _ => None,
         };
@@ -1400,14 +1471,14 @@ impl Janela {
                         move |_, window, cx| match std::fs::read_to_string(&conteudo) {
                             Ok(texto) => {
                                 cx.write_to_clipboard(ClipboardItem::new_string(texto));
-                                window.push_notification(aviso(Tom::Pronto, tr!("Conteúdo copiado.")), cx);
+                                window.push_notification(aviso(Tom::Pronto, tr!("Conteúdo copiado")), cx);
                             }
                             Err(_) => window.push_notification(aviso(Tom::Erro, tr!("Não deu para ler o arquivo como texto.")), cx),
                         },
                     ))
                     .item(PopupMenuItem::new(tr!("Copiar o caminho")).icon(Lucide::Copy).on_click(move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(relativo.clone()));
-                        window.push_notification(aviso(Tom::Pronto, tr!("Caminho copiado.")), cx);
+                        window.push_notification(aviso(Tom::Pronto, tr!("Caminho copiado")), cx);
                     }))
                     .when(com_texto, |menu| {
                         let janela = janela.clone();
@@ -1450,7 +1521,7 @@ impl Janela {
         // O que falta gravar (âmbar; vermelho quando a gravação falhou), ao lado do nome.
         let ponto_do_editor = editando.map(|e| {
             let (cor, estado) = match (&e.erro, e.por_salvar) {
-                (Some(erro), _) => (Cores::vermelho(), tr!("Não deu para salvar: {erro}", erro = erro).to_string()),
+                (Some(erro), _) => (Cores::vermelho(), tr!("Não salvou, tente Ctrl+S: {erro}", erro = erro).to_string()),
                 (None, true) => (Cores::ambar(), tr!("Ainda não salvo: grava sozinho quando você para de digitar, ou no Ctrl+S").to_string()),
                 (None, false) => (gpui_kit::transparent_black().into(), tr!("Salvo").to_string()),
             };
@@ -1842,7 +1913,7 @@ impl Janela {
     }
 
     /// A edição posta nas linhas do arquivo lido, refeita só quando o arquivo ou a edição mudam.
-    fn vista_da_edicao(&self, edicao: &Rc<Edicao>, linhas: &Rc<Vec<SharedString>>) -> (Rc<Vista>, usize) {
+    fn vista_da_edicao(&self, edicao: &Rc<Edicao>, linhas: &Linhas) -> (Rc<Vista>, usize) {
         let mut lido = self.arquivo_lido.borrow_mut();
         let Some(l) = lido.as_mut() else {
             return (Rc::new(super::edicao::vista(&edicao.trechos, linhas.as_slice())), 0);
@@ -1889,7 +1960,7 @@ impl Janela {
     }
 
     /// As linhas do arquivo lido, quando ele está em linhas.
-    fn linhas_lidas(&self) -> Option<Rc<Vec<SharedString>>> {
+    fn linhas_lidas(&self) -> Option<Linhas> {
         match &self.arquivo_lido.borrow().as_ref()?.conteudo {
             Conteudo::Codigo(linhas, _) => Some(linhas.clone()),
             _ => None,
@@ -2335,7 +2406,7 @@ fn tabela_do_frontmatter(linhas: &[(SharedString, SharedString)]) -> Option<Div>
 fn colorir(
     completo: &Path,
     modificado: Option<SystemTime>,
-    linhas: &Rc<Vec<SharedString>>,
+    linhas: &Linhas,
     cx: &Context<Janela>,
 ) -> Task<()> {
     let linguagem = linguagem(completo);

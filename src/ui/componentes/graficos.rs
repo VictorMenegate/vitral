@@ -9,7 +9,7 @@ use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::base::Marca;
+use super::base::{Marca, icone};
 use crate::tema::{ARCO_IRIS, Cores, esp, r, raio};
 use crate::ui::movimento::{self, Curva};
 
@@ -202,7 +202,7 @@ fn pintar_anel_inteiro(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut tracos = vec![Traco { de: 0., ate: TAU, cor: Cores::traco(), pontas: false }];
+    let mut tracos = vec![Traco { de: 0., ate: TAU, cor: Cores::trilho_do_anel(), pontas: false }];
     if let Some(f) = fracao.map(|f| f.clamp(0., 1.)).filter(|f| *f > 0.) {
         tracos.push(Traco { de: 0., ate: f.max(0.02) * TAU, cor, pontas: true });
     }
@@ -583,12 +583,19 @@ pub struct BarrinhasDeSinal {
     cor: Hsla,
     altura: f32,
     sugerido: bool,
+    sem_nivel: bool,
     arco_iris: bool,
 }
 
 impl BarrinhasDeSinal {
     pub fn new(nivel: u8, total: u8) -> Self {
-        BarrinhasDeSinal { nivel, total, cor: Cores::ciano(), altura: 14., sugerido: false, arco_iris: false }
+        BarrinhasDeSinal { nivel, total, cor: Cores::ciano(), altura: 14., sugerido: false, sem_nivel: false, arco_iris: false }
+    }
+
+    /// O nível que vale ainda não se sabe: o mostrador, no lugar das barras. A escada toda apagada
+    /// lia como o nível mais baixo, e cinco traços iguais liam como reticências ao lado do modelo.
+    pub fn desconhecido() -> Self {
+        BarrinhasDeSinal { sem_nivel: true, ..Self::new(0, 5) }
     }
 
     pub fn cor(mut self, cor: Hsla) -> Self {
@@ -616,7 +623,12 @@ impl BarrinhasDeSinal {
 }
 
 impl RenderOnce for BarrinhasDeSinal {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.sem_nivel {
+            // No tamanho dos ícones vizinhos: 16 na caixa e 15 nas linhas da direita.
+            let lado = (self.altura + 2.).clamp(15., 16.);
+            return div().flex_none().text_color(Cores::tenue()).child(icone(crate::tema::Lucide::Gauge, lado, window));
+        }
         // Barras de 2 com vão de 2, de 4 a 12, embaixo na caixa de 14: 18 x 12 de desenho, a medida
         // de um ícone ao lado do escudo e do glifo. Eram de 3, até 14: 23 x 14, quase o dobro do
         // escudo (relatório de aparência, 16/11/2026, V11). O vão de 2 deixa as posições inteiras

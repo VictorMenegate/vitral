@@ -228,6 +228,7 @@ impl Janela {
         }
         self.ativo = ativo.min(self.paineis.len() - 1);
         self.selecionado = self.paineis[self.ativo].chat.clone();
+        self.acertar_dicas_das_caixas(window, cx);
         true
     }
 

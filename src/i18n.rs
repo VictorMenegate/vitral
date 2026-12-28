@@ -1,7 +1,7 @@
 //! As línguas da interface (26/11/2026; dono: "faz várias línguas pra escolher", com inglês e
 //! espanhol além do português).
 //!
-//! O texto em português é a própria chave: `tr!("Novo chat")` devolve "Novo chat" em português,
+//! O texto em português é a própria chave: `tr!("Nova conversa")` devolve "Nova conversa" em português,
 //! sem consultar nada, e a tradução de `locales/<língua>/*.json` nas outras (o `build.rs` junta os
 //! arquivos de cada língua num só). Assim o código continua legível, os testes (que rodam em
 //! português) não mudam, e um texto sem tradução aparece em português em vez de sumir.
@@ -207,12 +207,14 @@ mod testes {
                     continue;
                 }
                 let texto = std::fs::read_to_string(&caminho).unwrap();
-                for (i, _) in texto.match_indices("tr!(\"") {
+                for (i, _) in texto.match_indices("tr!(") {
                     // O `include_str!(` também termina em "tr!(": só vale o `tr!` solto.
                     if texto[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
                         continue;
                     }
-                    let resto = &texto[i + 5..];
+                    // O texto pode vir na linha de baixo, com o `tr!` quebrado em várias: três deles
+                    // ficaram sem tradução por causa disso.
+                    let Some(resto) = texto[i + 4..].trim_start().strip_prefix('"') else { continue };
                     let mut chave = String::new();
                     let mut chars = resto.chars();
                     while let Some(c) = chars.next() {
@@ -249,6 +251,16 @@ mod testes {
             }
         }
         assert!(faltam.is_empty(), "tr! sem tradução:\n{}", faltam.join("\n"));
+    }
+
+    /// Os dias da semana chegam por `traduzir`, e não por um `tr!`: a varredura de cima não os vê.
+    #[test]
+    fn os_dias_da_semana_tem_traducao() {
+        for dia in crate::modelo::DIAS_DA_SEMANA.into_iter().chain(crate::modelo::DIAS_CURTOS) {
+            for lingua in [Lingua::Ingles, Lingua::Espanhol] {
+                assert!(super::tem_traducao(lingua, dia), "{dia} ({})", lingua.codigo());
+            }
+        }
     }
 
     /// Em português o texto é a chave, e os `{nome}` se trocam.

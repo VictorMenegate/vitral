@@ -3308,11 +3308,17 @@ struct TableColumn {
 
 /// Horizontal padding of a table cell: `px_3` unless `style.table_cell`
 /// sets it.
-fn table_cell_padding_x(style: &TextViewStyle, rem_size: Pixels) -> f32 {
+fn table_cell_padding_x(style: &TextViewStyle, rem_size: Pixels, scale_factor: f32) -> f32 {
     let padding = &style.table_cell().padding;
-    let side = |length: Option<DefiniteLength>| match length {
-        Some(DefiniteLength::Absolute(length)) => f32::from(length.to_pixels(rem_size)),
-        _ => CELL_PAD_PX / 2.,
+    // Vitral: o layout arredonda cada folga para o pixel do aparelho. Com o zoom em 1,3 a de 15,6
+    // vira 16 dos dois lados: a célula ficava quase 1 px mais estreita que o texto medido e o fim
+    // dele ("3,94 s") caía para a linha de baixo, com a tabela sobrando de largura.
+    let side = |length: Option<DefiniteLength>| {
+        let side = match length {
+            Some(DefiniteLength::Absolute(length)) => f32::from(length.to_pixels(rem_size)),
+            _ => f32::from(rems(0.75).to_pixels(rem_size)),
+        };
+        (side * scale_factor).ceil() / scale_factor
     };
     side(padding.left) + side(padding.right)
 }
@@ -3941,7 +3947,8 @@ impl BlockNode {
         let rem_size = window.rem_size();
         let wrap_min_px = f32::from(rems(4.).to_pixels(rem_size));
         // Widths were measured with the default cell padding.
-        let padding_delta = table_cell_padding_x(style, rem_size) - CELL_PAD_PX;
+        let padding_delta =
+            table_cell_padding_x(style, rem_size, window.scale_factor()) - CELL_PAD_PX;
         // Lengths are rounded to device pixels for layout. Round the content
         // widths up, or a column can lose the fraction of a pixel that keeps
         // its text on one line.
@@ -4028,22 +4035,37 @@ impl BlockNode {
                 .into_any_element()
         };
 
+        // Vitral: as ações (o Copiar) ficam montadas na borda de cima da tabela, à direita, e só com
+        // o ponteiro nela. Numa fileira embaixo, como no kit, o botão ficava solto no meio da
+        // resposta e abria um vão de uns 40 px depois de cada tabela; dentro do cabeçalho, escondia
+        // o título da última coluna. O grupo do ponteiro sobe com elas, senão o botão sumia ao
+        // chegar à metade que fica fora da tabela.
+        const TABLE_GROUP: &str = "text-table";
+        let acima = if node_cx.table_actions.is_some() { 14. / 16. } else { 0. };
         div()
             .pb(block_gap(options, style))
             .w_full()
-            .child(body)
-            // Custom actions row (e.g. copy / download) rendered below the
-            // table. The hook's element spans full width; alignment is up to
-            // the caller (e.g. `h_flex().justify_end()`). The gap keeps hover
-            // backgrounds of the action buttons off the table border, and the
-            // id scopes the caller's element ids per table, so plain ids like
-            // `"copy"` don't collide across tables (same as code blocks).
-            .children(node_cx.table_actions.clone().map(|f| {
+            .child(
                 div()
-                    .id(block_element_id("table-actions", table.span, options.ix))
-                    .mt_1()
-                    .child(f(&table.cached_table_data(), window, cx))
-            }))
+                    .relative()
+                    .w_full()
+                    .mt(rems(-acima))
+                    .pt(rems(acima))
+                    .group(TABLE_GROUP)
+                    .child(body)
+                    // The id scopes the caller's element ids per table, so plain ids like
+                    // `"copy"` don't collide across tables (same as code blocks).
+                    .children(node_cx.table_actions.clone().map(|f| {
+                        div()
+                            .id(block_element_id("table-actions", table.span, options.ix))
+                            .absolute()
+                            .top_0()
+                            .right(rems(0.5))
+                            .invisible()
+                            .group_hover(TABLE_GROUP, |this| this.visible())
+                            .child(f(&table.cached_table_data(), window, cx))
+                    })),
+            )
             .into_any_element()
     }
 

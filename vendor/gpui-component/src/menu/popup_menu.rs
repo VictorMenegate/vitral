@@ -1448,12 +1448,13 @@ impl PopupMenu {
                 .rounded(px(0.))
                 .disabled(true),
             // Vitral (Linear, 26/11/2026): o rótulo de seção é o `.rot` do protótipo: a letra da
-            // interface em 11, seminegrito, tênue, com 4 em cima e 1 embaixo (era mono 11 regular
-            // numa faixa de 28).
+            // interface em 11, seminegrito, tênue (era mono 11 regular numa faixa de 28). O vão de
+            // cima é maior que o de baixo, para o rótulo ficar com os itens dele: 12 contando o
+            // separador que vier antes, e 4 no alto do menu.
             PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
                 h_flex()
-                    .pt(z(4.))
-                    .pb(z(1.))
+                    .pt(z(if ix == 0 || matches!(self.menu_items.get(ix - 1), Some(PopupMenuItem::Separator)) { 4. } else { 12. }))
+                    .pb(z(2.))
                     .w_full()
                     .cursor_default()
                     .items_center()

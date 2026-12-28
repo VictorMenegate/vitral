@@ -106,7 +106,7 @@ impl Janela {
 
     /// Três ou mais de uma vez viram um aviso só, que abre o sino.
     fn aviso_da_rajada(&self, n: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let texto = if n == 1 { tr!("{n} chat precisa de você", n = n) } else { tr!("{n} chats precisam de você", n = n) };
+        let texto = if n == 1 { tr!("{n} conversa precisa de você", n = n) } else { tr!("{n} conversas precisam de você", n = n) };
         let ver = botao_primario("aviso-rajada-ver", None, tr!("Ver"), TamanhoBotao::Barra, window, cx).on_click(cx.listener(|this, _, _, cx| {
             this.so_um_flutuante(QualFlutuante::Sino);
             this.caixa_aberta = true;

@@ -34,6 +34,7 @@ mod enviadas;
 mod falas;
 mod figuras;
 mod fila;
+mod fileira;
 mod git_da_pasta;
 mod imagens;
 mod lateral;
@@ -148,12 +149,12 @@ const RECOLHIDAS_DE_INICIO: [&str; 1] = ["Mais antigas"];
 
 /// Larguras normais da lista e do painel da direita, e o mínimo de cada conversa. Todas as
 /// medidas das partes são a 100% e crescem com o zoom (a 150%, a lista normal tem 375 px). As do
-/// protótipo Linear (`PADRAO` de lá: lista 250, Este chat 232, arquivo 560; dono, 26/11/2026:
+/// protótipo Linear (`PADRAO` de lá: lista 250, Detalhes 232, arquivo 560; dono, 26/11/2026:
 /// "faz os tamanhos padrão das telas ser igual tá no protótipo").
 const LATERAL: f32 = 250.;
 const DIREITA: f32 = 232.;
 /// A largura da direita com um arquivo aberto, guardada à parte (protótipo Linear, 25/11/2026):
-/// o código pede mais lugar que o Este chat.
+/// o código pede mais lugar que os Detalhes.
 const ARQUIVO: f32 = 560.;
 const MIN_CONVERSA: f32 = 280.;
 /// Menos que isso a conversa não se lê: é o mínimo mesmo com a janela apertada.
@@ -273,7 +274,7 @@ fn orcamento(util: f32, escala: f32, n: usize, lista: bool, direita: bool) -> Or
             u(max)
         }
     };
-    // O arquivo e o navegador pedem mais largura que "Este chat": quando o mínimo deles não cabe ao
+    // O arquivo e o navegador pedem mais largura que "Detalhes": quando o mínimo deles não cabe ao
     // lado das conversas, ficam com o que sobra, sem passar da borda da janela.
     let sobra_da_direita = (util - largura_lista - n * min_conversa).max(u(DIREITA));
     Orcamento {
@@ -558,7 +559,7 @@ pub struct Janela {
     busca: Entity<InputState>,
     /// A busca da aba Arquivos da direita.
     busca_arquivos: Entity<InputState>,
-    /// A busca do "Nesta conversa", no Este chat.
+    /// A busca do "Sumário", nos Detalhes.
     busca_sumario: Entity<InputState>,
     /// Conversas abertas lado a lado e qual delas está ativa.
     paineis: Vec<paineis::Painel>,
@@ -597,10 +598,10 @@ pub struct Janela {
     secoes_recolhidas: HashSet<&'static str>,
     /// Quando as Ideias fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
     voltou_do_quadro_em: Option<std::time::Instant>,
-    /// Onde a linha do chat escolhido estava no último desenho da lista (do topo do conteúdo) e a
-    /// altura dela, para o marcador que desliza atrás das linhas; e o topo do conteúdo, que a linha
-    /// usa na conta. `None` quando a linha não foi desenhada.
-    marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+    /// Qual era o chat escolhido no último desenho da lista, onde a linha dele estava (do topo do
+    /// conteúdo) e a altura dela, para o marcador que desliza atrás das linhas; e o topo do
+    /// conteúdo, que a linha usa na conta. `None` quando a linha não foi desenhada.
+    marcador_da_lista: std::rc::Rc<std::cell::Cell<Option<(String, f32, f32)>>>,
     topo_da_lista: std::rc::Rc<std::cell::Cell<f32>>,
     /// Arquivo aberto no painel da direita (a pasta e o caminho relativo a ela).
     arquivo_aberto: Option<(PathBuf, String)>,
@@ -656,8 +657,6 @@ pub struct Janela {
     busca_arquivo: painel_arquivo::BuscaNoArquivo,
     /// Os comentários por linha do diff (`comentarios_diff`).
     comentarios_diff: comentarios_diff::Estado,
-    /// Comentário para "pedir mudanças" de cada plano esperando aprovação (pelo id do pedido).
-    feedback_plano: HashMap<String, Entity<InputState>>,
     /// O que está marcado em cada pergunta com opções esperando resposta (AskUserQuestion), pelo
     /// id do pedido.
     perguntas: HashMap<String, pergunta::EstadoDaPergunta>,
@@ -666,14 +665,13 @@ pub struct Janela {
     /// chamada): o conteúdo entra com fade e 6 px de cima, uma vez (`movimento::AbertosAgora`).
     abertos_agora: movimento::AbertosAgora,
     /// Campo de "negar e explicar" aberto num pedido de permissão.
-    explicacao: Option<mensagens::Explicacao>,
     rolagem_este_chat: ScrollHandle,
     /// O chat para o qual o painel do chat já voltou ao topo: só volta de novo quando o chat
     /// selecionado muda (rolar a cada quadro prenderia a rolagem).
     este_chat_rolado: Option<String>,
-    /// O que o git vê mudado na pasta do chat do Este chat (a seção "Na pasta").
+    /// O que o git vê mudado na pasta do chat dos Detalhes (a seção "Na pasta").
     git_da_pasta: git_da_pasta::GitDaPasta,
-    /// "Nesta conversa", no Este chat: a mensagem marcada, a que o clique realçou e a rolagem.
+    /// "Sumário", nos Detalhes: a mensagem marcada, a que o clique realçou e a rolagem.
     sumario: sumario::Sumario,
     painel: bool,
     /// Lista da esquerda (conversas/arquivos) aberta ou recolhida.
@@ -815,7 +813,7 @@ pub struct Janela {
     /// de atualização mostrado ("pronta 0.3.0"): um por versão.
     atualizacao_pronta: Option<String>,
     atualizacao_avisada: Option<String>,
-    /// A aba da direita escolhida por último ("Este chat" ou o arquivo).
+    /// A aba da direita escolhida por último ("Detalhes" ou o arquivo).
     aba_direita: abas_direita::AbaDireita,
     /// A direita está abaixo de 520 px: com mais de uma aba, elas ficam só com o símbolo.
     direita_compacta: bool,
@@ -1029,7 +1027,7 @@ impl Janela {
                 cx.notify();
             }
         }));
-        // A busca do "Nesta conversa": filtra as mensagens enquanto se digita.
+        // A busca do "Sumário": filtra as mensagens enquanto se digita.
         let busca_sumario = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar nas mensagens")));
         assinaturas.push(cx.subscribe_in(&busca_sumario, window, |_, _, evento, _, cx| {
             if matches!(evento, InputEvent::Change) {
@@ -1126,7 +1124,7 @@ impl Janela {
                     if rodando && compasso_recente(cx).is_none() {
                         cx.notify();
                     } else if rodando {
-                        this.andar_os_relogios_das_chamadas(cx);
+                        this.andar_os_relogios(cx);
                         // E a lista, pelo tempo de quem roda ("12 s"): só no cache, ela ficava no
                         // "0 s" enquanto a conversa dizia 8 (segunda revisão, 11/12/2026).
                         this.vista_da_lista.update(cx, |_, cx| cx.notify());
@@ -1211,11 +1209,9 @@ impl Janela {
             foco_arquivo: cx.focus_handle(),
             busca_arquivo: painel_arquivo::BuscaNoArquivo::nova(busca_no_arquivo),
             comentarios_diff: comentarios_diff::Estado::novo(campo_dos_comentarios),
-            feedback_plano: HashMap::new(),
             perguntas: HashMap::new(),
             expandidos: HashSet::new(),
             abertos_agora: Default::default(),
-            explicacao: None,
             rolagem_este_chat: ScrollHandle::new(),
             este_chat_rolado: None,
             git_da_pasta: Default::default(),
@@ -1306,6 +1302,11 @@ impl Janela {
     /// Esc que chegou à janela: com o turno do painel ativo rodando, para; fora disso (ou com a
     /// lista em foco, onde o Esc volta à busca), a tecla segue adiante.
     fn esc_na_janela(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Com as Ideias, os Bots ou o navegador na frente, o Esc é da tela que está à vista.
+        if self.tela_na_frente() {
+            cx.propagate();
+            return;
+        }
         let rodando = self
             .paineis
             .get(self.ativo)
@@ -1427,6 +1428,11 @@ impl Janela {
         self.aba = aba;
         self.busca.update(cx, |b, cx| b.set_value("", window, cx));
         cx.notify();
+    }
+
+    /// A lista está na janela, ao lado das conversas ou na gaveta.
+    pub(super) fn lista_a_vista(&self) -> bool {
+        self.orcamento.lista || self.gaveta == Some(Gaveta::Lista)
     }
 
     /// Ctrl+B e o botão da lista: mostra a lista. Ela não recolhe mais (dono, 26/11/2026: "não é
@@ -1563,7 +1569,7 @@ impl Janela {
 
     /// Botão de recolher/mostrar a lista da esquerda, com o Ctrl+B tirado do keymap.
     pub(super) fn botao_lista(&self, id: &'static str, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let aberta = self.orcamento.lista || self.gaveta == Some(Gaveta::Lista);
+        let aberta = self.lista_a_vista();
         let (icone, dica) = if aberta {
             (Lucide::PanelLeftClose, tr!("Recolher a lista"))
         } else {
@@ -1747,26 +1753,33 @@ impl Janela {
         }
     }
 
-    /// O relógio da chamada que roda ("Rodando cargo test 00:42", o do subagente) mora nas
-    /// mensagens, que são uma vista em cache: o compasso dos spinners redesenha a casca e os anéis,
-    /// não ela. Uma vez por segundo, só as mensagens dos painéis cujo chat tem uma chamada rodando
-    /// são avisadas; a Janela, a lista e os outros painéis ficam no cache.
-    fn andar_os_relogios_das_chamadas(&self, cx: &mut Context<Self>) {
+    /// Os relógios de cada painel com uma resposta rodando, uma vez por segundo: o da chamada
+    /// ("Rodando cargo test 00:42", o do subagente) mora nas mensagens, e o da resposta, na caixa. As
+    /// duas são vistas em cache, que o compasso dos spinners só refaz quando há um anel à vista
+    /// nelas: com a conversa rolada para cima e sem chamada rodando, o relógio da caixa parava. A
+    /// Janela, a lista e os outros painéis ficam no cache.
+    fn andar_os_relogios(&self, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.as_ref().map(|m| m.read(cx)) else {
             return;
         };
-        let com_relogio: Vec<_> = self
-            .paineis
-            .iter()
-            .filter(|painel| {
-                painel.chat.as_ref().is_some_and(|id| {
-                    motor.execucao(id).rodando() && motor.chat(id).is_some_and(|c| crate::motor::tem_chamada_rodando(&c.itens))
-                })
-            })
-            .map(|painel| painel.vista.clone())
-            .collect();
-        for vista in com_relogio {
+        let mut mensagens = Vec::new();
+        let mut cartoes = Vec::new();
+        for painel in &self.paineis {
+            let Some(id) = painel.chat.as_deref().filter(|id| motor.execucao(id).rodando()) else {
+                continue;
+            };
+            // As mensagens moram dentro do cartão: avisadas, o cartão em volta se refaz junto.
+            if motor.chat(id).is_some_and(|c| crate::motor::tem_chamada_rodando(&c.itens)) {
+                mensagens.push(painel.vista.clone());
+            } else {
+                cartoes.push(painel.cartao.clone());
+            }
+        }
+        for vista in mensagens {
             vista.update(cx, |_, cx| cx.notify());
+        }
+        for cartao in cartoes {
+            cartao.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -1890,6 +1903,8 @@ impl Janela {
         // O último destino de um chat novo é uma pasta; o das versões com projetos (um id de projeto,
         // ou "avulsos") não vale mais.
         self.ultimo_destino = lido("ultimo_destino").map(PathBuf::from).filter(|p| p.is_absolute());
+        let com_rascunho = self.rascunhos.keys().chain(self.anexos.keys()).chain(self.citacoes.keys()).cloned().collect();
+        motor.update(cx, |m, _| m.com_rascunho = com_rascunho);
         let avisos = motor.update(cx, |m, _| std::mem::take(&mut m.avisos_ao_abrir));
         let aberturas = motor.update(cx, |m, _| std::mem::take(&mut m.aberturas));
         self.motor = Some(motor);
@@ -2086,7 +2101,8 @@ impl Janela {
                 let (_, inicio, lista) = self.menu_da_caixa(ix, c, cx)?;
                 let marcado = self.paineis.get(ix)?.indice_menu;
                 let i = composer::escolha_do_enter(&self.comandos_de(c), &prefixo, lista.len(), marcado)?;
-                Some((inicio, lista[i].valor.clone()))
+                let valor = lista[i].valor.clone();
+                composer::enter_completa(inicio, &prefixo, &valor).then_some((inicio, valor))
             });
             if let Some((inicio, valor)) = escolha {
                 let painel = self.paineis[ix].id;
@@ -2109,7 +2125,15 @@ impl Janela {
             self.abrir_mcp(window, cx);
             return;
         }
-        let anexos = self.anexos.remove(&chat).unwrap_or_default();
+        // O `/conta` sem nome mostra as contas para escolher; com uma só, o motor diz isso na conversa.
+        if texto.trim() == "/conta" && motor.read(cx).chat(&chat).is_some_and(|c| motor.read(cx).tem_outra_conta(c)) {
+            composer.update(cx, |c, cx| c.set_value("", window, cx));
+            self.gravar_agora(cx);
+            self.abrir_contas_da_caixa(window, cx);
+            return;
+        }
+        // O comando que o Vitral resolve sozinho não leva anexo nenhum: eles continuam na caixa.
+        let anexos = if crate::motor::comando_do_vitral(&texto) { Vec::new() } else { self.anexos.remove(&chat).unwrap_or_default() };
         // O trecho citado vai na frente da resposta (um comando de barra não o gasta).
         let texto = match self.citacoes.get(&chat) {
             Some(_) if texto.trim_start().starts_with('/') || texto.trim().is_empty() => texto,
@@ -2174,7 +2198,7 @@ impl Janela {
         let id = match motor.update(cx, |m, cx| m.novo_chat(pasta.as_deref(), "", cx)) {
             Ok(id) => id,
             Err(erro) => {
-                window.push_notification(componentes::aviso(componentes::Tom::Erro, tr!("Não abriu o chat: {erro}", erro = erro)), cx);
+                window.push_notification(componentes::aviso(componentes::Tom::Erro, tr!("Não abriu a conversa, tente de novo: {erro}", erro = erro)), cx);
                 return;
             }
         };
@@ -2249,7 +2273,7 @@ impl Janela {
         )
     }
 
-    /// O painel da direita foi pedido e tem o que mostrar: a aba do chat ("Este chat" ou o PR)
+    /// O painel da direita foi pedido e tem o que mostrar: a aba do chat ("Detalhes" ou o PR)
     /// pede um chat selecionado; a do arquivo, o arquivo aberto (as outras abas vêm junto).
     fn direita_pedida(&self) -> bool {
         self.painel
@@ -2282,7 +2306,7 @@ impl Janela {
                 let lista = AnyView::from(self.vista_da_lista.clone()).cached(StyleRefinement::default().size_full());
                 (self.larguras.lista, FAIXA_LISTA.0, div().size_full().child(lista).into_any_element())
             }
-            // A aba da direita escolhe o conteúdo (o arquivo, o PR ou "Este chat"), na gaveta também.
+            // A aba da direita escolhe o conteúdo (o arquivo, o PR ou "Detalhes"), na gaveta também.
             Gaveta::Direita => {
                 let com_arquivo = matches!(self.aba_visivel(motor.read(cx)), abas_direita::AbaDireita::Arquivo(_) | abas_direita::AbaDireita::Navegador);
                 let (largura, minima) =
@@ -2617,23 +2641,7 @@ impl Janela {
             self.arquivos_sobre = None;
             self.arrastando_aba = None;
         }
-        // Um campo de comentário por plano esperando aprovação, cada um no seu cartão.
-        let planos: Vec<String> = motor
-            .read(cx)
-            .permissoes
-            .iter()
-            .filter(|p| p.ferramenta == "ExitPlanMode")
-            .map(|p| p.id.clone())
-            .collect();
-        self.feedback_plano.retain(|id, _| planos.contains(id));
-        for id in planos {
-            self.feedback_plano.entry(id).or_insert_with(|| {
-                cx.new(|cx| {
-                    InputState::new(window, cx).placeholder(tr!("O que mudar no plano? (opcional)"))
-                })
-            });
-        }
-        // E o estado de cada pergunta com opções esperando resposta.
+        // O estado de cada pergunta com opções esperando resposta.
         let perguntas: Vec<(String, usize)> = motor
             .read(cx)
             .permissoes
@@ -2745,7 +2753,7 @@ impl Janela {
             // e os diálogos têm o Esc deles antes deste (teste de usabilidade, 16/11/2026).
             .on_action(cx.listener(|this, _: &composer::PararTurno, window, cx| this.esc_na_janela(window, cx)))
             .on_action(cx.listener(|this, _: &AbrirMenuDoPainel, _, cx| {
-                if let Some(id) = this.paineis.get(this.ativo).map(|p| p.id) {
+                if let Some(id) = this.paineis.get(this.ativo).filter(|_| !this.tela_na_frente()).map(|p| p.id) {
                     this.abrir_menu_do_painel(id, cx);
                 }
             }))
@@ -2761,7 +2769,7 @@ impl Janela {
             .on_action(cx.listener(|this, _: &IrParaPainel3, window, cx| this.focar_painel(2, window, cx)))
             .on_action(cx.listener(|this, _: &IrParaPainel4, window, cx| this.focar_painel(3, window, cx)))
             // Cada ação chama o método do módulo dono da tela.
-            .on_action(cx.listener(|this, _: &AbrirMenuVitral, window, cx| this.abrir_menu_vitral(window, cx)))
+            .on_action(cx.listener(|this, _: &AbrirMenuVitral, _, cx| this.abrir_menu_vitral(cx)))
             .on_action(cx.listener(|this, _: &AbrirConfiguracoes, window, cx| {
                 this.abrir_configuracoes(window, cx)
             }))
@@ -2878,7 +2886,7 @@ impl Janela {
             // cima da fileira, da lista e da barra, e embaixo do que flutua por cima delas.
             .child(componentes::vista_viva::CamadaViva)
             .children(self.faixa_de_gravacao(&motor, cx))
-            // O navegador na janela inteira, como no OpenBot: por cima de tudo, até o "Voltar ao chat".
+            // O navegador na janela inteira, como no OpenBot: por cima de tudo, até o "Voltar à conversa".
             .children(self.navegador_por_cima())
             // O uso do plano flutua no canto de cima, à direita, embaixo do × (dono, 16/11/2026), só
             // sem a barra de baixo, que já o mostra (Linear, 25/11/2026).
@@ -2984,7 +2992,7 @@ impl Janela {
     /// tenta de novo sozinho). Sem ×: some quando gravar.
     fn faixa_de_gravacao(&self, motor: &Entity<Motor>, cx: &Context<Self>) -> Option<AnyElement> {
         let (erro, _) = motor.read(cx).falha_gravacao.clone()?;
-        let texto = tr!("Não estou conseguindo gravar ({erro}). Nada novo começa até voltar a gravar.", erro = erro);
+        let texto = tr!("Não consigo gravar ({erro}). Confira o espaço em disco; nada novo começa até lá.", erro = erro);
         Some(
             div()
                 .absolute()
@@ -3191,7 +3199,7 @@ impl Janela {
             }
         }
         if painel {
-            // Aberta (Ctrl+J) ou trocada entre o arquivo e Este chat, entra com fade, uma vez.
+            // Aberta (Ctrl+J) ou trocada entre o arquivo e os Detalhes, entra com fade, uma vez.
             // Cada arquivo é uma vista: trocar de um para outro também entra com o fade.
             let qual = match self.aba_visivel(motor.read(cx)) {
                 abas_direita::AbaDireita::Arquivo(i) => format!("arquivo-{i}"),

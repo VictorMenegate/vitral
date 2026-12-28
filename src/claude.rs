@@ -1938,7 +1938,12 @@ fn escrever_mensagem(entrada: &mut processos::EntradaDeFundo, mensagem: Mensagem
         let Some(tipo) = tipo_imagem(caminho) else {
             continue;
         };
-        let bytes = std::fs::read(caminho).with_context(|| caminho.display().to_string())?;
+        // Apagada entre a fila e o envio: a mensagem vai do mesmo jeito, e o agente fica sabendo que
+        // faltou uma imagem (sem isso ele responderia sobre um print que não viu).
+        let Ok(bytes) = std::fs::read(caminho) else {
+            conteudo.push(json!({ "type": "text", "text": format!("(A imagem {} não está mais no disco e não foi junto.)", caminho.display()) }));
+            continue;
+        };
         conteudo.push(json!({
             "type": "image",
             "source": { "type": "base64", "media_type": tipo, "data": base64(&bytes) },

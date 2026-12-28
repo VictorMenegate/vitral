@@ -3,8 +3,7 @@
 //! linha diz as teclas, a ação, o contexto, a parte do app e o que ela faz; rótulo vazio deixa a
 //! linha fora da lista (a segunda tecla de uma mesma coisa, como o Ctrl++ do zoom).
 
-use gpui_kit::component::{StyledExt as _, WindowExt as _, kbd::Kbd, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{StyledExt as _, WindowExt as _, h_flex, kbd::Kbd, v_flex};
 use gpui_kit::*;
 
 use super::{
@@ -12,7 +11,7 @@ use super::{
     componentes::{CabecalhoDialogo, desenho_teclas},
     composer, visor_imagem,
 };
-use crate::tema::{Cores, Tipo as _, esp, r, raio};
+use crate::tema::{Cores, Tipo as _, esp, r};
 
 /// A parte do app em que o atalho vale, na ordem das seções do diálogo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,7 +108,7 @@ macro_rules! tabela {
 
 tabela! {
     // ---------- na conversa ----------
-    "escape", composer::PararTurno, Some("Caixa"), Grupo::Conversa, "Parar o turno", "";
+    "escape", composer::PararTurno, Some("Caixa"), Grupo::Conversa, "Parar a resposta", "";
     // Fora da caixa (um clique na conversa), o Esc também para o turno do painel ativo.
     "escape", composer::PararTurno, Some("Vitral"), Grupo::Conversa, "", "";
     // Registrado depois do shift-tab do campo (recuar a linha), ganha dele dentro da caixa. Só
@@ -122,7 +121,7 @@ tabela! {
     // quando o texto muda): ↑ vai à mais antiga, ↓ volta até a caixa vazia.
     "up", super::RecordarAnterior, Some("Recordando > Input"), Grupo::Conversa, "", "";
     "down", super::RecordarSeguinte, Some("Recordando > Input"), Grupo::Conversa, "", "";
-    "ctrl-up", super::CorrigirUltima, Some("Composer > Input"), Grupo::Conversa, "Corrigir a última, mesmo com texto na caixa", "Ctrl+↑";
+    "ctrl-up", super::CorrigirUltima, Some("Composer > Input"), Grupo::Conversa, "Corrigir a última com texto na caixa", "Ctrl+↑";
     // Com o menu "/" à vista (o "Menu" só existe aí): as setas andam nele e o Tab completa. Fora
     // dele, as setas movem o cursor e o Tab segue o caminho de sempre.
     "up", composer::MenuAcima, Some("Menu > Input"), Grupo::Conversa, "Andar pelo menu “/”", "↑+↓";
@@ -170,7 +169,7 @@ tabela! {
     // ---------- conversas ----------
     // O Ctrl+Z é do texto dentro de um campo (o "!Input" o tira de quem está escrevendo): fora dele
     // desfaz o arquivar enquanto o aviso estiver na tela.
-    "ctrl-alt-a", super::ArquivarChatAtivo, None, Grupo::Lista, "Arquivar o chat do painel ativo", "";
+    "ctrl-alt-a", super::ArquivarChatAtivo, None, Grupo::Lista, "Arquivar a conversa do painel ativo", "";
     "ctrl-z", super::DesfazerArquivar, Some("Vitral && !Input"), Grupo::Lista, "Desfazer o arquivar", "";
     "ctrl-n", super::NovaConversa, None, Grupo::Lista, "Nova conversa", "";
     "ctrl-k", super::Buscar, None, Grupo::Lista, "Buscar conversas", "";
@@ -236,7 +235,7 @@ tabela! {
     "ctrl-,", super::AbrirConfiguracoes, None, Grupo::Janela, "Abrir as Configurações", "";
     "ctrl-shift-p", super::paleta::AbrirPaleta, None, Grupo::Janela, super::paleta::ROTULO_DA_PALETA, "";
     // Fora de campo de texto (o "!Input" tira a tecla de quem está escrevendo).
-    "?", super::AbrirAtalhos, Some("Vitral && !Input"), Grupo::Janela, "Esta lista de atalhos", "";
+    "?", super::AbrirAtalhos, Some("Vitral && !Input"), Grupo::Janela, "Atalhos do teclado", "";
 }
 
 /// O que uma tecla digitada fora de um campo de texto (na lista, na conversa, numa aba) faz com a
@@ -268,7 +267,7 @@ pub(super) fn tecla_para_a_caixa(tecla: &Keystroke) -> Option<ParaACaixa> {
 /// abre ao lado.
 const FIXAS: [(&str, &str, Grupo); 4] = [
     ("Enter", "Enviar a mensagem", Grupo::Conversa),
-    ("Ctrl+Enter", "Mandar depois: com o turno rodando, a mensagem espera na fila", Grupo::Conversa),
+    ("Ctrl+Enter", "Mandar depois: durante uma resposta, a mensagem espera na fila", Grupo::Conversa),
     ("Shift+Enter", "Quebrar a linha sem enviar", Grupo::Conversa),
     ("Ctrl+clique", "Abrir a conversa num painel ao lado", Grupo::Lista),
 ];
@@ -296,10 +295,7 @@ pub fn abrir(window: &mut Window, cx: &mut App) {
         // Largo como as Configurações: em duas colunas de 320, as frases quebravam em duas linhas.
         let largura_do_dialogo = super::configuracoes::LARGURA_DAS_CONFIGURACOES;
         let duas = !super::dialogos::estreito(window, largura_do_dialogo);
-        let secoes: Vec<AnyElement> = Grupo::TODOS
-            .iter()
-            .map(|grupo| secao(*grupo, do_grupo(*grupo)))
-            .collect();
+        let colunas = colunas(if duas { 2 } else { 1 });
         super::dialogos::moldura(dialogo, largura_do_dialogo, window)
             .title(super::dialogos::topo(
                 CabecalhoDialogo::new(tr!("Atalhos do teclado"))
@@ -311,23 +307,27 @@ pub fn abrir(window: &mut Window, cx: &mut App) {
                     .max_h(window.viewport_size().height * 0.62)
                     .overflow_y_scroll()
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_start()
-                            // Metade cada, com o vão dentro dela: 50% mais um vão de fora passavam de
-                            // 100%, e a quebra jogava cada seção para baixo da outra (revisão de
-                            // design, 23/11/2026).
-                            .children(secoes.into_iter().enumerate().map(move |(i, s)| {
-                                div()
-                                    .when(duas, |d| {
-                                        d.w(relative(0.5)).max_w(relative(0.5)).map(|d| if i % 2 == 0 { d.pr(esp::E12) } else { d.pl(esp::E12) })
-                                    })
-                                    .child(s)
-                            })),
+                        h_flex().items_start().gap(esp::E24).children(
+                            colunas
+                                .into_iter()
+                                .map(|grupos| v_flex().flex_1().min_w_0().children(grupos.into_iter().map(|grupo| secao(grupo, do_grupo(grupo))))),
+                        ),
                     ),
             )
     });
+}
+
+/// Os grupos em `n` colunas, cada um na que está mais curta até ali. Em pares, um do lado do outro,
+/// o grupo pequeno deixava um vazio do tamanho do vizinho.
+fn colunas(n: usize) -> Vec<Vec<Grupo>> {
+    let mut colunas: Vec<(usize, Vec<Grupo>)> = vec![(0, Vec::new()); n.max(1)];
+    for grupo in Grupo::TODOS {
+        let curta = colunas.iter().enumerate().min_by_key(|(_, (linhas, _))| *linhas).map_or(0, |(i, _)| i);
+        // O título e o vão de baixo contam como duas linhas.
+        colunas[curta].0 += do_grupo(grupo).len() + 2;
+        colunas[curta].1.push(grupo);
+    }
+    colunas.into_iter().map(|(_, grupos)| grupos).collect()
 }
 
 /// Uma seção da lista: o título do grupo e as linhas, com as teclas à direita.
@@ -335,7 +335,7 @@ fn secao(grupo: Grupo, linhas: Vec<(Vec<SharedString>, &'static str)>) -> AnyEle
     v_flex()
         .w_full()
         .min_w_0()
-        .pb(esp::E8)
+        .pb(esp::E16)
         .child(
             div()
                 .h(r(24.))
@@ -352,8 +352,6 @@ fn secao(grupo: Grupo, linhas: Vec<(Vec<SharedString>, &'static str)>) -> AnyEle
                 .items_center()
                 .gap(esp::E8)
                 .min_h(r(26.))
-                .px(esp::E4)
-                .rounded(raio::CONTROLE)
                 .child(div().flex_1().min_w_0().corpo_ui().text_color(Cores::texto()).child(SharedString::from(crate::i18n::traduzir(rotulo))))
                 .child(desenho_teclas(teclas))
         }))
@@ -392,6 +390,16 @@ mod testes {
     }
 
     #[test]
+    fn as_colunas_tem_todos_os_grupos_e_alturas_parecidas() {
+        assert_eq!(super::colunas(1), [Grupo::TODOS.to_vec()]);
+        let duas = super::colunas(2);
+        assert_eq!(duas.iter().map(Vec::len).sum::<usize>(), Grupo::TODOS.len());
+        let altura = |grupos: &[Grupo]| grupos.iter().map(|g| do_grupo(*g).len() + 2).sum::<usize>();
+        let (a, b) = (altura(&duas[0]), altura(&duas[1]));
+        assert!(a.abs_diff(b) <= a.max(b) / 3, "uma coluna com {a} linhas e a outra com {b}");
+    }
+
+    #[test]
     fn letra_fora_de_campo_vai_para_a_caixa() {
         use super::{ParaACaixa, tecla_para_a_caixa};
         let tecla = |texto: &'static str, letra: Option<&str>| {
@@ -425,7 +433,7 @@ mod testes {
         assert_eq!(acha("Escolher o modelo"), ["Ctrl", "Shift", "M"]);
         assert_eq!(acha("Imagem anterior e seguinte no visor"), ["←", "→"]);
         assert_eq!(acha("Corrigir a última mensagem"), ["↑"]);
-        assert_eq!(acha("Esta lista de atalhos"), ["?"]);
+        assert_eq!(acha("Atalhos do teclado"), ["?"]);
     }
 
     #[test]

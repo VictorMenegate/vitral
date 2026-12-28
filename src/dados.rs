@@ -16,7 +16,10 @@ use std::{
     collections::{HashSet, VecDeque},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -145,7 +148,7 @@ impl Dados {
 
     /// O arquivo de um mês do livro dos gastos, inteiro, pela fila do gravador.
     pub fn salvar_gastos(&self, mes: &str, bytes: Vec<u8>) {
-        self.gravador.gravar(self.pasta_gastos().join(format!("{mes}.jsonl")), Some(bytes), false);
+        self.gravador.gravar(self.pasta_gastos().join(format!("{mes}.jsonl")), Conteudo::Pronto(bytes), false);
     }
 
     pub fn arquivo_config(&self) -> PathBuf {
@@ -290,10 +293,38 @@ impl Dados {
             }
         }
         let config = self.ler_config(&mut avisos);
-        for chat in &mut estado.chats {
-            chat.itens = self.ler_itens(&chat.id, &mut avisos);
+        let ids: Vec<&str> = estado.chats.iter().map(|c| c.id.as_str()).collect();
+        let lidos = self.ler_conversas(&ids);
+        for (chat, (itens, aviso)) in estado.chats.iter_mut().zip(lidos) {
+            chat.itens = itens;
+            avisos.extend(aviso);
         }
         Ok(Carregado { estado, config, avisos })
+    }
+
+    /// As mensagens de cada chat, na ordem pedida, lidas em até 8 threads: a janela só abre depois
+    /// delas, e com 221 conversas (215 MB) uma por uma levava um segundo inteiro.
+    fn ler_conversas(&self, ids: &[&str]) -> Vec<(Vec<Item>, Option<String>)> {
+        let quantas = std::thread::available_parallelism().map_or(4, usize::from).min(8).min(ids.len());
+        let proxima = AtomicUsize::new(0);
+        let mut lidos = vec![(Vec::new(), None); ids.len()];
+        std::thread::scope(|escopo| {
+            let ler_o_que_sobra = || {
+                let mut deste = Vec::new();
+                loop {
+                    let ix = proxima.fetch_add(1, Ordering::Relaxed);
+                    let Some(id) = ids.get(ix) else { break deste };
+                    deste.push((ix, self.ler_itens(id)));
+                }
+            };
+            let threads: Vec<_> = (0..quantas).map(|_| escopo.spawn(ler_o_que_sobra)).collect();
+            for thread in threads {
+                for (ix, lido) in thread.join().unwrap_or_else(|queda| std::panic::resume_unwind(queda)) {
+                    lidos[ix] = lido;
+                }
+            }
+        });
+        lidos
     }
 
     /// Antes da primeira gravação no formato de agora, guarda o `estado.json` de uma versão anterior
@@ -332,24 +363,19 @@ impl Dados {
         }
     }
 
-    fn ler_itens(&self, chat: &str, avisos: &mut Vec<String>) -> Vec<Item> {
-        match ler_json_r::<Vec<Value>>(&self.arquivo_chat(chat)) {
-            Ok(itens) => itens
-                .unwrap_or_default()
-                .into_iter()
-                .map(|v| serde_json::from_value(v.clone()).unwrap_or(Item::Desconhecido(v)))
-                .collect(),
-            Err(erro) => {
-                avisos.push(format!("{erro:#}; a conversa abriu vazia"));
-                Vec::new()
-            }
+    /// As mensagens de um chat, e o aviso quando o arquivo não serve. O item que esta versão não
+    /// conhece entra como veio (`Item::Desconhecido`).
+    fn ler_itens(&self, chat: &str) -> (Vec<Item>, Option<String>) {
+        match ler_json_r::<Vec<Item>>(&self.arquivo_chat(chat)) {
+            Ok(itens) => (itens.unwrap_or_default(), None),
+            Err(erro) => (Vec::new(), Some(format!("{erro:#}; a conversa abriu vazia"))),
         }
     }
 
     /// Serializa aqui e deixa a escrita (com fsync e `.anterior`) para a thread do gravador.
     pub fn salvar_estado(&self, estado: &EstadoRef) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(estado)?;
-        self.gravador.gravar(self.arquivo_estado(), Some(bytes), true);
+        self.gravador.gravar(self.arquivo_estado(), Conteudo::Pronto(bytes), true);
         Ok(())
     }
 
@@ -361,13 +387,13 @@ impl Dados {
         if let (Some(chaves), Value::Object(novas)) = (valor.as_object_mut(), serde_json::to_value(config)?) {
             chaves.extend(novas);
         }
-        self.gravador.gravar(arquivo, Some(serde_json::to_vec_pretty(&valor)?), true);
+        self.gravador.gravar(arquivo, Conteudo::Pronto(serde_json::to_vec_pretty(&valor)?), true);
         Ok(())
     }
 
     pub fn salvar_ideias(&self, quadro: &crate::ideias::Quadro) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(quadro)?;
-        self.gravador.gravar(self.arquivo_ideias(), Some(bytes), true);
+        self.gravador.gravar(self.arquivo_ideias(), Conteudo::Pronto(bytes), true);
         Ok(())
     }
 
@@ -378,7 +404,7 @@ impl Dados {
 
     pub fn salvar_time(&self, time: &crate::bots::Time) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(time)?;
-        self.gravador.gravar(self.arquivo_time(), Some(bytes), true);
+        self.gravador.gravar(self.arquivo_time(), Conteudo::Pronto(bytes), true);
         Ok(())
     }
 
@@ -387,9 +413,11 @@ impl Dados {
         Ok(ler_json_r(&self.arquivo_time())?.unwrap_or_default())
     }
 
+    /// As mensagens de um chat. Aqui só se copiam os itens: o JSON quem escreve é a thread do
+    /// gravador. Numa conversa de 39 MB, escrevê-lo aqui parava a janela por 70 a 130 ms a cada
+    /// passada; a cópia leva de 17 a 32.
     pub fn salvar_chat(&self, chat: &Chat) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(&chat.itens)?;
-        self.gravador.gravar(self.arquivo_chat(&chat.id), Some(bytes), false);
+        self.gravador.gravar(self.arquivo_chat(&chat.id), Conteudo::Itens(chat.itens.clone()), false);
         Ok(())
     }
 
@@ -406,7 +434,7 @@ impl Dados {
     /// Apaga as mensagens de um chat, na fila, depois do estado que já não o tem, e as imagens
     /// que as ferramentas dele devolveram.
     pub fn apagar_chat(&self, id: &str) {
-        self.gravador.gravar(self.arquivo_chat(id), None, false);
+        self.gravador.gravar(self.arquivo_chat(id), Conteudo::Apagar, false);
         if !id.is_empty() {
             crate::imagens_recebidas::apagar_do_chat(&self.pasta_imagens(id));
         }
@@ -485,9 +513,39 @@ impl std::fmt::Debug for Gravador {
 
 struct Gravacao {
     caminho: PathBuf,
-    /// `None` apaga o arquivo.
-    bytes: Option<Vec<u8>>,
+    conteudo: Conteudo,
     anterior: bool,
+}
+
+/// O que vai para um arquivo.
+#[derive(Clone, Debug)]
+enum Conteudo {
+    Pronto(Vec<u8>),
+    /// As mensagens de um chat, que a thread do gravador ainda escreve em JSON.
+    Itens(Vec<Item>),
+    /// O arquivo sai do disco.
+    Apagar,
+}
+
+impl Conteudo {
+    fn gravar_em(&self, caminho: &Path, anterior: bool) -> Result<()> {
+        match self {
+            Conteudo::Pronto(bytes) => gravar_seguro(caminho, bytes, anterior),
+            Conteudo::Itens(itens) => match serde_json::to_vec(itens) {
+                Ok(bytes) => gravar_seguro(caminho, &bytes, anterior),
+                // Tentar de novo não conserta o que não vira JSON, e contar como falha seguraria as
+                // mensagens de todas as conversas, como um disco cheio.
+                Err(erro) => {
+                    eprintln!("vitral: {} não virou JSON: {erro}", caminho.display());
+                    Ok(())
+                }
+            },
+            Conteudo::Apagar => match fs::remove_file(caminho) {
+                Err(erro) if erro.kind() != io::ErrorKind::NotFound => Err(erro.into()),
+                _ => Ok(()),
+            },
+        }
+    }
 }
 
 #[derive(Default)]
@@ -506,7 +564,7 @@ impl Gravador {
         self.fila.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn gravar(&self, caminho: PathBuf, bytes: Option<Vec<u8>>, anterior: bool) {
+    fn gravar(&self, caminho: PathBuf, conteudo: Conteudo, anterior: bool) {
         let mut f = self.travar();
         if !f.aberta {
             f.aberta = true;
@@ -514,12 +572,12 @@ impl Gravador {
             std::thread::spawn(move || trabalhar(&fila));
         }
         // Apagar tira da fila uma gravação do mesmo arquivo, para não recriá-lo.
-        if bytes.is_none() {
+        if matches!(conteudo, Conteudo::Apagar) {
             f.pendentes.retain(|g| g.caminho != caminho);
         }
         match f.pendentes.iter_mut().find(|g| g.caminho == caminho) {
-            Some(pendente) => (pendente.bytes, pendente.anterior) = (bytes, anterior),
-            None => f.pendentes.push_back(Gravacao { caminho, bytes, anterior }),
+            Some(pendente) => (pendente.conteudo, pendente.anterior) = (conteudo, anterior),
+            None => f.pendentes.push_back(Gravacao { caminho, conteudo, anterior }),
         }
         self.fila.1.notify_all();
     }
@@ -569,13 +627,7 @@ fn trabalhar(fila: &(Mutex<FilaDeGravacao>, Condvar)) {
                 f = sinal.wait(f).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let feito = match &gravacao.bytes {
-            Some(bytes) => gravar_seguro(&gravacao.caminho, bytes, gravacao.anterior).map_err(|e| format!("{e:#}")),
-            None => match fs::remove_file(&gravacao.caminho) {
-                Err(erro) if erro.kind() != io::ErrorKind::NotFound => Err(erro.to_string()),
-                _ => Ok(()),
-            },
-        };
+        let feito = gravacao.conteudo.gravar_em(&gravacao.caminho, gravacao.anterior).map_err(|e| format!("{e:#}"));
         let mut f = trava.lock().unwrap_or_else(|e| e.into_inner());
         f.falhas.retain(|(g, _)| g.caminho != gravacao.caminho);
         if let Err(erro) = feito {
@@ -1052,21 +1104,21 @@ mod testes {
 
     #[test]
     fn repetir_falha_preserva_a_gravacao_mais_nova_e_o_apagar() {
-        for bytes in [Some(b"mensagem nova".to_vec()), None] {
+        for conteudo in [Conteudo::Pronto(b"mensagem nova".to_vec()), Conteudo::Apagar] {
             // Fila parada para escolher a ordem sem depender da thread do disco.
             let gravador = Gravador::default();
             gravador.travar().aberta = true;
             let caminho = PathBuf::from("chat.json");
             gravador.travar().falhas.push((
-                Gravacao { caminho: caminho.clone(), bytes: Some(b"mensagem antiga".to_vec()), anterior: false },
+                Gravacao { caminho: caminho.clone(), conteudo: Conteudo::Pronto(b"mensagem antiga".to_vec()), anterior: false },
                 "disco cheio".into(),
             ));
-            gravador.gravar(caminho, bytes.clone(), false);
+            gravador.gravar(caminho, conteudo.clone(), false);
             gravador.de_novo();
             gravador.de_novo();
             let fila = gravador.travar();
             assert_eq!(fila.pendentes.len(), 1);
-            assert_eq!(fila.pendentes[0].bytes, bytes, "o retry não desfaz o texto novo nem recria o chat apagado");
+            assert_eq!(format!("{:?}", fila.pendentes[0].conteudo), format!("{conteudo:?}"), "o retry não desfaz o texto novo nem recria o chat apagado");
         }
     }
 
@@ -1078,10 +1130,26 @@ mod testes {
         {
             let mut fila = gravador.travar();
             fila.gravando = Some(caminho.clone());
-            fila.falhas.push((Gravacao { caminho, bytes: Some(b"antigo".to_vec()), anterior: false }, "disco cheio".into()));
+            fila.falhas.push((Gravacao { caminho, conteudo: Conteudo::Pronto(b"antigo".to_vec()), anterior: false }, "disco cheio".into()));
         }
         gravador.de_novo();
         assert!(gravador.travar().pendentes.is_empty(), "a gravação nova já saiu da fila para o disco");
+    }
+
+    /// Um nome de arquivo fora do UTF-8 não vira JSON: repetir não conserta, e contar como falha
+    /// seguraria as mensagens de todas as conversas.
+    #[cfg(unix)]
+    #[test]
+    fn o_que_nao_vira_json_nao_conta_como_falha() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let raiz = pasta_de_teste("json");
+        let ilegivel = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/liga\xe7\xe3o.png"));
+        let item = Item::Usuario { texto: "veja".into(), anexos: vec![ilegivel], ultrathink: false, ultracode: false, em: 0, marca: None };
+        let gravador = Gravador::default();
+        gravador.gravar(raiz.join("chat.json"), Conteudo::Itens(vec![item]), false);
+        gravador.esperar();
+        assert_eq!(gravador.falha(), None);
+        let _ = fs::remove_dir_all(&raiz);
     }
 
     #[test]
@@ -1091,7 +1159,7 @@ mod testes {
         fs::write(&pai, b"impede criar a pasta").unwrap();
         let caminho = pai.join("chat.json");
         let gravador = Gravador::default();
-        gravador.gravar(caminho.clone(), Some(b"mensagem preservada".to_vec()), false);
+        gravador.gravar(caminho.clone(), Conteudo::Pronto(b"mensagem preservada".to_vec()), false);
         gravador.esperar();
         assert!(gravador.falha().is_some());
         fs::remove_file(&pai).unwrap();
@@ -1100,6 +1168,35 @@ mod testes {
         assert_eq!(fs::read_to_string(caminho).unwrap(), "mensagem preservada");
         assert!(gravador.falha().is_none());
         let _ = fs::remove_dir_all(raiz);
+    }
+
+    /// Lidas em várias threads, cada conversa volta para o chat dela, e o arquivo que não serve só
+    /// esvazia o chat dele, com aviso.
+    #[test]
+    fn as_conversas_lidas_juntas_voltam_cada_uma_no_seu_chat() {
+        let raiz = pasta_de_teste("juntas");
+        let dados = Dados::em(&raiz);
+        let fala = |n: usize| Item::Assistente { em: 0, texto: format!("resposta {n}") };
+        let mut estado = Estado { versao: VERSAO_ESTADO, ..Default::default() };
+        for n in 0..40 {
+            let mut chat = Chat::novo(format!("c{n}"), "t", PathBuf::from("/p"));
+            chat.itens = vec![fala(n); n % 5 + 1];
+            dados.salvar_chat(&chat).unwrap();
+            estado.chats.push(chat);
+        }
+        dados.salvar_estado(&estado.por_referencia()).unwrap();
+        dados.esperar_gravacoes();
+        fs::write(dados.arquivo_chat("c7"), "[{").unwrap();
+        fs::remove_file(dados.arquivo_chat("c8")).unwrap();
+        let Carregado { estado, avisos, .. } = dados.carregar().unwrap();
+        for (n, chat) in estado.chats.iter().enumerate() {
+            assert_eq!(chat.id, format!("c{n}"));
+            let quantos = if n == 7 || n == 8 { 0 } else { n % 5 + 1 };
+            assert_eq!(chat.itens.len(), quantos, "c{n}");
+            assert!(chat.itens.iter().all(|i| matches!(i, Item::Assistente { texto, .. } if *texto == format!("resposta {n}"))));
+        }
+        assert_eq!(avisos.len(), 1, "só o ilegível avisa: {avisos:?}");
+        let _ = fs::remove_dir_all(&raiz);
     }
 
     #[test]

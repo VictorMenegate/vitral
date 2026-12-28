@@ -1,7 +1,7 @@
-//! As pílulas de cada painel: o que acontece naquele chat. Os comandos que o agente deixou no
-//! fundo, os subagentes por estado, os passos do agente e o que o turno mudou. Moram na linha de
-//! estado da caixa de mensagem (dentro da moldura, embaixo do campo; `Janela::linha_de_estado`),
-//! depois do que o turno faz agora, e a linha só existe quando há pílula ou turno em andamento.
+//! As pílulas de cada painel: o que acontece naquele chat. Os passos do agente e o que o turno
+//! mudou ficam na fileira dos controles da caixa de mensagem, ao lado do relógio. Os comandos que o
+//! agente deixou no fundo e os subagentes por estado, que são poucos os turnos que têm, abrem a
+//! linha de estado (dentro da moldura, embaixo do campo; `Janela::linha_de_estado`).
 //! Referência: as "tracks" do Paseo (23/11/2026); o dono as quis embaixo, na caixa (24/11/2026).
 
 use gpui_kit::component::{
@@ -52,6 +52,7 @@ pub(super) struct Pilulas {
 
 impl Pilulas {
     /// Nada a mostrar.
+    #[cfg(test)]
     pub fn vazia(&self) -> bool {
         self.comandos.is_empty() && self.agentes.is_empty() && self.passos.is_none() && self.mudancas.is_none()
     }
@@ -173,31 +174,46 @@ pub(super) fn rotulo_das_mudancas((arquivos, entram, saem): (usize, usize, usize
     if linhas.is_empty() { contagem(arquivos, &tr!("arquivo"), &tr!("arquivos")) } else { linhas.join(" ") }
 }
 
-/// Quais pílulas há, na ordem em que a linha as desenha: os comandos, os subagentes, os passos e
-/// as mudanças. Fica só com o que tem o que dizer.
-pub(super) fn ordem(pilulas: &Pilulas) -> Vec<&'static str> {
-    [
-        ("comandos", !pilulas.comandos.is_empty()),
-        ("agentes", !pilulas.agentes.is_empty()),
-        ("passos", pilulas.passos.is_some()),
-        ("mudancas", pilulas.mudancas.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(tipo, ha)| ha.then_some(tipo))
-    .collect()
+/// As pílulas que abrem a linha de estado, na ordem em que ela as desenha: os comandos no fundo e os
+/// subagentes, que têm o que parar ou abrir.
+pub(super) fn na_linha(pilulas: &Pilulas) -> Vec<&'static str> {
+    [("comandos", !pilulas.comandos.is_empty()), ("agentes", !pilulas.agentes.is_empty())]
+        .into_iter()
+        .filter_map(|(tipo, ha)| ha.then_some(tipo))
+        .collect()
 }
 
-/// As pílulas ficam só com o ícone e o número quando o painel é estreito ou quando são muitas
-/// (3 ou mais): a linha de estado também leva o relógio e a tecla Esc, e o texto de uma pílula
-/// cortado no meio é pior do que o ícone sozinho (a dica de cada uma diz o resto).
-pub(super) fn so_icone_e_numero(painel_estreito: bool, pilulas: usize) -> bool {
-    painel_estreito || pilulas >= 3
+/// As pílulas da fileira dos controles: os passos (só com o turno rodando) e o que ele mudou. Fora
+/// do painel largo cabe uma, e a que diz quanto falta vale mais que a que diz o que já mudou. Numa
+/// linha só delas, a caixa ficava 22 px mais alta que a do painel ao lado.
+pub(super) fn na_fileira(pilulas: &Pilulas, largo: bool) -> Vec<&'static str> {
+    let ha = [("passos", pilulas.passos.is_some()), ("mudancas", pilulas.mudancas.is_some())];
+    ha.into_iter().filter_map(|(tipo, ha)| ha.then_some(tipo)).take(if largo { 2 } else { 1 }).collect()
 }
 
-/// A linha de estado da caixa existe quando o chat trabalha (ou revê a memória por baixo) ou
-/// quando há alguma pílula para mostrar nela.
-pub(super) fn linha_existe(turno_vivo: bool, pilulas: &Pilulas) -> bool {
-    turno_vivo || !pilulas.vazia()
+/// As larguras das pílulas da fileira (`fileira::Pecas`), em px a 100%: os passos, as mudanças e o
+/// "3 arquivos" que elas ganham com sobra. `texto` mede um texto na letra delas (o `metadado`).
+pub(super) fn larguras_na_fileira(pilulas: &Pilulas, largo: bool, texto: impl Fn(&str) -> f32) -> (Option<f32>, Option<f32>, Option<f32>) {
+    // A folga de 8 de cada lado, o ícone de 12 e o vão de 4 depois dele.
+    const CASCA: f32 = 2. * 8. + 12. + 4. + super::fileira::VAO;
+    let ha = na_fileira(pilulas, largo);
+    let passos = pilulas.passos.filter(|_| ha.contains(&"passos")).map(|p| CASCA + texto(&rotulo_dos_passos(p)));
+    let Some((arquivos, entram, saem)) = pilulas.mudancas.filter(|_| ha.contains(&"mudancas")) else {
+        return (passos, None, None);
+    };
+    // "+40 −12": um número de cada lado, com 6 entre eles.
+    let linhas: Vec<f32> = [(entram, '+'), (saem, '−')].into_iter().filter(|(n, _)| *n > 0).map(|(n, sinal)| texto(&format!("{sinal}{n}"))).collect();
+    if linhas.is_empty() {
+        return (passos, Some(CASCA + texto(&arquivos.to_string())), largo.then(|| texto(&contagem(arquivos, &tr!("arquivo"), &tr!("arquivos")))));
+    }
+    let vao = if linhas.len() > 1 { 6. } else { 0. };
+    let mudancas = CASCA + linhas.iter().sum::<f32>() + vao;
+    (passos, Some(mudancas), largo.then(|| texto(&contagem(arquivos, &tr!("arquivo"), &tr!("arquivos"))) + 4.))
+}
+
+/// A linha de estado da caixa existe por causa das pílulas.
+pub(super) fn linha_existe(pilulas: &Pilulas) -> bool {
+    !na_linha(pilulas).is_empty()
 }
 
 /// Uma pílula: o botão baixo e redondo, com a dica. Serve de gatilho de popover.
@@ -211,7 +227,7 @@ fn pilula(id: impl Into<ElementId>, dica: impl Into<SharedString>, conteudo: imp
         .child(h_flex().gap(esp::E4).metadado().text_color(Cores::texto()).child(conteudo))
 }
 
-/// A marca de um estado na pílula dos subagentes: o anel girando de quem trabalha, o ponto âmbar
+/// A marca de um estado na pílula dos subagentes: o anel girando de quem trabalha, o ponto azul-claro
 /// de quem espera você e o vermelho de quem falhou.
 fn marca_do_estado(estado: NaPilula, painel: u64) -> AnyElement {
     let ponto = |cor: Hsla| div().flex_none().size(r(7.)).rounded_full().bg(cor).into_any_element();
@@ -231,41 +247,56 @@ fn titulo_do_popover(texto: impl Into<SharedString>, conta: Option<String>) -> D
 }
 
 impl Janela {
-    /// As pílulas do chat, para a linha de estado da caixa: um grupo só, que não encolhe.
-    /// `linha_nova`: a linha acabou de aparecer (quem entra, nesse quadro, é ela); com a linha já à
-    /// vista, a pílula que aparece depois (o primeiro comando no fundo, as mudanças no fim do
-    /// turno) entra sozinha, com fade e 8 px de baixo. `curto`: painel estreito, só ícone e número.
-    pub(super) fn pilulas_da_linha(
-        &self,
-        motor: &Motor,
-        chat: &Chat,
-        pilulas: &Pilulas,
-        painel_id: u64,
-        linha_nova: bool,
-        curto: bool,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let tipos = ordem(pilulas);
+    /// As pílulas da linha de estado da caixa: um grupo só, que não encolhe. `linha_nova`: a linha
+    /// acabou de aparecer (quem entra, nesse quadro, é ela); com a linha já à vista, a pílula que
+    /// aparece depois entra sozinha, com fade e 8 px de baixo. `curto`: painel estreito, só ícone e
+    /// número.
+    pub(super) fn pilulas_da_linha(&self, chat: &str, pilulas: &Pilulas, painel_id: u64, linha_nova: bool, curto: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let tipos = na_linha(pilulas);
         if tipos.is_empty() {
             return None;
         }
-        let curto = so_icone_e_numero(curto, tipos.len());
-        let vistos = self.paineis.iter().find(|p| p.id == painel_id).map(|p| &p.ja_vistos);
         let filhos: Vec<AnyElement> = tipos
             .into_iter()
             .map(|tipo| {
                 let pilula = match tipo {
-                    "comandos" => self.pilula_dos_comandos(&pilulas.comandos, &chat.id, painel_id, curto, cx),
-                    "agentes" => self.pilula_dos_agentes(&pilulas.agentes, &chat.id, painel_id, curto, cx),
-                    "passos" => self.pilula_dos_passos(pilulas.passos.unwrap_or_default(), motor.passos(&chat.id), &chat.id, painel_id, cx),
-                    _ => self.pilula_das_mudancas(pilulas.mudancas.unwrap_or_default(), painel_id, curto, cx),
+                    "comandos" => self.pilula_dos_comandos(&pilulas.comandos, chat, painel_id, curto, cx),
+                    _ => self.pilula_dos_agentes(&pilulas.agentes, chat, painel_id, curto, cx),
                 };
-                let aparece = vistos.is_some_and(|v| v.borrow_mut().novo(format!("pilula:{tipo}")));
-                let id = SharedString::from(format!("entra-pilula-{tipo}-{painel_id}"));
-                movimento::entrada(id, aparece && !linha_nova, De::Baixo, div().flex_none().child(pilula)).into_any_element()
+                self.pilula_que_entra(tipo, painel_id, linha_nova, De::Baixo, pilula)
             })
             .collect();
         Some(h_flex().flex_none().gap(esp::E6).children(filhos).into_any_element())
+    }
+
+    /// As pílulas da fileira dos controles da caixa: os passos e as mudanças que cabem nela
+    /// (`fileira::Cabe`), em qualquer momento da conversa, sempre no mesmo lugar.
+    pub(super) fn pilulas_da_fileira(
+        &self,
+        motor: &Motor,
+        chat: &Chat,
+        painel_id: u64,
+        pilulas: &Pilulas,
+        cabe: super::fileira::Cabe,
+        cx: &Context<Self>,
+    ) -> Vec<(&'static str, AnyElement)> {
+        // A conversa que acabou de abrir no painel já vem com as pílulas dela, sem fade.
+        let abriu = self.paineis.iter().find(|p| p.id == painel_id).is_some_and(|p| p.ja_vistos.borrow_mut().novo("fileira"));
+        let passos = pilulas.passos.filter(|_| cabe.passos).map(|p| ("passos", self.pilula_dos_passos(p, motor.passos(&chat.id), &chat.id, painel_id, cx)));
+        let mudancas = pilulas.mudancas.filter(|_| cabe.mudancas).map(|m| ("mudancas", self.pilula_das_mudancas(m, painel_id, !cabe.arquivos, cx)));
+        [passos, mudancas]
+            .into_iter()
+            .flatten()
+            .map(|(tipo, pilula)| (tipo, self.pilula_que_entra(tipo, painel_id, abriu, De::Parado, pilula)))
+            .collect()
+    }
+
+    /// A pílula que não estava no desenho anterior aparece com fade (e deslize, na linha dela), menos
+    /// quando tudo em volta também acabou de aparecer (`junto`).
+    fn pilula_que_entra(&self, tipo: &str, painel_id: u64, junto: bool, de: De, pilula: AnyElement) -> AnyElement {
+        let aparece = self.paineis.iter().find(|p| p.id == painel_id).is_some_and(|p| p.ja_vistos.borrow_mut().novo(format!("pilula:{tipo}")));
+        let id = SharedString::from(format!("entra-pilula-{tipo}-{painel_id}"));
+        movimento::entrada(id, aparece && !junto, de, div().flex_none().child(pilula)).into_any_element()
     }
 
     /// Os comandos que o agente deixou rodando no fundo: quantos; o clique lista e deixa parar
@@ -325,7 +356,7 @@ impl Janela {
     /// marca dele; o clique lista os subagentes deste turno, e o clique num deles abre a conversa
     /// inteira dele numa aba.
     fn pilula_dos_agentes(&self, agentes: &[(NaPilula, usize)], chat: &str, painel: u64, curto: bool, cx: &Context<Self>) -> AnyElement {
-        let dica = tr!("Subagentes deste turno: {estados}\nClique para ver cada um e abrir a conversa dele", estados = rotulo_dos_agentes(agentes, false));
+        let dica = tr!("Subagentes desta resposta: {estados}\nClique para ver cada um e abrir a conversa dele", estados = rotulo_dos_agentes(agentes, false));
         let segmentos: Vec<Div> = agentes
             .iter()
             .map(|(estado, n)| h_flex().gap(esp::E4).child(marca_do_estado(*estado, painel)).child(rotulo_do_estado(*estado, *n, curto)))
@@ -386,7 +417,7 @@ impl Janela {
                 })
                 .collect();
             CorpoPopover::new(LarguraPopover::P360)
-                .child(titulo_do_popover(tr!("Subagentes deste turno"), Some(do_turno.len().to_string())))
+                .child(titulo_do_popover(tr!("Subagentes desta resposta"), Some(do_turno.len().to_string())))
                 .child(v_flex().id("agentes-do-turno").max_h(r(320.)).overflow_y_scroll().children(linhas))
                 .into_any_element()
         });
@@ -418,11 +449,11 @@ impl Janela {
         div().flex_none().child(lista).into_any_element()
     }
 
-    /// O que o turno mudou ("+40 −12"): o clique abre a lista, à direita, em "Este chat".
+    /// O que o turno mudou ("+40 −12"): o clique abre a lista, à direita, em "Detalhes".
     fn pilula_das_mudancas(&self, mudancas: (usize, usize, usize), painel: u64, curto: bool, cx: &Context<Self>) -> AnyElement {
         let (arquivos, entram, saem) = mudancas;
         let dica = tr!(
-            "{quantos} neste turno: {mudancas}\nClique para ver a lista, à direita. O que um comando mudou não aparece aqui.",
+            "{quantos} nesta resposta: {mudancas}\nClique para ver a lista, à direita. O que um comando mudou não aparece aqui.",
             quantos = contagem(arquivos, &tr!("arquivo mudado"), &tr!("arquivos mudados")),
             mudancas = rotulo_das_mudancas(mudancas)
         );
@@ -432,15 +463,7 @@ impl Janela {
             .child(icone_de(Lucide::FileDiff, 12.).text_color(Cores::tenue()))
             // Com lugar, quantos arquivos; as linhas vão sempre que foram contadas.
             .when(!curto || !contadas, |s| s.child(if curto { arquivos.to_string() } else { contagem(arquivos, &tr!("arquivo"), &tr!("arquivos")) }))
-            .when(contadas, |s| {
-                s.child(
-                    h_flex()
-                        .gap(esp::E4)
-                        .font_family(FONTE_MONO)
-                        .when(entram > 0, |s| s.child(div().text_color(Cores::verde()).child(format!("+{entram}"))))
-                        .when(saem > 0, |s| s.child(div().text_color(Cores::vermelho()).child(format!("−{saem}")))),
-                )
-            });
+            .when(contadas, |s| s.child(super::este_chat::mais_e_menos(entram, saem)));
         let gatilho = pilula(("pilula-mudancas", painel as usize), dica, conteudo, cx).on_click(cx.listener(|this, _, window, cx| {
             this.aba_direita = super::abas_direita::AbaDireita::Chat;
             this.mostrar_direita(window, cx);
@@ -453,7 +476,10 @@ impl Janela {
 mod testes {
     // Sem o `use super::*`: ele traria o `test` do GPUI (do `gpui_kit::*` lá de cima), e o
     // `#[test]` daqui deixaria de ser o do Rust.
-    use super::{NaPilula, Pilulas, linha_existe, montar, ordem, so_icone_e_numero, rotulo_das_mudancas, rotulo_dos_agentes, rotulo_dos_comandos, rotulo_dos_passos};
+    use super::{
+        NaPilula, Pilulas, larguras_na_fileira, linha_existe, montar, na_fileira, na_linha, rotulo_das_mudancas, rotulo_dos_agentes, rotulo_dos_comandos,
+        rotulo_dos_passos,
+    };
     use crate::{
         modelo::{Item, Mudanca},
         motor::{EstadoDoPasso, Passo},
@@ -593,7 +619,7 @@ mod testes {
         assert_eq!(p.passos, Some((3, 5)));
         assert_eq!(rotulo_dos_passos((3, 5)), "3/5");
         assert!(!p.vazia());
-        // Com o turno parado a lista continua em "Este chat", à direita, e não na linha.
+        // Com o turno parado a lista continua em "Detalhes", à direita, e não na linha.
         assert_eq!(montar(false, &[], &[], &passos, &[sua("oi")], 200).passos, None);
         // Com as ferramentas de tarefa (TaskCreate e TaskUpdate, um passo por chamada) a conta é
         // a mesma: a lista que elas montam é a que a pílula lê.
@@ -626,7 +652,7 @@ mod testes {
         // Só o que este turno mudou, cada arquivo uma vez; vale com o turno rodando e depois dele.
         assert_eq!(montar(true, &[], &[], &[], &conversa, 200).mudancas, Some((2, 9, 3)));
         assert_eq!(montar(false, &[], &[], &[], &conversa, 200).mudancas, Some((2, 9, 3)));
-        // É a mesma conta da seção Mudanças de "Este chat" (a lista que o clique abre).
+        // É a mesma conta da seção Mudanças de "Detalhes" (a lista que o clique abre).
         let neste_turno = crate::ui::mensagens::mudancas_do_chat(&conversa).0;
         assert_eq!(Some(crate::ui::mensagens::total_das_mudancas(&neste_turno)), montar(true, &[], &[], &[], &conversa, 200).mudancas);
         assert_eq!(rotulo_das_mudancas((2, 9, 3)), "+9 −3");
@@ -653,27 +679,41 @@ mod testes {
         assert_eq!(rotulo_dos_comandos(2, true), "2");
     }
 
-    /// Pedido de 24/11: as pílulas moram na linha de estado da caixa, que existe com o turno
-    /// vivo ou com alguma pílula (um comando no fundo ou as mudanças, com o turno já parado), e
-    /// as desenha sempre na mesma ordem.
+    /// Os comandos no fundo e os subagentes abrem a linha de estado da caixa; os passos e as mudanças
+    /// ficam na fileira dos controles e não mudam a altura dela, com o turno rodando ou não.
     #[test]
-    fn a_linha_de_estado_recebe_as_pilulas_do_chat() {
+    fn cada_pilula_no_lugar_dela() {
         let comandos = [("b1".to_string(), "npm run dev".to_string())];
         let conversa = [sua("agora"), agente("a", None, false), edicao("a.rs", 5, 2)];
         let tudo = montar(true, &comandos, &[], &[passo(EstadoDoPasso::Fazendo)], &conversa, 200);
-        assert_eq!(ordem(&tudo), ["comandos", "agentes", "passos", "mudancas"]);
-        // Sem pílula e sem turno, a linha não existe; com turno vivo ela existe vazia; parado, com
-        // pílula, existe só por causa dela.
-        let nada = Pilulas::default();
-        assert!(ordem(&nada).is_empty());
-        assert!(!linha_existe(false, &nada));
-        assert!(linha_existe(true, &nada));
+        assert_eq!(na_linha(&tudo), ["comandos", "agentes"]);
+        assert_eq!(na_fileira(&tudo, true), ["passos", "mudancas"]);
+        // Fora do painel largo, só a que mais diz.
+        assert_eq!(na_fileira(&tudo, false), ["passos"]);
+        // Um turno comum, que lê e edita, não abre a linha: a caixa fica do mesmo tamanho.
+        let comum = montar(true, &[], &[], &[passo(EstadoDoPasso::Fazendo)], &[sua("agora"), edicao("a.rs", 5, 2)], 200);
+        assert!(!linha_existe(&comum) && !linha_existe(&Pilulas::default()));
         let parado = montar(false, &comandos, &[], &[], &conversa, 200);
-        assert_eq!(ordem(&parado), ["comandos", "mudancas"]);
-        assert!(linha_existe(false, &parado));
-        // Com 3 ou mais pílulas, ou no painel estreito, só o ícone e o número.
-        assert!(!so_icone_e_numero(false, 2));
-        assert!(so_icone_e_numero(false, 3));
-        assert!(so_icone_e_numero(true, 1));
+        assert_eq!(na_linha(&parado), ["comandos"]);
+        assert!(linha_existe(&parado));
+        assert_eq!(na_fileira(&parado, false), ["mudancas"]);
+        assert!(na_fileira(&Pilulas::default(), true).is_empty());
+    }
+
+    /// Quanto cada pílula pede na fileira: a casca (33) e o texto dela, com 7 px por letra na conta.
+    #[test]
+    fn a_largura_de_cada_pilula_na_fileira() {
+        let texto = |t: &str| t.chars().count() as f32 * 7.;
+        let p = Pilulas { passos: Some((3, 7)), mudancas: Some((3, 120, 45)), ..Pilulas::default() };
+        // "3/7"; "+120" e "−45" com 6 no meio; "3 arquivos" e os 4 até o número.
+        assert_eq!(larguras_na_fileira(&p, true, texto), (Some(33. + 21.), Some(33. + 28. + 21. + 6.), Some(70. + 4.)));
+        // Fora do painel largo só vai a primeira, e sem os arquivos por extenso.
+        assert_eq!(larguras_na_fileira(&p, false, texto), (Some(33. + 21.), None, None));
+        let so_mudou = Pilulas { mudancas: Some((1, 5, 0)), ..Pilulas::default() };
+        assert_eq!(larguras_na_fileira(&so_mudou, false, texto), (None, Some(33. + 14.), None));
+        // Sem linha contada, a pílula é o número de arquivos.
+        let sem_linhas = Pilulas { mudancas: Some((2, 0, 0)), ..Pilulas::default() };
+        assert_eq!(larguras_na_fileira(&sem_linhas, false, texto), (None, Some(33. + 7.), None));
+        assert_eq!(larguras_na_fileira(&Pilulas::default(), true, texto), (None, None, None));
     }
 }

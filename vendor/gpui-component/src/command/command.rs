@@ -24,6 +24,8 @@ pub(crate) struct CommandOptions {
     pub(crate) bordered: bool,
     pub(crate) header: Option<Rc<CommandSlot>>,
     pub(crate) footer: Option<Rc<CommandSlot>>,
+    /// Vitral: a lista é o diálogo inteiro (a paleta): a busca vira o topo dele.
+    pub(crate) no_dialogo: bool,
 }
 
 impl Default for CommandOptions {
@@ -37,6 +39,7 @@ impl Default for CommandOptions {
             bordered: true,
             header: None,
             footer: None,
+            no_dialogo: false,
         }
     }
 }
@@ -212,6 +215,13 @@ impl Command {
     /// such as a [`crate::Dialog`].
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.options.bordered = bordered;
+        self
+    }
+
+    /// Vitral: a lista é o diálogo inteiro. A busca fica no topo, mais alta e em 15, com o fio de
+    /// lado a lado, e a lista ganha a margem que o diálogo teria.
+    pub fn no_dialogo(mut self, sim: bool) -> Self {
+        self.options.no_dialogo = sim;
         self
     }
 

@@ -147,7 +147,7 @@ impl Janela {
                 let chamadas: Vec<(usize, &'a Item)> = mostrados[i..fim].to_vec();
                 let chave = super::chave_da_faixa(TipoDaChave::TrilhaDoHistorico, &chamadas, &[chamadas.len() as u64]);
                 let fica = super::fica_montado(chamadas.iter().map(|(_, item)| *item));
-                blocos.push(Planejado::de_tipo(Bloco::Log, None, chave, move || self.trilha(contexto, &chamadas, false, cx)).fica_montado(fica));
+                blocos.push(Planejado::de_tipo(Bloco::Log, None, chave, move || self.trilha(contexto, &chamadas, false, false, cx)).fica_montado(fica));
                 i = fim;
                 continue;
             }

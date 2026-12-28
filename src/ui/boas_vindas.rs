@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::{h_flex, switch::Switch, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, switch::Switch, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -31,7 +31,8 @@ const MODOS: [(&str, &str, &str); 3] = [
     ("bypassPermissions", "Sem perguntar", "Faz tudo sem pedir."),
 ];
 
-/// O passo das IAs (na ordem de `PASSOS`).
+/// O passo da pasta e o das IAs (na ordem de `PASSOS`).
+const PASSO_DA_PASTA: usize = 1;
 const PASSO_DAS_IAS: usize = 2;
 
 /// Quantas pastas a tela sugere (as em que o Claude Code já tem mais conversas).
@@ -60,6 +61,13 @@ pub(super) struct BoasVindas {
     indo: Option<bool>,
     /// A busca das pastas sugeridas ainda não voltou.
     procurando: bool,
+}
+
+impl BoasVindas {
+    /// No passo da pasta, sem nenhuma escolhida.
+    fn falta_a_pasta(&self) -> bool {
+        self.passo == PASSO_DA_PASTA && self.pasta.is_none()
+    }
 }
 
 /// A pasta com o `~` no lugar da pasta do usuário, para caber e ler melhor.
@@ -204,9 +212,12 @@ impl Janela {
         };
         let passo = tela.passo.min(PASSOS.len() - 1);
         let ultimo = passo + 1 == PASSOS.len();
-        // Sem pasta escolhida não se passa do passo dela.
-        let pode_seguir = passo != 1 || tela.pasta.is_some();
-        let sem_pasta = passo == 1 && tela.pasta.is_none();
+        let sem_pasta = tela.falta_a_pasta();
+        // O Enter segue, como o Continuar: o foco fica na tela, e não na caixa de uma conversa que
+        // ela cobre. O diálogo da memória fica com o dele.
+        if !window.has_active_dialog(cx) && !self.foco.contains_focused(window, cx) {
+            window.focus(&self.foco, cx);
+        }
         // Os passos no alto: o de agora no cinza do cartão, os feitos com a bolinha verde. Dá para
         // voltar a qualquer um e ir ao seguinte (o da pasta só com a pasta escolhida).
         let pilulas = h_flex().ml_auto().gap(esp::E4).children(PASSOS.iter().enumerate().map(|(i, nome)| {
@@ -271,29 +282,26 @@ impl Janela {
             .items_center()
             .gap(esp::E8)
             .pt(m::PE_Y)
-            .px(m::PE_X)
-            .pb(m::PE_X)
+            .px(m::LADO)
+            .pb(m::PE_BAIXO)
             .when(passo > 0, |s| {
                 s.child(botao_do_pe(botao_fantasma("bv-voltar", None, tr!("Voltar"), TamanhoBotao::Controle, window, cx)).bg(Cores::cartao_elevado()).on_click(
                     cx.listener(move |this, _, _, cx| this.ir_ao_passo(passo.saturating_sub(1), cx)),
                 ))
             })
             .child(div().flex_1())
-            .when(sem_pasta && !tela.sugestoes.is_empty(), |s| s.child(div().text_size(r(12.)).text_color(Cores::apagado()).child(tr!("Escolha uma pasta"))))
-            .child(
-                botao_do_pe(botao_primario("bv-seguir", None, if ultimo { tr!("Começar") } else { tr!("Continuar") }, TamanhoBotao::Controle, window, cx))
-                    .when(!pode_seguir, |b| b.opacity(0.45))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !pode_seguir {
-                            return;
-                        }
-                        if ultimo {
-                            this.concluir_boas_vindas(cx);
-                        } else {
-                            this.ir_ao_passo(passo + 1, cx);
-                        }
-                    })),
-            );
+            // Sem pasta, o botão escolhe uma: apagado, ele deixava a tela sem o que fazer.
+            .child({
+                let rotulo = if sem_pasta {
+                    tr!("Escolher pasta…")
+                } else if ultimo {
+                    tr!("Começar")
+                } else {
+                    tr!("Continuar")
+                };
+                botao_do_pe(botao_primario("bv-seguir", None, rotulo, TamanhoBotao::Controle, window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.seguir_nas_boas_vindas(window, cx)))
+            });
         let cartao = v_flex()
             .id("bv-cartao")
             .w(r(m::LARGURA))
@@ -302,14 +310,14 @@ impl Janela {
             .rounded(raio::de(44.))
             .bg(Cores::preto())
             .overflow_hidden()
-            .child(h_flex().items_center().gap(esp::E12).pt(m::TOPO_Y).px(m::TOPO_X).child(logo).child(pilulas))
+            .child(h_flex().items_center().gap(esp::E12).pt(m::TOPO_Y).px(m::LADO).child(logo).child(pilulas))
             // A altura do palco anda de um passo para o outro (320 ms, o `.ini-palco` do protótipo).
             .child(
                 div()
                     .flex_1()
                     .min_h(r(340.))
                     .pt(m::PALCO_Y)
-                    .px(m::PALCO_X)
+                    .px(m::LADO)
                     .pb(esp::E8)
                     .overflow_hidden()
                     .child(super::movimento::altura_que_acompanha("bv-palco", super::movimento::PASSO, corpo.into_any_element())),
@@ -327,6 +335,13 @@ impl Janela {
             .shadow(vec![BoxShadow::new(px(0.), px(0.), Cores::destaque().opacity(0.24)).blur_radius(px(240.)).spread_radius(px(40.))]);
         div()
             .relative()
+            .track_focus(&self.foco)
+            .on_key_down(cx.listener(|this, tecla: &KeyDownEvent, window, cx| {
+                if tecla.keystroke.key == "enter" && !tecla.is_held && !window.has_active_dialog(cx) {
+                    this.seguir_nas_boas_vindas(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .size_full()
@@ -361,6 +376,21 @@ impl Janela {
                     )),
             )
             .into_any_element()
+    }
+
+    /// O botão do pé (e o Enter): o passo seguinte ou, no último, o app. Sem pasta escolhida não se
+    /// passa do passo dela, e ele abre o seletor.
+    fn seguir_nas_boas_vindas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tela) = &self.boas_vindas else {
+            return;
+        };
+        if tela.falta_a_pasta() {
+            return self.escolher_pasta_de_trabalho(window, cx);
+        }
+        match tela.passo + 1 {
+            fim if fim >= PASSOS.len() => self.concluir_boas_vindas(cx),
+            seguinte => self.ir_ao_passo(seguinte, cx),
+        }
     }
 
     /// Vai ao passo `i`, deslizando do lado para onde se vai.
@@ -419,7 +449,7 @@ impl Janela {
                     let texto = match versao_claude {
                         Some((a, b, c)) => tr!("Instalado · {versao}", versao = format!("{a}.{b}.{c}")).to_string(),
                         None if instalada => tr!("Instalado").to_string(),
-                        None => tr!("O principal: chats, planos e agentes").to_string(),
+                        None => tr!("O principal: conversas, planos e agentes").to_string(),
                     };
                     (instalada, texto)
                 }
@@ -467,7 +497,7 @@ impl Janela {
         });
         v_flex()
             .gap(crate::tema::inicio::PASSO_VAO)
-            .child(Self::cabeca_do_passo(false, tr!("Suas IAs"), tr!("Instale as que você quer usar. Dá para mudar depois em Configurações, Agentes.")))
+            .child(Self::cabeca_do_passo(false, tr!("Suas IAs"), tr!("Instale as que quiser usar. Dá para mudar em Configurações > Agentes.")))
             // Nove IAs desde 26/11/2026: a lista rola dentro do cartão.
             .child(div().id("bv-ias").max_h(r(320.)).overflow_y_scroll().child(v_flex().gap(esp::E4).children(linhas)))
     }
@@ -545,12 +575,12 @@ impl Janela {
         v_flex()
             .gap(crate::tema::inicio::PASSO_VAO)
             .child(linguas)
-            .child(Self::cabeca_do_passo(true, tr!("Bem-vindo ao Vitral"), tr!("Chats que trabalham direto nas suas pastas.")))
+            .child(Self::cabeca_do_passo(true, tr!("Boas-vindas ao Vitral"), tr!("Conversas que trabalham direto nas suas pastas.")))
             .child(
                 v_flex()
                     .gap(esp::E4)
-                    .child(Self::linha_de_apresentacao(0, Lucide::MessagesSquare, tr!("Uma lista de chats"), tr!("Cada chat numa pasta. Claude, Codex ou Gemini.")))
-                    .child(Self::linha_de_apresentacao(1, Lucide::Columns2, tr!("Vários lado a lado"), tr!("Abas e conversas lado a lado.")))
+                    .child(Self::linha_de_apresentacao(0, Lucide::MessagesSquare, tr!("Uma lista de conversas"), tr!("Cada uma numa pasta, com Claude, Codex ou Gemini.")))
+                    .child(Self::linha_de_apresentacao(1, Lucide::Columns2, tr!("Várias lado a lado"), tr!("Em painéis e abas.")))
                     .child(Self::linha_de_apresentacao(2, Lucide::ShieldCheck, tr!("Você decide o que roda"), tr!("Cada permissão aparece na tela.")))
                     .child(Self::linha_de_apresentacao(3, Lucide::Brain, tr!("O que se aprende fica"), tr!("O agente guarda o que vale lembrar."))),
             )
@@ -608,7 +638,7 @@ impl Janela {
                     .w_full()
                     .gap(esp::E4)
                     .child(Self::linha_de_apresentacao(0, Lucide::MessagesSquare, tr!("Todos com o mesmo contexto"), tr!("Decisões e armadilhas num lugar só.")))
-                    .child(Self::linha_de_apresentacao(1, Lucide::ShieldCheck, tr!("Só o que importa sobe"), tr!("O histórico do chat não vai."))),
+                    .child(Self::linha_de_apresentacao(1, Lucide::ShieldCheck, tr!("Só o que importa sobe"), tr!("O histórico da conversa não vai."))),
             )
             .child(acao)
     }
@@ -643,7 +673,7 @@ impl Janela {
                 .child(div().min_w_0().truncate().font_family(FONTE_MONO).text_size(r(13.)).font_weight(FontWeight::MEDIUM).text_color(Cores::texto()).child(com_til(&pasta)))
                 .child(div().flex_1())
                 .children(conversas.map(|n| {
-                    div().flex_none().whitespace_nowrap().text_size(r(12.)).text_color(Cores::apagado()).child(if n == 1 { tr!("1 chat") } else { tr!("{n} chats", n = n) })
+                    div().flex_none().whitespace_nowrap().text_size(r(12.)).text_color(Cores::apagado()).child(if n == 1 { tr!("1 conversa") } else { tr!("{n} conversas", n = n) })
                 }))
                 .when(marcada, |s| {
                     // O certo entra com o fade ao escolher a pasta.
@@ -681,7 +711,7 @@ impl Janela {
         v_flex()
             .gap(crate::tema::inicio::PASSO_VAO)
             .items_start()
-            .child(Self::cabeca_do_passo(false, tr!("Em qual pasta você trabalha?"), tr!("Os chats novos nascem nela.")))
+            .child(Self::cabeca_do_passo(false, tr!("Em qual pasta você trabalha?"), tr!("As novas conversas nascem nela.")))
             .when(procurando, |s| {
                 s.child(
                     h_flex()
@@ -692,8 +722,34 @@ impl Janela {
                         .child(tr!("Procurando suas pastas…")),
                 )
             })
-            .when(!lista_vazia, |s| s.child(lista.w_full()))
-            .child(Self::botao_da_tela("bv-outra-pasta", Lucide::FolderSearch, tr!("Outra pasta…"), window).on_click(cx.listener(|this, _, window, cx| this.escolher_pasta_de_trabalho(window, cx))))
+            .when(!lista_vazia, |s| {
+                s.child(lista.w_full()).child(
+                    Self::botao_da_tela("bv-outra-pasta", Lucide::FolderSearch, tr!("Outra pasta…"), window)
+                        .on_click(cx.listener(|this, _, window, cx| this.escolher_pasta_de_trabalho(window, cx))),
+                )
+            })
+            // Sem sugestão nenhuma: o lugar da pasta, tracejado, que também abre o seletor.
+            .when(lista_vazia && !procurando, |s| {
+                s.child(
+                    h_flex()
+                        .id("bv-pasta-vazia")
+                        .w_full()
+                        .h(r(46.))
+                        .px(esp::E12)
+                        .gap(crate::tema::inicio::PASTA_VAO)
+                        .rounded(raio::CARTAO)
+                        .border(px(1.5))
+                        .border_dashed()
+                        .border_color(Cores::borda())
+                        .text_size(r(13.))
+                        .text_color(Cores::tenue())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(Cores::hover()))
+                        .child(super::componentes::icone(Lucide::Folder, 16., window))
+                        .child(tr!("Nenhuma pasta escolhida"))
+                        .on_click(cx.listener(|this, _, window, cx| this.escolher_pasta_de_trabalho(window, cx))),
+                )
+            })
     }
 
     /// Passo 3: as preferências básicas (tudo muda depois, nas Configurações ou na caixa de cada
@@ -771,7 +827,7 @@ impl Janela {
                         mudar(|t, i| t.agente = i),
                     )
                     .into_any_element(),
-                    Some(tr!("Cada chat pode trocar.").to_string()),
+                    Some(tr!("Cada conversa pode trocar.").to_string()),
                 ))
             })
             // O modelo do Claude só para quem tem o Claude Code (quem só usa o Codex ou o Gemini não
@@ -808,9 +864,9 @@ impl Janela {
                     // Trazer as conversas e a sugestão são do Claude Code, e a revisão pede outro
                     // agente: sem eles, as chaves não aparecem (dono, 01/12/2026).
                     .when(com_claude, |s| s.child(Self::linha_de_chave(&janela, "bv-importar", tr!("Trazer as conversas que já existem"), tr!("Do Claude Code, nesta pasta."), importar, |t, v| t.importar = v)))
-                    .when(agentes.len() > 1, |s| s.child(Self::linha_de_chave(&janela, "bv-revisar", tr!("Revisão automática"), tr!("O outro agente confere o que mudou, só lendo."), tela.revisar, |t, v| t.revisar = v)))
+                    .when(agentes.len() > 1, |s| s.child(Self::linha_de_chave(&janela, "bv-revisar", tr!("Revisão automática"), tr!("Outra IA confere o que mudou, sem editar."), tela.revisar, |t, v| t.revisar = v)))
                     .when(com_claude, |s| s.child(Self::linha_de_chave(&janela, "bv-sugerir", tr!("Sugerir a próxima mensagem"), tr!("Aparece apagada na caixa; o Tab aceita."), tela.sugerir, |t, v| t.sugerir = v)))
-                    .child(Self::linha_de_chave(&janela, "bv-avisos", tr!("Avisar quando um chat precisa de você"), tr!("Um aviso no canto, dentro do app."), tela.avisos, |t, v| t.avisos = v)),
+                    .child(Self::linha_de_chave(&janela, "bv-avisos", tr!("Avisar quando uma conversa precisa de você"), tr!("Um aviso no canto, dentro do app."), tela.avisos, |t, v| t.avisos = v)),
             )
     }
 }
@@ -840,7 +896,7 @@ impl Janela {
                     .child(div().text_size(r(13.)).font_weight(FontWeight::SEMIBOLD).text_color(Cores::texto()).child(titulo))
                     .child(div().text_size(r(12.5)).text_color(Cores::tenue()).child(frase)),
             )
-            .child(Switch::new(id).checked(ligado).on_click(move |novo, _, cx| {
+            .child(Switch::new(id).checked(ligado).color(Cores::ligado()).on_click(move |novo, _, cx| {
                 let novo = *novo;
                 let _ = janela.update(cx, |this, cx| {
                     if let Some(tela) = &mut this.boas_vindas {

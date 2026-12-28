@@ -132,7 +132,7 @@ pub fn aviso_da_anterior(pasta: &Path) -> Option<QuedaAnterior> {
     std::fs::remove_file(marca(&arquivo)).ok()?;
     let aviso = if derrubou {
         format!(
-            "O Vitral fechou por um erro interno. Os chats que ele cortou continuam sozinhos, e o que os agentes abriram ficou aberto. O registro ficou em {}.",
+            "O Vitral fechou por um erro interno. As conversas que ele cortou continuam sozinhas, e o que os agentes abriram ficou aberto. O registro ficou em {}.",
             arquivo.display()
         )
     } else {
@@ -158,7 +158,7 @@ mod testes {
         // A da janela, sim: os turnos que rodavam nela continuam.
         std::fs::write(marca(&pasta.join("queda.log")), conteudo_da_marca(&["c1".into(), "c2".into()])).unwrap();
         let queda = aviso_da_anterior(&pasta).unwrap();
-        assert!(queda.derrubou && queda.aviso.contains("continuam sozinhos"), "{}", queda.aviso);
+        assert!(queda.derrubou && queda.aviso.contains("continuam sozinhas"), "{}", queda.aviso);
         assert_eq!(queda.rodavam, ["c1", "c2"]);
         let _ = std::fs::remove_dir_all(&pasta);
     }

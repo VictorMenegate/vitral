@@ -357,7 +357,7 @@ fn menu_da_imagem(menu: PopupMenu, caminho: PathBuf) -> PopupMenu {
     menu.item(PopupMenuItem::new(tr!("Copiar imagem")).icon(Lucide::Copy).on_click(move |_, window, cx| copiar_imagem(&copiar, window, cx)))
         .item(PopupMenuItem::new(tr!("Copiar o caminho")).icon(Lucide::Link).on_click(move |_, window, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(texto.display().to_string()));
-            window.push_notification(aviso(Tom::Pronto, tr!("Caminho copiado.")), cx);
+            window.push_notification(aviso(Tom::Pronto, tr!("Caminho copiado")), cx);
         }))
         .separator()
         .item(PopupMenuItem::new(tr!("Abrir no aplicativo")).icon(Lucide::ExternalLink).external().on_click(move |_, _, cx| crate::sistema::abrir_fora(&fora, cx)))
@@ -387,7 +387,7 @@ pub(super) fn copiar_imagem(caminho: &Path, window: &mut Window, cx: &mut App) {
         }
         _ => false,
     };
-    let (tom, texto) = if copiou { (Tom::Pronto, tr!("Imagem copiada")) } else { (Tom::Erro, tr!("Não deu para copiar a imagem")) };
+    let (tom, texto) = if copiou { (Tom::Pronto, tr!("Imagem copiada")) } else { (Tom::Erro, tr!("Não copiou a imagem. Use “Mostrar na pasta”")) };
     window.push_notification(aviso(tom, texto).chave("imagem-copiar"), cx);
 }
 

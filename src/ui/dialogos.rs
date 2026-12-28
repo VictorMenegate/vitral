@@ -41,6 +41,18 @@ pub(super) fn moldura(dialogo: Dialog, largura: f32, window: &Window) -> Dialog 
         .close_button(false)
 }
 
+/// O diálogo que é só uma lista com busca (a paleta, os arquivos, a pasta da conversa nova, as suas
+/// mensagens): sem título nem ×, o campo no topo diz o que se escolhe, e a lista vem embaixo, de
+/// lado a lado (28/12/2026: o título, a busca e a lista ficavam em três margens diferentes).
+pub(super) fn dialogo_de_lista(dialogo: Dialog, lista: &Entity<ListaDeEscolha>, largura: f32, window: &Window) -> Dialog {
+    moldura(dialogo, largura, window)
+        .p(px(0.))
+        .overflow_hidden()
+        .child(lista.clone())
+        // O Enter é da lista: ele escolhe, e quem escolheu fecha o diálogo.
+        .on_ok(|_, _, _| false)
+}
+
 /// Versão estreita: o diálogo não coube na largura da classe (zoom alto ou janela pequena). Os
 /// controles das linhas descem para baixo do texto.
 pub(super) fn estreito(window: &Window, largura: f32) -> bool {
@@ -105,7 +117,7 @@ fn grupos_da_paleta(pastas: &[PastaNaPaleta], copias: &[crate::git::Copia], busc
     let termo = busca.trim().to_lowercase();
     let sem_pasta = "sem pasta avulso só conversar".contains(&termo).then(|| ItemDeEscolha {
         simbolo: Some(Simbolo::icone(Lucide::MessageCircle)),
-        descricao: Some(tr!("Só conversar: o chat ganha uma pasta vazia só dele")),
+        descricao: Some(tr!("Só conversar: a conversa ganha uma pasta vazia só dela")),
         ..ItemDeEscolha::new(SEM_PASTA, tr!("Sem pasta"))
     });
     let outra = "outra pasta abrir escolher".contains(&termo).then(|| ItemDeEscolha {
@@ -223,7 +235,7 @@ impl Janela {
         .detach();
     }
 
-    /// "Novo chat em outra pasta…": as pastas que já têm chat, "Outra pasta…" e "Sem pasta". Nada
+    /// "Conversa em outra pasta…": as pastas que já têm chat, "Outra pasta…" e "Sem pasta". Nada
     /// de projeto por baixo: o chat nasce direto na pasta escolhida.
     pub(super) fn dialogo_nova_conversa(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
@@ -246,7 +258,7 @@ impl Janela {
         let copias: Rc<RefCell<Vec<crate::git::Copia>>> = Rc::default();
         let janela = cx.entity().downgrade();
         let lista = cx.new(|cx| {
-            let mut lista = ListaDeEscolha::new(&tr!("Buscar pasta ou ramo…"), window, cx);
+            let mut lista = ListaDeEscolha::new(&tr!("Nova conversa em qual pasta?"), window, cx);
             lista.em_dialogo();
             lista.definir(grupos_da_paleta(&pastas, &[], ""), realce.clone(), cx);
             let (filtro, lidas) = (pastas.clone(), copias.clone());
@@ -290,10 +302,7 @@ impl Janela {
         let vista = lista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
             let fechou = janela.clone();
-            moldura(dialogo, largura::M, window)
-                .title(topo(cabecalho(tr!("Novo chat"), Some(tr!("Em qual pasta?").to_string()))))
-                .child(vista.clone())
-                .on_ok(|_, _, _| false)
+            dialogo_de_lista(dialogo, &vista, largura::M, window)
                 // Fechado sem escolher (Esc, clique fora), "Nova conversa ao lado" não vale mais.
                 .on_close(move |_, _, cx| {
                     let _ = fechou.update(cx, |this, _| this.nova_ao_lado = false);
@@ -308,7 +317,7 @@ impl Janela {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(tr!("Abrir o chat nesta pasta")),
+            prompt: Some(tr!("Abrir a conversa nesta pasta")),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(caminhos))) = escolha.await else {
@@ -517,7 +526,7 @@ impl Janela {
         };
         let arquivos: Rc<RefCell<Option<Rc<Vec<String>>>>> = Rc::default();
         let lista = cx.new(|cx| {
-            let mut lista = ListaDeEscolha::new(&tr!("Buscar arquivo…"), window, cx);
+            let mut lista = ListaDeEscolha::new(&tr!("Mencionar qual arquivo?"), window, cx);
             lista.em_dialogo();
             lista.definir(seletor_arquivos::grupos_de_arquivos(None, ""), None, cx);
             let lidos = arquivos.clone();
@@ -543,10 +552,7 @@ impl Janela {
         }));
         let vista = lista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
-            moldura(dialogo, largura::M, window)
-                .title(topo(cabecalho(tr!("Mencionar arquivo"), None)))
-                .child(vista.clone())
-                .on_ok(|_, _, _| false)
+            dialogo_de_lista(dialogo, &vista, largura::M, window)
         });
         lista.update(cx, |l, cx| l.abrir(window, cx));
     }
@@ -666,7 +672,7 @@ impl Janela {
         };
         let grupos = grupos_de_conversas(motor.read(cx), &chat);
         let lista = cx.new(|cx| {
-            let mut lista = ListaDeEscolha::new(&tr!("Buscar conversa…"), window, cx);
+            let mut lista = ListaDeEscolha::new(&tr!("Anexar qual conversa?"), window, cx);
             lista.em_dialogo();
             lista.definir(grupos, None, cx);
             lista
@@ -686,10 +692,7 @@ impl Janela {
         }));
         let vista = lista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
-            moldura(dialogo, largura::M, window)
-                .title(topo(cabecalho(tr!("Conversa como contexto"), Some(tr!("A escolhida vai anexada à próxima mensagem.").to_string()))))
-                .child(vista.clone())
-                .on_ok(|_, _, _| false)
+            dialogo_de_lista(dialogo, &vista, largura::M, window)
         });
         lista.update(cx, |l, cx| l.abrir(window, cx));
     }
@@ -828,9 +831,10 @@ impl Janela {
         let Some(motor) = self.motor.clone() else {
             return;
         };
-        if motor.update(cx, |m, cx| m.arquivar_chat(&chat, cx)) {
+        // A conversa nova com algo escrito ou um print colado não é vazia: arquiva com o que tem.
+        if motor.update(cx, |m, cx| m.arquivar_chat(&chat, self.tem_rascunho(&chat, cx), cx)) {
             self.largar_chats(std::slice::from_ref(&chat), true, window, cx);
-            window.push_notification(aviso(Tom::Info, tr!("Chat vazio apagado")), cx);
+            window.push_notification(aviso(Tom::Info, tr!("Conversa vazia apagada")), cx);
             return;
         }
         super::lateral::avisar_arquivadas(motor, vec![chat], tr!("Conversa arquivada").to_string(), window, cx);
@@ -870,6 +874,10 @@ impl Janela {
     /// Ctrl+Alt+A: arquiva o chat do painel ativo, como o "Arquivar" do menu do chat (com o aviso e
     /// o Desfazer; o chat vazio sai em vez de arquivar). A conversa de um subagente é só para ler.
     pub(super) fn arquivar_chat_ativo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Com Ideias, Bots ou o navegador na frente, a conversa não está à vista.
+        if self.tela_na_frente() {
+            return;
+        }
         let Some(chat) = self.paineis.get(self.ativo).and_then(|p| p.chat.clone()) else {
             return;
         };

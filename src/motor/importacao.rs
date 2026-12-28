@@ -55,7 +55,7 @@ fn marca_da_vigia(anterior: u64, inicio: u64, incompleta: bool) -> u64 {
 enum Pedido {
     /// A primeira abertura do Vitral: traz tudo e avisa na janela.
     PrimeiraAbertura,
-    /// O "Importar do Claude Code…" do menu: olha tudo de novo e sempre responde.
+    /// O "Importar conversa…" do menu: olha tudo de novo e sempre responde.
     Menu,
     /// A vigia (a cada abertura e de tempos em tempos): só o que mudou, e calada sem novidade.
     Vigia,
@@ -77,7 +77,7 @@ impl Motor {
         } else if !registro.pendente && registro.ultima_vez == 0 {
             // Quem já usava o Vitral antes de existir a importação não tem registro. A vigia
             // começa de agora: sem esta marca, a primeira passada dela traria o histórico inteiro
-            // do Claude Code sem ninguém pedir. O histórico vem pelo "Importar do Claude Code…".
+            // do Claude Code sem ninguém pedir. O histórico vem pelo "Importar conversa…".
             registro.ultima_vez = agora();
             registro.gravar(&mut self.resto_estado);
             self.salvar();

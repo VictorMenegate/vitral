@@ -161,7 +161,7 @@ impl Render for VistaDaBarra {
     }
 }
 
-/// O painel da direita (Este chat, Arquivos, o arquivo aberto) como vista própria, em cache, pelo
+/// O painel da direita (Detalhes, Arquivos, o arquivo aberto) como vista própria, em cache, pelo
 /// mesmo motivo do cartão. O fade de quando ele abre ou troca mora aqui dentro: uma vista em cache
 /// é reaproveitada com a opacidade do quadro em que se pintou (`Janela::direita_em_vista`).
 pub struct VistaDaDireita {

@@ -1,4 +1,4 @@
-//! "Nesta conversa", no Este chat: o sumário da conversa, com uma linha por mensagem sua (a hora e
+//! "Sumário", nos Detalhes: o sumário da conversa, com uma linha por mensagem sua (a hora e
 //! o começo do texto) e, embaixo, o que o turno fez ("3 editados · 12 comandos", a conta de
 //! `falas.rs`). O clique rola a conversa até a mensagem, trazendo antes as anteriores se ela está
 //! fora das que o painel desenha, e a realça por um instante. A mensagem que está sendo lida
@@ -137,7 +137,7 @@ pub(super) struct Sumario {
     /// A mensagem marcada no último desenho (o chat e o item): a rolagem só avisa a janela quando
     /// ela muda.
     a_vista: Option<(String, usize)>,
-    /// O sumário foi desenhado no último desenho da Janela (o Este chat está à vista): sem isso a
+    /// O sumário foi desenhado no último desenho da Janela (os Detalhes estão à vista): sem isso a
     /// rolagem não tem marca nenhuma a mudar.
     pub(super) desenhado: bool,
     /// A mensagem para a qual o clique levou, realçada até a hora guardada.
@@ -175,7 +175,7 @@ impl Janela {
     }
 
     /// A conversa de um painel rolou: se a mensagem lida passou a ser outra, a janela redesenha
-    /// (o sumário muda a marca). Só com o Este chat do mesmo chat, e só com o sumário na tela: com
+    /// (o sumário muda a marca). Só com os Detalhes do mesmo chat, e só com o sumário na tela: com
     /// a direita fechada a marca guardada nunca era atualizada, e cada passo da roda no painel
     /// ativo redesenhava a janela inteira (visto em 23/11/2026).
     pub(super) fn acompanhar_sumario(&mut self, painel_id: u64, cx: &mut Context<Self>) {
@@ -196,7 +196,7 @@ impl Janela {
     /// Alt+↑ e Alt+↓: pula para a sua mensagem anterior ou seguinte do painel ativo, como o clique
     /// no sumário (rola até ela e a realça). Depois da última, o Alt+↓ vai ao fim da conversa.
     pub(super) fn pular_mensagem(&mut self, passo: i32, cx: &mut Context<Self>) {
-        let Some(painel_id) = self.paineis.get(self.ativo).map(|p| p.id) else { return };
+        let Some(painel_id) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()).map(|p| p.id) else { return };
         let Some(chat_id) = self.paineis[self.ativo].chat.clone() else { return };
         let Some(motor) = self.motor.clone() else { return };
         let (suas, base) = {
@@ -223,7 +223,7 @@ impl Janela {
 
     /// PgUp e PgDn: rola a conversa do painel ativo uma página.
     pub(super) fn rolar_pagina(&mut self, direcao: i32, cx: &mut Context<Self>) {
-        let Some(p) = self.paineis.get(self.ativo) else { return };
+        let Some(p) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()) else { return };
         let altura = p.rolagem.bounds().size.height;
         let novo = offset_da_pagina(p.rolagem.offset().y, altura, p.rolagem.max_offset().y, direcao);
         p.rolagem.set_offset(point(px(0.), novo));
@@ -285,7 +285,7 @@ impl Janela {
         )
     }
 
-    /// A seção "Nesta conversa" do Este chat. Nada com menos de duas mensagens suas: não há para
+    /// A seção "Sumário" dos Detalhes. Nada com menos de duas mensagens suas: não há para
     /// onde ir.
     pub(super) fn secao_do_sumario(&mut self, chat: &Chat, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let linhas = match &self.sumario.linhas {
@@ -389,7 +389,7 @@ impl Janela {
                 .child(tr!("Nenhuma mensagem com “{termo}”", termo = self.busca_sumario.read(cx).value().trim()))
         });
         // A lista rola por dentro e a rolagem fica nela: no GPUI a roda vai a todo rolável embaixo
-        // do ponteiro, e o painel do Este chat rolava junto com ela (dono, 26/11/2026: "melhora a
+        // do ponteiro, e o painel dos Detalhes rolava junto com ela (dono, 26/11/2026: "melhora a
         // rolagem disso").
         let lista = div()
             .id("lista-do-sumario-contida")
@@ -420,7 +420,7 @@ impl Janela {
             }))
             .child(super::componentes::campo_de_busca_pequeno("busca-do-sumario", &self.busca_sumario, window, cx));
         Some(super::este_chat::grupo_da_direita(
-            tr!("Nesta conversa"),
+            tr!("Sumário"),
             Some(contagem),
             None,
             vec![busca.into_any_element(), lista.into_any_element()],

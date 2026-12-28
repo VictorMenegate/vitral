@@ -136,13 +136,13 @@ pub fn aprovacao_de(permissao: &str) -> &'static str {
     }
 }
 
-/// O que cada modo de permissão quer dizer num chat do Codex (para a dica do seletor).
+/// O que cada modo de permissão quer dizer num chat do Codex (a dica do seletor, que a traduz).
 pub fn dica_da_permissao(permissao: &str) -> &'static str {
     match permissao {
         "plan" => "O Codex só lê, e pede permissão quando precisa escrever ou usar a rede.",
         "bypassPermissions" => "O Codex roda sem sandbox, com acesso ao computador todo e à rede.",
-        "auto" => "O Codex trabalha na pasta do chat, sem rede, e só pede permissão para sair dela.",
-        "acceptEdits" => "O Codex edita a pasta do chat sem perguntar e pede permissão antes de cada comando que não só lê.",
+        "auto" => "O Codex trabalha na pasta da conversa, sem rede, e só pede permissão para sair dela.",
+        "acceptEdits" => "O Codex edita a pasta da conversa sem perguntar e pede permissão antes de cada comando que não só lê.",
         _ => "O Codex pede permissão antes de cada edição e de cada comando que não só lê.",
     }
 }
@@ -433,6 +433,13 @@ pub fn nome_do_modelo(slug: &str) -> String {
     modelos().into_iter().find(|m| m.slug == slug).map_or_else(|| slug.to_string(), |m| m.nome)
 }
 
+/// O nome de um modelo do Codex no chip da caixa, ao lado da marca: sem o "GPT-" que todos têm
+/// ("GPT-6.1-Sol" é "6.1 Sol").
+pub fn nome_no_chip(nome: &str) -> String {
+    let curto = nome.strip_prefix("GPT-").or_else(|| nome.strip_prefix("gpt-")).unwrap_or(nome);
+    curto.replace('-', " ")
+}
+
 /// O esforço que este modelo do Codex usa no automático ("low"), pelo catálogo.
 pub fn esforco_padrao(slug: &str) -> Option<String> {
     modelos().into_iter().find(|m| m.slug == slug).map(|m| m.esforco).filter(|e| !e.is_empty())
@@ -499,6 +506,13 @@ fn modelos_de(catalogo: &Value) -> Vec<ModeloDoCodex> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_chip_tira_o_prefixo_comum() {
+        assert_eq!(nome_no_chip("GPT-6.1-Sol"), "6.1 Sol");
+        assert_eq!(nome_no_chip("gpt-6.1-codex"), "6.1 codex");
+        assert_eq!(nome_no_chip("Codex"), "Codex");
+    }
 
     fn opcoes(retomar: bool, permissao: &str) -> Opcoes {
         Opcoes {

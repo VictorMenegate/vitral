@@ -130,13 +130,13 @@ impl Janela {
         Some(std::rc::Rc::new(marcas))
     }
 
-    /// O ramo da pasta do chat, para o grupo Pasta do Este chat (relê o git quando precisa).
+    /// O ramo da pasta do chat, para o grupo Pasta dos Detalhes (relê o git quando precisa).
     pub(super) fn ramo_da_pasta(&mut self, pasta: &Path, cx: &Context<Self>) -> Option<RamoDaPasta> {
         self.reler_git_se_preciso(pasta, cx);
         self.git_da_pasta.retrato.as_ref()?.ramo.clone()
     }
 
-    /// O grupo "Na pasta" do Este chat (o que o git vê desde o último commit, de qualquer chat ou
+    /// O grupo "Na pasta" dos Detalhes (o que o git vê desde o último commit, de qualquer chat ou
     /// seu; o clique mostra o diff): nada fora de um repositório git.
     pub(super) fn secao_git(&mut self, chat: &Chat, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         self.reler_git_se_preciso(&chat.cwd, cx);
@@ -193,7 +193,7 @@ impl Janela {
                 texto: tr!("O arquivo volta a como está no último commit."),
                 detalhes: vec![(
                     Lucide::TriangleAlert.into(),
-                    tr!("Tudo o que mudou nele desde então sai, de qualquer chat ou seu"),
+                    tr!("Tudo o que mudou nele desde então sai, de qualquer conversa ou seu"),
                     true,
                 )],
                 ok: tr!("Desfazer"),

@@ -78,9 +78,6 @@ impl RenderOnce for BotaoCopiar {
     }
 }
 
-/// Escudo cheio do modo Manual (o check vazado por máscara).
-const ESCUDO_CHEIO: &[u8] = include_bytes!("../../../assets/escudo-cheio.svg");
-
 /// O quadrado cheio do Parar: um desenho, como os ícones, e não um canto da escala.
 const QUADRADO_PARAR: &[u8] =
     br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" rx="2.6"/></svg>"#;
@@ -93,7 +90,7 @@ pub fn icone_do_modo(valor: &str) -> (Icon, Hsla) {
         // Cada modo com a sua cor (Linear, 25/11/2026: "melhora esse menu"; antes os comuns eram
         // neutros): o Manual neutro, editar em verde, planejar em azul, automático em violeta e o
         // "Sem perguntar" em âmbar.
-        "manual" => (Icon::empty().data(ESCUDO_CHEIO), Cores::tenue()),
+        "manual" => (Lucide::ShieldCheck.into(), Cores::tenue()),
         "plan" => (Lucide::Map.into(), Cores::destaque_texto()),
         "acceptEdits" => (Lucide::FilePen.into(), Cores::verde()),
         "auto" => (Lucide::WandSparkles.into(), Cores::violeta()),
@@ -101,8 +98,9 @@ pub fn icone_do_modo(valor: &str) -> (Icon, Hsla) {
     }
 }
 
-/// Altura do chip: Pequeno 24 (rótulo 12), Médio 28, Grande 32, e o da caixa de mensagem, 26
-/// com 5 dos lados e o símbolo de 16 (protótipo Linear, 25/11/2026).
+/// Altura do chip: Pequeno 24 (rótulo 12), Médio 28, Grande 32, o da caixa de mensagem, 26 com 5
+/// dos lados e o símbolo de 16 (protótipo Linear, 25/11/2026), e o que fica ao lado de um campo de
+/// escrever, 30.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TamanhoChip {
     Pequeno,
@@ -110,6 +108,7 @@ pub enum TamanhoChip {
     #[default]
     Grande,
     Caixa,
+    Campo,
 }
 
 impl TamanhoChip {
@@ -118,6 +117,7 @@ impl TamanhoChip {
             TamanhoChip::Pequeno => 24.,
             TamanhoChip::Caixa => 26.,
             TamanhoChip::Medio => 28.,
+            TamanhoChip::Campo => 30.,
             TamanhoChip::Grande => 32.,
         }
     }
@@ -137,8 +137,10 @@ pub struct Chip {
     aberto: bool,
     alternavel: Option<bool>,
     so_icone: bool,
+    quadrado: bool,
     alerta: Option<Hsla>,
     arco_iris: bool,
+    cheio: bool,
     letra: Option<f32>,
     dica: Option<SharedString>,
     dica_acao: Option<(SharedString, Box<dyn Action>, Option<&'static str>)>,
@@ -160,8 +162,10 @@ impl Chip {
             aberto: false,
             alternavel: None,
             so_icone: false,
+            quadrado: false,
             alerta: None,
             arco_iris: false,
+            cheio: false,
             letra: None,
             dica: None,
             dica_acao: None,
@@ -204,7 +208,8 @@ impl Chip {
         self
     }
 
-    /// Alternável (dias da rotina): marcado em `selecao()` com borda de destaque.
+    /// Liga e desliga (os dias de um fluxo, o foco da revisão): ligado no azul do escolhido, os
+    /// outros no preto.
     pub fn alternavel(mut self, marcado: bool) -> Self {
         self.alternavel = Some(marcado);
         self
@@ -213,6 +218,12 @@ impl Chip {
     /// Só o símbolo (painel estreito); a dica passa a ser obrigatória.
     pub fn so_icone(mut self, sim: bool) -> Self {
         self.so_icone = sim;
+        self
+    }
+
+    /// Tão largo quanto alto, com o rótulo de uma letra no meio (os dias da semana).
+    pub fn quadrado(mut self) -> Self {
+        self.quadrado = true;
         self
     }
 
@@ -244,6 +255,13 @@ impl Chip {
         self
     }
 
+    /// O nome ocupa o que sobra: fica à esquerda, com a seta na outra ponta, como num campo de
+    /// escolha. Sem isto, num chip mais largo que o texto, o conjunto ficava centrado.
+    pub fn cheio(mut self) -> Self {
+        self.cheio = true;
+        self
+    }
+
     /// Outro tamanho para o rótulo (o das linhas das Configurações, por exemplo).
     pub fn letra(mut self, px: f32) -> Self {
         self.letra = Some(px);
@@ -272,15 +290,18 @@ impl Chip {
             .or(self.cor_rotulo)
             .unwrap_or(if marcado {
                 Cores::forte()
+            } else if self.alternavel.is_some() {
+                Cores::texto_da_fala()
             } else if self.mudado {
                 Cores::texto()
             } else {
                 Cores::tenue()
             });
+        // O ligado continua azul com o ponteiro em cima: o cinza do ponteiro o desligava à vista.
         let variante = ButtonCustomVariant::new(cx)
             .foreground(cor_texto)
-            .hover(self.alerta.map_or_else(Cores::hover, |c| c.opacity(0.18)))
-            .active(self.alerta.map_or_else(Cores::pressionado, |c| c.opacity(0.24)));
+            .hover(self.alerta.map_or_else(if marcado { Cores::selecao_a_vista } else { Cores::hover }, |c| c.opacity(0.18)))
+            .active(self.alerta.map_or_else(if marcado { Cores::selecao_a_vista } else { Cores::pressionado }, |c| c.opacity(0.24)));
         let seta = self.seta && !self.so_icone;
         let mut botao = Button::new(self.id)
             .custom(variante)
@@ -288,7 +309,7 @@ impl Chip {
             .rounded(raio::de(altura))
             .border_1()
             .border_color(transparent_black())
-            .map(|b| match (self.so_icone, da_caixa) {
+            .map(|b| match (self.so_icone || self.quadrado, da_caixa) {
                 (true, _) => b.w(r(altura)).px_0(),
                 // A marca e o nome mais juntos (dono, 26/11/2026: "diminui o espaço entre o logo e
                 // o Opus"; eram os 6 do protótipo).
@@ -308,6 +329,7 @@ impl Chip {
                 b.child(
                     div()
                         .min_w_0()
+                        .when(self.cheio, |s| s.flex_grow_1().text_left())
                         .truncate()
                         .text_size(r(self.letra.unwrap_or(if pequeno { 12. } else { 13. })))
                         .line_height(r(18.))
@@ -333,13 +355,7 @@ impl Chip {
             })
             .when(self.aberto, |b| b.selected(true).border_color(Cores::borda()))
             .when_some(self.alerta, |b, c| b.bg(Cores::tinta(c)).border_color(Cores::tinta_borda(c)))
-            .when_some(self.alternavel, |b, marcado| {
-                if marcado {
-                    b.bg(Cores::selecao()).border_color(Cores::destaque_borda())
-                } else {
-                    b.border_color(Cores::linha())
-                }
-            });
+            .when_some(self.alternavel, |b, marcado| b.toggled(marcado).bg(if marcado { Cores::selecao() } else { Cores::preto() }));
         if let Some((dica, acao, contexto)) = self.dica_acao {
             botao = botao.tooltip_with_action(dica, acao.as_ref(), contexto);
         } else if let Some(dica) = self.dica {
@@ -517,7 +533,8 @@ pub fn botao_perigo(
     montar(botao, icone, Some(rotulo.into()), t, false, window)
 }
 
-/// Botão principal com texto (`button.primary` do tema, #2f6fe8: branco a 4,6:1).
+/// Botão principal com texto (`button.primary` do tema): o azul-marinho do escolhido com a letra
+/// branca, igual em toda parte (`Variante::primario`).
 pub fn botao_primario(
     id: impl Into<ElementId>,
     icone: Option<Icon>,
@@ -529,27 +546,9 @@ pub fn botao_primario(
     montar(Button::new(id).primary(), icone, Some(rotulo.into()), t, false, window)
 }
 
-/// Claro: o "Permitir" do pedido de permissão (base AI Tool Approval). Fundo claro e texto
-/// escuro, para o azul chapado não disputar com a moldura do pedido.
-pub fn botao_claro(
-    id: impl Into<ElementId>,
-    icone: Option<Icon>,
-    rotulo: impl Into<SharedString>,
-    t: TamanhoBotao,
-    window: &Window,
-    cx: &App,
-) -> Button {
-    let variante = ButtonCustomVariant::new(cx)
-        .color(Cores::claro())
-        .foreground(Cores::sobre_cor())
-        .hover(Cores::forte())
-        .active(Cores::texto());
-    montar(Button::new(id).custom(variante), icone, Some(rotulo.into()), t, false, window)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VarianteRedonda {
-    /// Destaque com ícone branco (nova conversa).
+    /// O botão principal só com o ícone (nova conversa, enviar, parar).
     Primario,
     /// Claro com ícone escuro (enviar, parar).
     Claro,
@@ -632,7 +631,7 @@ impl BotaoRedondo {
         self
     }
 
-    /// A cor do anel do `pulso` (o sino pulsa em âmbar, ou vermelho com erro); o padrão é o claro.
+    /// A cor do anel do `pulso` (o sino pulsa em azul-claro, ou vermelho com erro); o padrão é o claro.
     pub fn pulso_cor(mut self, cor: Hsla) -> Self {
         self.pulso_cor = Some(cor);
         self
@@ -685,12 +684,7 @@ impl RenderOnce for BotaoRedondo {
         let (fundo, hover, ativo, cor) = match self.variante {
             // No Linear (25/11/2026), o azul-marinho do escolhido com o ícone branco; o ponteiro
             // clareia 6% (o novo chat, o enviar e o parar do protótipo).
-            VarianteRedonda::Primario => (
-                Cores::selecao(),
-                Cores::selecao().blend(Cores::forte().opacity(0.06)),
-                Cores::selecao().blend(Cores::forte().opacity(0.10)),
-                Cores::forte(),
-            ),
+            VarianteRedonda::Primario => Cores::primario().into(),
             VarianteRedonda::Claro => (Cores::claro(), Cores::forte(), Cores::texto(), Cores::sobre_cor()),
             VarianteRedonda::Neutro => (Cores::hover(), Cores::pressionado(), Cores::borda_forte(), Cores::texto()),
             VarianteRedonda::Plano => (transparent_black(), Cores::hover(), Cores::pressionado(), Cores::tenue()),
@@ -807,7 +801,13 @@ impl RenderOnce for BotaoRedondo {
                     },
                 )
             })
-            .when_some(self.selo, |s, selo| s.child(div().absolute().top(r(-2.)).right(r(-2.)).child(selo)))
+            // O número fica mais fora do botão do que dentro: a dois do canto, ele cobria o desenho
+            // do sino. O ponto é pequeno e vai no ombro do sino: no lugar do número, ficava solto no
+            // canto da janela, longe do ícone (dezembro de 2026).
+            .when_some(self.selo, |s, selo| {
+                let (alto, lado) = if selo.e_ponto() { (r(4.), r(4.)) } else { (r(-4.), r(-6.)) };
+                s.child(div().absolute().top(alto).right(lado).child(selo))
+            })
     }
 }
 
@@ -1411,7 +1411,51 @@ fn campo_de_busca_com(
         .children(teclas)
 }
 
-/// Busca plana de 44, sem fundo, com uma linha embaixo (dentro de lista de escolha).
+/// O desenho de um interruptor de 22 x 12, para uma pílula da barra de baixo: quem recebe o clique é
+/// a pílula inteira. A bolinha desliza e o trilho muda de cor juntos.
+pub fn mini_interruptor(id: &'static str, ligado: bool) -> impl IntoElement {
+    movimento::com_estado(move |window, cx| {
+        let t = movimento::valor(id, if ligado { 1f32 } else { 0. }, movimento::COR, Curva::Mover, window, cx);
+        let (apagado, aceso) = (Cores::pressionado(), Cores::ligado());
+        div()
+            .relative()
+            .flex_none()
+            .w(r(22.))
+            .h(r(12.))
+            .rounded(raio::de(12.))
+            .bg(if t > 0.5 { aceso } else { apagado })
+            .child(div().absolute().top(esp::E2).left(r(2. + 10. * t)).size(r(8.)).rounded(raio::de(8.)).bg(if ligado { Cores::forte() } else { Cores::tenue() }))
+            .into_any_element()
+    })
+}
+
+/// Busca de 32 no preto com `fim` na ponta (o contador da busca na conversa), sem o × de limpar: quem
+/// a usa já tem o de fechar ao lado.
+pub fn campo_de_busca_com_fim(id: impl Into<ElementId>, estado: &Entity<InputState>, fim: Option<AnyElement>, window: &Window) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(esp::E8)
+        .h(r(32.))
+        .pl(linear::BUSCA_ESQUERDA)
+        .pr(linear::BUSCA_DIREITA)
+        .rounded(raio::de(32.))
+        .bg(Cores::preto())
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(estado)
+                    .appearance(false)
+                    .px_0()
+                    .gap(esp::E6)
+                    .prefix(div().text_color(Cores::tenue()).child(Icon::new(Lucide::Search).with_size(tam(window, 14.))))
+                    .text_size(r(13.)),
+            ),
+        )
+        .children(fim.map(|fim| div().flex_none().child(fim)))
+}
+
+/// Busca plana de 44, sem fundo (dentro de lista de escolha).
 pub fn campo_de_busca_plano(
     id: impl Into<ElementId>,
     estado: &Entity<InputState>,
@@ -1424,8 +1468,6 @@ pub fn campo_de_busca_plano(
         .items_center()
         .h(r(44.))
         .px(r(16.))
-        .border_b_1()
-        .border_color(Cores::borda())
         .child(
             Input::new(estado)
                 .appearance(false)

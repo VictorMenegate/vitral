@@ -76,6 +76,8 @@ ABRIR
     sleep "$espera"
     local w; w=$(basename "$(cat "$T/wayland" 2>/dev/null)")
     [ -n "$w" ] || { echo "o Vitral não abriu para $nome"; systemctl --user stop vitral-prints; return; }
+    # A primeira tecla de um teclado virtual novo se perde ("heck that the FRIDAY15 code…").
+    WAYLAND_DISPLAY=$w wtype -k Shift_L; sleep 0.3
     for tecla in "$@"; do
         case "$tecla" in
             k:*) WAYLAND_DISPLAY=$w wtype -k "${tecla#k:}" ;;
@@ -95,7 +97,7 @@ ABRIR
 
 foto conversa.png "" 9
 foto busca-na-conversa.png "" 9 c:f discount
-foto novo-chat-em-outra-pasta.png "" 9 s:p "new chat in another" p:1 k:Return
+foto novo-chat-em-outra-pasta.png "" 9 s:p "another folder" p:1 k:Return
 foto bots-canal.png bots:canal 9
 foto fluxo.png bots:fluxo 9
 # O navegador com um agente nele: o chat aberto pede ao agente de mentira que abra a loja e clique

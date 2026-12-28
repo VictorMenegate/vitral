@@ -6,8 +6,11 @@
 //! - os comandos que só existem em menu (`Direto`): os do menu do logo, do "…" da caixa e do menu
 //!   da conversa, que chamam o mesmo método que o item do menu chama.
 //!
-//! O que não vale agora aparece apagado, com o motivo embaixo. A montagem da lista é pura
-//! (`entradas`), sobre uma foto do momento (`Momento`), e os testes estão no fim.
+//! Ao abrir, a lista mostra só o que se procura numa paleta e vale agora (28/12/2026: abria com
+//! dezesseis comandos de teclado, como "Rolar uma página para cima"). O resto está na busca: as
+//! teclas de um lugar só (`A_VISTA` diz as que ficam) e o que não vale agora, apagado e com o
+//! motivo embaixo. A montagem da lista é pura (`entradas`), sobre uma foto do momento (`Momento`),
+//! e os testes estão no fim.
 //!
 //! Com algo escrito, a lista acha também as conversas (pelo título) e os arquivos da pasta do chat
 //! ativo (pelo nome), em duas seções depois dos comandos (`grupos_com_achados`). O Ctrl+P abre a
@@ -22,7 +25,7 @@ use super::{
     Janela, acentos,
     atalhos::{self, Grupo},
     componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, Tom, aviso, largura},
-    dialogos::{cabecalho, com_til, moldura, nome_da_pasta, topo},
+    dialogos::{dialogo_de_lista, nome_da_pasta},
     seletor_arquivos,
 };
 use crate::{
@@ -39,6 +42,32 @@ type ArquivosDaLista = Rc<RefCell<Option<Rc<Vec<String>>>>>;
 
 /// O rótulo da linha da própria paleta na tabela de atalhos (ela aparece apagada dentro dela).
 pub(super) const ROTULO_DA_PALETA: &str = "Paleta de comandos";
+const MOSTRAR_A_LISTA: &str = "Mostrar a lista";
+
+/// As linhas da tabela de atalhos que aparecem sem nada escrito, com o ícone delas. As outras (andar
+/// num menu, rolar, mexer no visor) são teclas que se usam no lugar: só a busca as acha, com o ícone
+/// do teclado.
+const A_VISTA: &[(&str, Lucide)] = &[
+    ("Trocar o modo de permissão", Lucide::ShieldCheck),
+    ("Buscar nesta conversa", Lucide::TextSearch),
+    ("Escolher o modelo", Lucide::Sparkles),
+    ("Escolher o esforço", Lucide::Gauge),
+    ("Buscar nas suas mensagens enviadas", Lucide::CornerLeftUp),
+    ("Copiar a última resposta", Lucide::Copy),
+    ("Nova conversa", Lucide::MessageSquarePlus),
+    ("Buscar conversas", Lucide::Search),
+    ("Ir à próxima pendência", Lucide::Bell),
+    (MOSTRAR_A_LISTA, Lucide::PanelLeft),
+    ("Ideias", Lucide::Lightbulb),
+    ("Navegador", Lucide::Compass),
+    ("Mostrar ou fechar o painel da direita", Lucide::PanelRight),
+    ("Modo foco: só as conversas", Lucide::Focus),
+    ("Reabrir a última aba fechada", Lucide::RotateCcw),
+    ("Abrir um arquivo da pasta pelo nome", Lucide::FolderSearch),
+    ("Salvar o arranjo de painéis atual…", Lucide::LayoutGrid),
+    ("Abrir as Configurações", Lucide::Settings),
+    ("Atalhos do teclado", Lucide::Keyboard),
+];
 
 /// Um comando que não tem atalho: mora num menu (o do logo, o "…" da caixa, o da conversa).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +83,8 @@ enum Direto {
     Arquivar,
     NovoChatEmOutraPasta,
     Importar,
+    Bots,
+    ResumoDeHoje,
     ModoFoco,
     PastaDeTrabalho,
     Contas,
@@ -65,7 +96,7 @@ enum Direto {
 }
 
 impl Direto {
-    const TODOS: [Direto; 19] = [
+    const TODOS: [Direto; 21] = [
         Direto::MandarDepois,
         Direto::PerguntarAoOutro,
         Direto::Compactar,
@@ -77,6 +108,8 @@ impl Direto {
         Direto::Arquivar,
         Direto::NovoChatEmOutraPasta,
         Direto::Importar,
+        Direto::Bots,
+        Direto::ResumoDeHoje,
         Direto::ModoFoco,
         Direto::PastaDeTrabalho,
         Direto::Contas,
@@ -94,9 +127,36 @@ impl Direto {
             MandarDepois | PerguntarAoOutro | Compactar | Agentes | SessaoNova | Bifurcar | Renomear | Fixar | Arquivar => {
                 Grupo::Conversa
             }
-            NovoChatEmOutraPasta | Importar => Grupo::Lista,
+            NovoChatEmOutraPasta | Importar | Bots | ResumoDeHoje => Grupo::Lista,
             ModoFoco => Grupo::Paineis,
             PastaDeTrabalho | Contas | ServidoresMcp | MemoriaDaEquipe | ConsultarMemoria | Reiniciar | PastaDeDados => Grupo::Janela,
+        }
+    }
+
+    fn icone(self) -> Lucide {
+        use Direto::*;
+        match self {
+            MandarDepois => Lucide::Clock,
+            PerguntarAoOutro => Lucide::MessagesSquare,
+            Compactar => Lucide::FoldVertical,
+            Agentes => Lucide::Workflow,
+            SessaoNova => Lucide::Eraser,
+            Bifurcar => Lucide::GitFork,
+            Renomear => Lucide::Pencil,
+            Fixar => Lucide::Pin,
+            Arquivar => Lucide::Archive,
+            NovoChatEmOutraPasta => Lucide::FolderOpen,
+            Importar => Lucide::Download,
+            Bots => Lucide::Bot,
+            ResumoDeHoje => Lucide::CalendarClock,
+            ModoFoco => Lucide::Wrench,
+            PastaDeTrabalho => Lucide::Folder,
+            Contas => Lucide::CircleUserRound,
+            ServidoresMcp => Lucide::Unplug,
+            MemoriaDaEquipe => Lucide::Brain,
+            ConsultarMemoria => Lucide::TextSearch,
+            Reiniciar => Lucide::RefreshCw,
+            PastaDeDados => Lucide::FolderOpen,
         }
     }
 
@@ -110,18 +170,20 @@ impl Direto {
             Compactar => tr!("Compactar a conversa").to_string(),
             Agentes => tr!("Agentes desta conversa").to_string(),
             SessaoNova => tr!("Limpar a conversa (/clear)").to_string(),
-            Bifurcar => tr!("Continuar em outro chat a partir da última resposta").to_string(),
+            Bifurcar => tr!("Continuar em outra conversa").to_string(),
             Renomear => tr!("Renomear a conversa…").to_string(),
             Fixar if chat.is_some_and(|c| c.fixado) => tr!("Desafixar a conversa").to_string(),
             Fixar => tr!("Fixar a conversa").to_string(),
             Arquivar if chat.is_some_and(|c| c.arquivado) => tr!("Desarquivar a conversa").to_string(),
             Arquivar => tr!("Arquivar a conversa").to_string(),
-            NovoChatEmOutraPasta => tr!("Novo chat em outra pasta…").to_string(),
-            Importar => tr!("Importar do Claude Code…").to_string(),
+            NovoChatEmOutraPasta => tr!("Conversa em outra pasta…").to_string(),
+            Importar => tr!("Importar conversa…").to_string(),
+            Bots => tr!("Bots").to_string(),
+            ResumoDeHoje => tr!("Resumo de hoje").to_string(),
             // O antigo "modo foco": esconde as ferramentas em todos os chats. O nome "Modo foco" é do
             // Ctrl+Alt (era Ctrl+. no Linear de 25/11/2026).
-            ModoFoco if chat.is_some_and(|c| c.modo_foco) => tr!("Mostrar as ferramentas (todos os chats)").to_string(),
-            ModoFoco => tr!("Esconder ferramentas (todos os chats)").to_string(),
+            ModoFoco if chat.is_some_and(|c| c.modo_foco) => tr!("Mostrar as ferramentas (todas as conversas)").to_string(),
+            ModoFoco => tr!("Esconder ferramentas (todas as conversas)").to_string(),
             PastaDeTrabalho => tr!("Escolher a pasta de trabalho…").to_string(),
             Contas => tr!("Contas do Claude").to_string(),
             ServidoresMcp => tr!("Servidores MCP").to_string(),
@@ -149,7 +211,9 @@ impl Direto {
             Fixar => "pin",
             Arquivar => "guardar",
             NovoChatEmOutraPasta => "nova conversa abrir pasta",
-            Importar => "trazer conversas",
+            Importar => "trazer conversas do claude code",
+            Bots => "time canal fluxos",
+            ResumoDeHoje => "o que foi feito dia ontem semana",
             ModoFoco => "esconder ferramentas",
             PastaDeTrabalho => "trocar pasta",
             Contas => "login plano uso",
@@ -164,12 +228,11 @@ impl Direto {
     /// Por que ele não vale agora; `None` quando vale.
     fn motivo(self, m: &Momento) -> Option<String> {
         use Direto::*;
-        let sem_conversa = || tr!("Abra uma conversa no painel ativo").to_string();
         match self {
             // Os três só existem no Claude Code: sem ele, a paleta diz por quê (dono, 01/12/2026: quem
             // não usa o Claude Code recebia erro dele).
             Importar | Contas | ServidoresMcp if !Agente::Claude.instalado() => Some(tr!("Só com o Claude Code instalado").to_string()),
-            NovoChatEmOutraPasta | Importar | PastaDeTrabalho | Contas | ServidoresMcp | MemoriaDaEquipe | PastaDeDados => None,
+            NovoChatEmOutraPasta | Importar | Bots | ResumoDeHoje | PastaDeTrabalho | Contas | ServidoresMcp | MemoriaDaEquipe | PastaDeDados => None,
             ConsultarMemoria => (!m.memoria_ligada).then(|| tr!("Ligue antes a memória da equipe").to_string()),
             Reiniciar => m.versao_pronta.is_none().then(|| tr!("Não há versão nova esperando").to_string()),
             _ => {
@@ -177,7 +240,7 @@ impl Direto {
                     return Some(sem_conversa());
                 };
                 match self {
-                    MandarDepois if !c.dirige => Some(tr!("Só com o turno rodando (parado, o Enter já envia)").to_string()),
+                    MandarDepois if !c.dirige => Some(tr!("Só durante uma resposta (fora dela, o Enter já envia)").to_string()),
                     MandarDepois if c.caixa_vazia => Some(tr!("Escreva a mensagem na caixa antes").to_string()),
                     PerguntarAoOutro if !c.outro_instalado => Some(tr!("O {agente} não está instalado", agente = c.agente.outro().nome()).to_string()),
                     PerguntarAoOutro if c.caixa_vazia || c.caixa_com_barra => Some(tr!("Escreva a pergunta na caixa antes").to_string()),
@@ -185,12 +248,17 @@ impl Direto {
                     Compactar if !c.com_sessao => Some(tr!("A conversa ainda não tem sessão").to_string()),
                     Agentes if !c.tem_agentes => Some(tr!("Esta conversa não abriu agentes").to_string()),
                     Bifurcar if !c.tem_resposta => Some(tr!("A conversa ainda não tem resposta").to_string()),
-                    Bifurcar if c.rodando => Some(tr!("Espere o turno terminar").to_string()),
+                    Bifurcar if c.rodando => Some(tr!("Espere a resposta terminar").to_string()),
                     _ => None,
                 }
             }
         }
     }
+}
+
+/// Por que um comando da conversa não vale com o painel ativo vazio.
+fn sem_conversa() -> String {
+    tr!("Abra uma conversa no painel ativo").to_string()
 }
 
 /// O chat do painel ativo, como a paleta o vê ao abrir.
@@ -218,6 +286,8 @@ struct ChatAgora {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Momento {
     chat: Option<ChatAgora>,
+    /// A lista da esquerda já está à vista: "Mostrar a lista" não teria o que fazer.
+    lista_a_vista: bool,
     memoria_ligada: bool,
     versao_pronta: Option<String>,
     /// Os arranjos de painéis salvos (`arranjo/salvos.rs`) e o que está em uso.
@@ -231,8 +301,11 @@ struct Entrada {
     /// "atalho:<posição na tabela>", "direto:<posição em `Direto::TODOS`>" ou "arranjo:<nome>".
     chave: String,
     titulo: String,
+    icone: Lucide,
     grupo: Grupo,
     teclas: Option<Vec<SharedString>>,
+    /// Só aparece com algo escrito: a tecla de um lugar só (ver `A_VISTA`).
+    so_na_busca: bool,
     /// Por que não vale agora.
     motivo: Option<String>,
     /// O que a busca olha, sem acento: o título, as outras palavras e a seção.
@@ -260,15 +333,20 @@ fn entradas(m: &Momento) -> Vec<Entrada> {
         .into_iter()
         .enumerate()
         .filter(|(_, l)| !l.rotulo.is_empty())
-        .map(|(i, l)| Entrada {
+        .map(|(i, l)| (i, l, A_VISTA.iter().find(|(rotulo, _)| *rotulo == l.rotulo).map(|(_, icone)| *icone)))
+        .map(|(i, l, a_vista)| Entrada {
             chave: format!("atalho:{i}"),
             titulo: crate::i18n::traduzir(l.rotulo).into_owned(),
+            icone: a_vista.unwrap_or(Lucide::Keyboard),
+            so_na_busca: a_vista.is_none(),
             grupo: l.grupo,
             teclas: Some(l.partes()),
-            motivo: if l.rotulo == ROTULO_DA_PALETA {
-                Some(tr!("É esta lista").to_string())
-            } else {
-                motivo_do_contexto(l.contexto).map(|m| crate::i18n::traduzir(m).into_owned())
+            motivo: match l.rotulo {
+                ROTULO_DA_PALETA => Some(tr!("É esta lista").to_string()),
+                MOSTRAR_A_LISTA if m.lista_a_vista => Some(tr!("Já está à vista").to_string()),
+                _ => motivo_do_contexto(l.contexto)
+                    .map(|m| crate::i18n::traduzir(m).into_owned())
+                    .or_else(|| (l.grupo == Grupo::Conversa && m.chat.is_none()).then(sem_conversa)),
             },
             busca: busca_de(&crate::i18n::traduzir(l.rotulo), "", l.grupo),
         })
@@ -279,6 +357,8 @@ fn entradas(m: &Momento) -> Vec<Entrada> {
             chave: format!("direto:{i}"),
             busca: busca_de(&titulo, d.termos(), d.grupo()),
             titulo,
+            icone: d.icone(),
+            so_na_busca: false,
             grupo: d.grupo(),
             teclas: None,
             motivo: d.motivo(m),
@@ -291,6 +371,8 @@ fn entradas(m: &Momento) -> Vec<Entrada> {
             chave: format!("arranjo:{nome}"),
             busca: busca_de(&titulo, "painéis trocar frente de trabalho", Grupo::Paineis),
             titulo,
+            icone: Lucide::LayoutGrid,
+            so_na_busca: false,
             grupo: Grupo::Paineis,
             teclas: None,
             motivo: (m.arranjo_em_uso.as_ref() == Some(nome)).then(|| tr!("É o arranjo em uso").to_string()),
@@ -301,7 +383,8 @@ fn entradas(m: &Momento) -> Vec<Entrada> {
     todas
 }
 
-/// As seções da paleta para uma busca (sem acento e por palavras, em qualquer ordem).
+/// As seções da paleta para uma busca (sem acento e por palavras, em qualquer ordem). Sem nada
+/// escrito, só o que vale agora e não é tecla de um lugar só.
 fn grupos(todas: &[Entrada], busca: &str) -> Vec<GrupoDeEscolha> {
     let palavras = acentos::palavras(busca);
     Grupo::TODOS
@@ -310,7 +393,9 @@ fn grupos(todas: &[Entrada], busca: &str) -> Vec<GrupoDeEscolha> {
             let itens: Vec<ItemDeEscolha> = todas
                 .iter()
                 .filter(|e| e.grupo == *grupo && acentos::tem_todas(&e.busca, &palavras))
+                .filter(|e| !palavras.is_empty() || (!e.so_na_busca && e.motivo.is_none()))
                 .map(|e| ItemDeEscolha {
+                    simbolo: Some(Simbolo::icone(e.icone)),
                     descricao: e.motivo.clone().map(SharedString::from),
                     desabilitado: e.motivo.clone().map(SharedString::from),
                     teclas: e.teclas.clone(),
@@ -408,6 +493,7 @@ impl Janela {
         });
         Momento {
             chat,
+            lista_a_vista: self.lista_a_vista(),
             memoria_ligada: !m.config.memoria_da_equipe.is_empty() && crate::memoria_equipe::ler_chave(&m.dados.config).is_some(),
             versao_pronta: self.atualizacao_pronta.clone(),
             arranjos: arranjos.salvos.into_iter().map(|s| s.nome).collect(),
@@ -481,7 +567,7 @@ impl Janela {
             return;
         };
         let vista = cx.new(|cx| {
-            let mut vista = ListaDeEscolha::new(&tr!("Nome do arquivo…"), window, cx);
+            let mut vista = ListaDeEscolha::new(&tr!("Abrir qual arquivo de {pasta}?", pasta = nome_da_pasta(&pasta)), window, cx);
             vista.em_dialogo();
             vista
         });
@@ -516,13 +602,7 @@ impl Janela {
         }));
         self.foco_antes_do_dialogo(window, cx);
         let no_dialogo = vista.clone();
-        let onde = com_til(&pasta);
-        window.open_dialog(cx, move |dialogo, window, _| {
-            moldura(dialogo, largura::G, window)
-                .title(topo(cabecalho(tr!("Abrir arquivo"), Some(onde.clone()))))
-                .child(no_dialogo.clone())
-                .on_ok(|_, _, _| false)
-        });
+        window.open_dialog(cx, move |dialogo, window, _| dialogo_de_lista(dialogo, &no_dialogo, largura::G, window));
         vista.update(cx, |l, cx| l.abrir(window, cx));
     }
 
@@ -557,12 +637,7 @@ impl Janela {
         // fecha, e é dela que a ação escolhida parte.
         self.foco_antes_do_dialogo(window, cx);
         let no_dialogo = vista.clone();
-        window.open_dialog(cx, move |dialogo, window, _| {
-            moldura(dialogo, largura::G, window)
-                .title(topo(cabecalho(tr!("Paleta de comandos"), None)))
-                .child(no_dialogo.clone())
-                .on_ok(|_, _, _| false)
-        });
+        window.open_dialog(cx, move |dialogo, window, _| dialogo_de_lista(dialogo, &no_dialogo, largura::G, window));
         vista.update(cx, |l, cx| l.abrir(window, cx));
     }
 
@@ -603,6 +678,8 @@ impl Janela {
         match direto {
             Direto::NovoChatEmOutraPasta => self.dialogo_nova_conversa(window, cx),
             Direto::Importar => motor.update(cx, |m, cx| m.importar_do_claude_code(false, cx)),
+            Direto::Bots => self.abrir_no_time(None, window, cx),
+            Direto::ResumoDeHoje => self.abrir_resumo_do_dia(window, cx),
             Direto::PastaDeTrabalho => self.trocar_pasta_de_trabalho(window, cx),
             Direto::Contas => self.dialogo_contas(window, cx),
             Direto::ServidoresMcp => self.abrir_mcp(window, cx),
@@ -649,7 +726,7 @@ impl Janela {
 #[cfg(test)]
 mod testes {
     use super::{
-        ACHADOS_POR_GRUPO, ChatAgora, ConversaNaPaleta, Direto, Entrada, GRUPO_ARQUIVOS, GRUPO_CONVERSAS, Momento, ROTULO_DA_PALETA,
+        A_VISTA, ACHADOS_POR_GRUPO, ChatAgora, ConversaNaPaleta, Direto, Entrada, GRUPO_ARQUIVOS, GRUPO_CONVERSAS, MOSTRAR_A_LISTA, Momento, ROTULO_DA_PALETA,
         entradas, grupos, grupos_com_achados,
     };
     use crate::ui::atalhos::{self, Grupo};
@@ -682,8 +759,33 @@ mod testes {
         chaves.sort_unstable();
         chaves.dedup();
         assert_eq!(chaves.len(), todas.len());
-        let desenhadas: usize = grupos(&todas, "").iter().map(|g| g.itens.len()).sum();
+        let desenhadas = Grupo::TODOS.iter().map(|g| todas.iter().filter(|e| e.grupo == *g).count()).sum::<usize>();
         assert_eq!(desenhadas, todas.len());
+    }
+
+    #[test]
+    fn sem_nada_escrito_a_paleta_mostra_so_o_que_se_procura_e_vale_agora() {
+        // Cada linha à vista existe na tabela de atalhos (um rótulo trocado lá sumiria daqui calado).
+        let linhas = atalhos::linhas();
+        for (rotulo, _) in A_VISTA {
+            assert!(linhas.iter().any(|l| l.rotulo == *rotulo), "fora da tabela: {rotulo}");
+        }
+        let todas = entradas(&com_chat(ChatAgora { com_sessao: true, caixa_vazia: true, ..Default::default() }));
+        let titulos = |busca: &str| -> Vec<String> {
+            grupos(&todas, busca).into_iter().flat_map(|g| g.itens).map(|i| i.titulo.to_string()).collect()
+        };
+        let abertos = titulos("");
+        for fica in ["Compactar a conversa", "Escolher o modelo", "Bots", "Ideias", "Abrir as Configurações", "Renomear a conversa…"] {
+            assert!(abertos.iter().any(|t| t == fica), "sem {fica}: {abertos:?}");
+        }
+        for so_na_busca in ["Rolar uma página para cima", "Andar pelo menu “/”", "Parar a resposta", ROTULO_DA_PALETA] {
+            assert!(!abertos.iter().any(|t| t == so_na_busca), "{so_na_busca} aberta sozinha");
+        }
+        assert_eq!(titulos("rolar cima"), ["Rolar uma página para cima"]);
+        // O que não vale agora também só com a busca, com o motivo.
+        assert!(!abertos.iter().any(|t| t == "Perguntar também ao Codex"));
+        assert!(titulos("perguntar codex").contains(&"Perguntar também ao Codex".to_string()));
+        assert!(abertos.len() < todas.len() / 2, "{} de {}", abertos.len(), todas.len());
     }
 
     #[test]
@@ -696,7 +798,7 @@ mod testes {
             "Servidores MCP",
             "Contas do Claude",
             "Consultar memória",
-            "Novo chat em outra pasta…",
+            "Conversa em outra pasta…",
         ] {
             acha(&todas, titulo);
         }
@@ -727,6 +829,13 @@ mod testes {
         // Sem conversa no painel ativo, os comandos da conversa pedem uma.
         let vazio = entradas(&Momento::default());
         assert_eq!(acha(&vazio, "Limpar a conversa (/clear)").motivo.as_deref(), Some("Abra uma conversa no painel ativo"));
+        // Também os que têm atalho: nada da seção da conversa aparece sozinho sem uma aberta.
+        assert_eq!(acha(&vazio, "Escolher o modelo").motivo.as_deref(), Some("Abra uma conversa no painel ativo"));
+        assert!(grupos(&vazio, "").iter().all(|g| g.titulo.as_deref() != Some(Grupo::Conversa.nome().as_ref())));
+        // Com a lista à vista, não há o que mostrar.
+        assert_eq!(acha(&vazio, MOSTRAR_A_LISTA).motivo, None);
+        let com_lista = entradas(&Momento { lista_a_vista: true, ..Default::default() });
+        assert!(acha(&com_lista, MOSTRAR_A_LISTA).motivo.is_some());
         // Com o turno rodando, o /clear vale: ele para o turno e limpa depois (27/11/2026).
         let rodando = entradas(&com_chat(ChatAgora { rodando: true, ..Default::default() }));
         assert_eq!(acha(&rodando, "Limpar a conversa (/clear)").motivo, None);

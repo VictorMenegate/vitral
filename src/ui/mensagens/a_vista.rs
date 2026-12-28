@@ -65,7 +65,7 @@ pub(in crate::ui) struct Medida {
 /// Onde a vista está na conversa.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) enum Vista {
-    /// Sem conta: tudo montado (a busca aberta, uma seleção de texto, a abertura do chat).
+    /// Sem conta: tudo montado (uma seleção de texto, a abertura do chat).
     Tudo,
     /// No fim da conversa, seguindo o que chega: a vista são os últimos `altura` pixels.
     NoFim { altura: Pixels },

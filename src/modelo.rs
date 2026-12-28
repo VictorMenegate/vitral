@@ -998,6 +998,12 @@ pub fn hora_local(segundos: u64) -> String {
     format!("{:02}:{:02}", local.hour(), local.minute())
 }
 
+/// A primeira letra em maiúscula: "o processo caiu." vira "O processo caiu.".
+pub fn com_maiuscula(texto: &str) -> String {
+    let mut letras = texto.chars();
+    letras.next().map(|primeira| primeira.to_uppercase().chain(letras).collect()).unwrap_or_default()
+}
+
 /// O dia de um instante, no fuso local (ano e dia do ano): dois itens com o mesmo par ficam no
 /// mesmo grupo da conversa.
 pub fn dia_local(segundos: u64) -> (i32, u32) {
@@ -1005,6 +1011,11 @@ pub fn dia_local(segundos: u64) -> (i32, u32) {
     let local = no_fuso_local(segundos as i64);
     (local.year(), local.ordinal())
 }
+
+/// Os dias da semana a partir da segunda (0), por extenso e em três letras: as chaves da tradução
+/// (`i18n::traduzir`).
+pub const DIAS_DA_SEMANA: [&str; 7] = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
+pub const DIAS_CURTOS: [&str; 7] = ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."];
 
 const MESES: [&str; 12] = [
     "janeiro",
@@ -1140,6 +1151,10 @@ pub struct Entrada {
     /// (`motor/agendadas.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agendada: Option<u64>,
+    /// Escrita depois de você parar a resposta, com o processo dela ainda saindo: entra assim que
+    /// ele sai, em vez de ficar na fila à espera de outra (`Motor::parou_a_pedido`).
+    #[serde(skip)]
+    pub apos_parar: bool,
 }
 
 impl Entrada {

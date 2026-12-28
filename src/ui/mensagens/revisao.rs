@@ -37,7 +37,7 @@ impl Janela {
             .h(r(36.))
             .px(esp::E12)
             .gap(esp::E8)
-            .child(marca.disco(16.))
+            .child(marca.glifo(16.))
             .child(div().flex_1().min_w_0().truncate().rotulo().text_color(Cores::forte()).child(crate::tr!("Revisão do {nome}", nome = de.nome())))
             .child(BotaoCopiar::new(SharedString::from(format!("copiar-revisao-{chave}")), texto.to_string()).dica(crate::tr!("Copiar a revisão")));
         let rodape = if mandada {
@@ -52,7 +52,7 @@ impl Janela {
                 window,
                 cx,
             )
-            .tooltip(crate::tr!("A revisão vai ao {nome} como uma mensagem deste chat", nome = principal.nome()))
+            .tooltip(crate::tr!("A revisão vai ao {nome} como uma mensagem desta conversa", nome = principal.nome()))
             .on_click(move |_, _, cx| {
                 if let Some(m) = &motor {
                     m.update(cx, |m, cx| m.mandar_revisao(&chat, indice, cx));
@@ -96,7 +96,7 @@ impl Janela {
         // com a IA que tá configurada").
         let rotulo = crate::tr!("Revisar");
         let so_icone = matches!(contexto.nivel, LarguraPainel::Minimo | LarguraPainel::Estreito);
-        let dica = crate::tr!("Revisar com o {nome}\nEle só lê o que este turno fez e diz o que achou; nada muda sozinho", nome = revisor.nome());
+        let dica = crate::tr!("Revisar com o {nome}\nEle só lê o que esta resposta fez e diz o que achou; nada muda sozinho", nome = revisor.nome());
         let (motor, chat) = (self.motor.clone(), contexto.chat.id.clone());
         let _ = cx;
         let dica = dica.clone();
@@ -106,6 +106,8 @@ impl Janela {
                 .flex_none()
                 .h(ALTURA_DO_LOG)
                 .px(esp::E8)
+                // O texto acaba na beirada da coluna; a folga só aparece com o ponteiro.
+                .mr(-esp::E8)
                 .gap(esp::E6)
                 .rounded(raio::CONTROLE)
                 .metadado()

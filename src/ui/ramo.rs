@@ -7,10 +7,10 @@ use std::path::Path;
 
 use crate::git::RamoDaPasta;
 
-/// Onde a pasta está, numa frase curta: "No ramo main", "No ramo feat/x, num worktree", "Com a
-/// cabeça solta em 1a2b3c4".
+/// Onde a pasta está, numa frase curta: "No ramo main", "No ramo feat/x, num worktree", "Sem
+/// ramo, em 1a2b3c4" (a cabeça solta).
 pub(super) fn onde_esta(ramo: &RamoDaPasta) -> String {
-    let base = if ramo.solta { tr!("Com a cabeça solta em {nome}", nome = ramo.nome).to_string() } else { tr!("No ramo {nome}", nome = ramo.nome).to_string() };
+    let base = if ramo.solta { tr!("Sem ramo, em {nome}", nome = ramo.nome).to_string() } else { tr!("No ramo {nome}", nome = ramo.nome).to_string() };
     if ramo.worktree { tr!("{base}, num worktree", base = base).to_string() } else { base }
 }
 
@@ -37,6 +37,6 @@ mod testes {
     fn o_ramo_numa_frase() {
         assert_eq!(onde_esta(&ramo("main", false, false)), "No ramo main");
         assert_eq!(onde_esta(&ramo("feat/x", false, true)), "No ramo feat/x, num worktree");
-        assert_eq!(onde_esta(&ramo("1a2b3c4", true, false)), "Com a cabeça solta em 1a2b3c4");
+        assert_eq!(onde_esta(&ramo("1a2b3c4", true, false)), "Sem ramo, em 1a2b3c4");
     }
 }

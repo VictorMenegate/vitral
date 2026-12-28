@@ -138,7 +138,7 @@ pub fn avisos_de_instalacao(pastas: &[PathBuf], primeira_vez: bool) -> Vec<Strin
     // 01/12/2026: um amigo sem o Claude Code viu "Falta o Claude Code" logo ao abrir).
     if !primeira_vez && !crate::modelo::Agente::TODOS.into_iter().any(crate::modelo::Agente::instalado) {
         avisos.push(
-            "Nenhuma IA instalada. Instale uma em Configurações, Agentes."
+            "Nenhuma IA instalada. Instale uma em Configurações > Agentes."
                 .to_string(),
         );
     }

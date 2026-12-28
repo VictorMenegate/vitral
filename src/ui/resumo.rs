@@ -23,9 +23,9 @@ pub(super) struct EsperaDeCiclo {
     pub texto: String,
 }
 
-/// "chat a1b2c3 “Checkout”".
+/// “Checkout”.
 pub(super) fn nome_do_chat(c: &Chat) -> String {
-    format!("chat {} “{}”", c.id, c.titulo)
+    format!("“{}”", c.titulo)
 }
 
 /// Os pares travados no freio de ciclo.

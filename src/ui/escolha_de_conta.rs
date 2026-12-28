@@ -78,14 +78,14 @@ fn avisar_escolha(janela: &WeakEntity<Janela>, motor: &Entity<Motor>, alvo: Alvo
             (Tom::Atencao, tr!("A {conta} está no limite e volta {quando}. Até lá vai a {outra}.", conta = nome, quando = quando(volta), outra = outra))
         }
         (Some(volta), None, _) => (Tom::Atencao, tr!("A {conta} está no limite e volta {quando}.", conta = nome, quando = quando(volta))),
-        (None, _, Alvo::Chat(_)) if rodando => (Tom::Pronto, tr!("Próximo turno na {conta}", conta = nome)),
-        (None, _, Alvo::Chat(_)) => (Tom::Pronto, tr!("Este chat usa a {conta}", conta = nome)),
+        (None, _, Alvo::Chat(_)) if rodando => (Tom::Pronto, tr!("Próxima resposta na {conta}", conta = nome)),
+        (None, _, Alvo::Chat(_)) => (Tom::Pronto, tr!("Esta conversa usa a {conta}", conta = nome)),
         (None, _, Alvo::Padrao) => (Tom::Pronto, tr!("Conta padrão: {conta}", conta = nome)),
     };
     let notificacao = match fora {
         Some((chat, dele)) => {
             let motor = motor.clone();
-            aviso_com_acao(tom, tr!("{aviso} · este chat segue na {conta}", aviso = texto.trim_end_matches('.'), conta = dele), "Usar aqui também", move |_, cx| {
+            aviso_com_acao(tom, tr!("{aviso} · esta conversa segue na {conta}", aviso = texto.trim_end_matches('.'), conta = dele), "Usar aqui também", move |_, cx| {
                 motor.update(cx, |m, cx| m.mudar_chat(&chat, |c| c.conta = None, cx));
             })
         }
@@ -102,7 +102,7 @@ pub(super) fn depois_do_login(motor: &Entity<Motor>, conta: &str, depois: Option
     }
     let nome = motor.read(cx).nome_da_conta(conta);
     let (texto, deste) = match &depois {
-        Some(DepoisDoLogin::Usar(Alvo::Chat(chat))) => (tr!("Este chat usa a {conta}", conta = nome), Some(chat.clone())),
+        Some(DepoisDoLogin::Usar(Alvo::Chat(chat))) => (tr!("Esta conversa usa a {conta}", conta = nome), Some(chat.clone())),
         Some(DepoisDoLogin::Usar(Alvo::Padrao)) => (tr!("Conta padrão: {conta}", conta = nome), None),
         Some(DepoisDoLogin::Continuar(chat)) => (tr!("Login da {conta} refeito", conta = nome), Some(chat.clone())),
         None => (tr!("Login da {conta} refeito", conta = nome), None),
@@ -114,7 +114,7 @@ pub(super) fn depois_do_login(motor: &Entity<Motor>, conta: &str, depois: Option
     let notificacao = if outros.is_empty() {
         aviso(Tom::Pronto, texto)
     } else {
-        let parados = if outros.len() == 1 { tr!("1 chat parado espera por ela") } else { tr!("{n} chats parados esperam por ela", n = outros.len()) };
+        let parados = if outros.len() == 1 { tr!("1 conversa interrompida espera por ela") } else { tr!("{n} conversas interrompidas esperam por ela", n = outros.len()) };
         let motor = motor.clone();
         aviso_com_acao(Tom::Pronto, tr!("{aviso} · {parados}", aviso = texto, parados = parados), "Continuar", move |_, cx| {
             motor.update(cx, |m, cx| m.continuar_parados(&outros, cx));

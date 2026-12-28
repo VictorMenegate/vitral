@@ -83,7 +83,7 @@ impl Janela {
         cx: &Context<Self>,
     ) -> AnyElement {
         let dica: SharedString = if rodando {
-            tr!("Ver a fila: o que você mandou enquanto o turno roda, e tirar o que não quer mais")
+            tr!("Ver a fila: o que você mandou durante a resposta, para tirar o que não quer mais")
         } else {
             tr!("Ver a fila desta conversa e tirar o que não quer mais")
         };
@@ -315,9 +315,9 @@ fn corpo_da_fila(
         .collect();
     let fechar = janela.clone();
     let explicacao = if agora {
-        tr!("Esperam este turno terminar e entram juntas no próximo. “Mandar agora” põe a mensagem dentro do turno que está rodando, sem pará-lo.")
+        tr!("Esperam esta resposta terminar e entram juntas. “Mandar agora” põe a mensagem na resposta em andamento, sem interromper.")
     } else if rodando {
-        tr!("Entram juntas no próximo turno, quando este terminar.")
+        tr!("Entram juntas quando esta resposta terminar.")
     } else {
         tr!("Entram juntas na próxima mensagem, ou agora, no botão abaixo.")
     };
@@ -437,9 +437,9 @@ fn linha_da_fila(
         // cortado na borda.
         if larga {
             botao_fantasma(("mandar-da-fila", indice), Some(Lucide::ArrowUp.into()), tr!("Mandar agora"), TamanhoBotao::Linha, window, cx)
-                .tooltip(tr!("Entra no turno que está rodando, sem pará-lo"))
+                .tooltip(tr!("Entra na resposta em andamento, sem interromper"))
         } else {
-            botao_icone(("mandar-da-fila", indice), Lucide::ArrowUp, tr!("Mandar agora\nEntra no turno que está rodando, sem pará-lo"), TamanhoBotao::Linha, window, cx)
+            botao_icone(("mandar-da-fila", indice), Lucide::ArrowUp, tr!("Mandar agora\nEntra na resposta em andamento, sem interromper"), TamanhoBotao::Linha, window, cx)
         }
             .on_click(move |_, window, cx| {
                 if let Err(motivo) = motor.update(cx, |m, cx| m.mandar_da_fila_agora(&chat, indice, cx)) {

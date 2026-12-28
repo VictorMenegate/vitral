@@ -187,14 +187,7 @@ fn nome_do_plano(bruto: &str) -> String {
         "team" | "self_serve_business_usage_based" => "Business".into(),
         "business" | "enterprise" | "hc" | "ent26" => "Enterprise".into(),
         "edu" | "education" => "Edu".into(),
-        outro => {
-            let texto = outro.replace('_', " ");
-            let mut letras = texto.chars();
-            letras
-                .next()
-                .map(|c| c.to_uppercase().chain(letras).collect())
-                .unwrap_or_default()
-        }
+        outro => crate::modelo::com_maiuscula(&outro.replace('_', " ")),
     }
 }
 

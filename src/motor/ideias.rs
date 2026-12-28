@@ -407,7 +407,7 @@ impl Motor {
             if ideia.coluna != Coluna::Fazendo {
                 self.mover_ideia(id, Coluna::Fazendo, None, cx);
             }
-            self.registrar("ideia", "", &chat, &format!("Mandou a ideia “{}” no chat", ideia.titulo));
+            self.registrar("ideia", "", &chat, &format!("Mandou a ideia “{}” na conversa", ideia.titulo));
             cx.notify();
             return Ok(chat);
         }
@@ -424,7 +424,7 @@ impl Motor {
         if ideia.coluna != Coluna::Fazendo {
             self.mover_ideia(id, Coluna::Fazendo, None, cx);
         }
-        self.registrar("ideia", "", &chat, &format!("Abriu o chat da ideia “{}”", ideia.titulo));
+        self.registrar("ideia", "", &chat, &format!("Abriu a conversa da ideia “{}”", ideia.titulo));
         self.salvar_quadro();
         cx.notify();
         Ok(chat)

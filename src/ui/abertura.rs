@@ -57,7 +57,7 @@ impl Janela {
                 DestinoDaPasta::Chat(id) => self.selecionar(Some(id), window, cx),
                 DestinoDaPasta::Novo { antigo } => {
                     if antigo {
-                        let texto = "Esta pasta tem conversas do Vitral antigo, que esta versão só traz na primeira abertura.";
+                        let texto = tr!("Esta pasta tem conversas do Vitral antigo, que só vêm na primeira abertura.");
                         window.push_notification(aviso(Tom::Info, texto), cx);
                     }
                     self.nova_conversa_na_pasta(Some(pasta), window, cx);
@@ -72,7 +72,7 @@ impl Janela {
                     None => self.nova_conversa_na_pasta(Some(pasta), window, cx),
                 }
             } else {
-                window.push_notification(aviso(Tom::Atencao, format!("“{destino}” não é uma pasta.")), cx);
+                window.push_notification(aviso(Tom::Atencao, tr!("“{destino}” não é uma pasta.", destino = destino)), cx);
             }
         }
         cx.notify();

@@ -195,7 +195,7 @@ impl Motor {
         let (responder, respondido) = smol::channel::bounded::<Resposta>(1);
         let pedido = texto_do_pedido(ferramenta, &entrada);
         self.permissoes.push(PedidoPermissao { id: novo_id(), chat: chat.id.clone(), ferramenta: ferramenta.to_string(), entrada, motivo_do_hook: None, chamada: None, resposta: responder });
-        self.execucao.insert(chat.id.clone(), Execucao::EsperandoVoce);
+        self.esperar_voce(&chat.id);
         self.registrar("permissao", &chat.id, &chat.id, &pedido);
         if !self.janela_ativa {
             self.notificar(chat, &pedido, true);

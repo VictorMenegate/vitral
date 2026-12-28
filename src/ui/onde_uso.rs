@@ -19,7 +19,7 @@ use crate::{
         Motor, Tokens,
         gasto::{Estatistica, Gasto, GastoDaPasta, Turno, cache_restante, comeco_do_dia, resumir},
     },
-    tema::{Cores, Lucide, Tipo as _, esp, r, raio},
+    tema::{Cores, Lucide, Tipo as _, dentro_da_borda, esp, r, raio},
 };
 
 /// Quantas pastas e quantos chats por pasta aparecem; o resto vira uma linha de soma.
@@ -55,9 +55,9 @@ pub(super) fn memoria_curta(bytes: u64) -> String {
     }
 }
 
-/// A dica do relógio do turno: "Memória deste chat: 3,1 GB", com o que o número conta.
+/// A dica do relógio do turno: "Memória desta conversa: 3,1 GB", com o que o número conta.
 pub(super) fn dica_da_memoria(bytes: u64) -> String {
-    tr!("Memória deste chat: {memoria}\nO agente e tudo o que ele abriu (comandos, testes, servidores)", memoria = memoria_curta(bytes)).to_string()
+    tr!("Memória desta conversa: {memoria}\nO agente e tudo o que ele abriu (comandos, testes, servidores)", memoria = memoria_curta(bytes)).to_string()
 }
 
 /// "850 tokens", "1,8 mil tokens", "182 mil tokens", "1,2 mi tokens".
@@ -143,14 +143,14 @@ fn nome_do_modelo(modelo: &str) -> String {
     if modelo.starts_with("claude-") { super::composer::nome_curto_modelo(modelo) } else { crate::agente_codex::nome_do_modelo(modelo) }
 }
 
-/// "cache quente por mais 3 min" ou "cache frio": o que sobra da validade do cache do prompt, em
+/// "cache vale por mais 3 min" ou "cache expirado": o que sobra da validade do cache do prompt, em
 /// segundos. Os minutos arredondam para cima (com 2 min 10 s ainda são "3 min").
 pub(super) fn estado_do_cache(restante: u64) -> String {
     match restante {
-        0 => tr!("cache frio").to_string(),
-        1..60 => tr!("cache quente por mais {restante} s", restante = restante).to_string(),
-        60..=3540 => tr!("cache quente por mais {n} min", n = restante.div_ceil(60)).to_string(),
-        _ => tr!("cache quente por mais {n} h", n = restante.div_ceil(3600)).to_string(),
+        0 => tr!("cache expirado").to_string(),
+        1..60 => tr!("cache vale por mais {restante} s", restante = restante).to_string(),
+        60..=3540 => tr!("cache vale por mais {n} min", n = restante.div_ceil(60)).to_string(),
+        _ => tr!("cache vale por mais {n} h", n = restante.div_ceil(3600)).to_string(),
     }
 }
 
@@ -162,7 +162,7 @@ pub(super) fn linha_do_cache(turno: &Turno, rodando: bool, agora: u64) -> Option
     (!rodando && validade > 0).then(|| estado_do_cache(cache_restante(turno.em, validade, agora)))
 }
 
-/// "Último turno", no popover do contexto: a entrada nova, o cache lido e a saída do último turno
+/// "Última resposta", no popover do contexto: a entrada nova, o cache lido e a saída do último turno
 /// anotado da conversa, um embaixo do outro, e a linha "Cache", com por quanto tempo o cache dele
 /// ainda vale (`linha_do_cache`, calculada quando o popover abre). Nada sem turno anotado ou sem
 /// os tokens dele.
@@ -173,11 +173,13 @@ pub(super) fn ultimo_turno(motor: &Motor, chat: &str) -> Option<AnyElement> {
             .items_start()
             .gap(esp::E8)
             .py(esp::E4)
-            .child(div().flex_none().w(r(104.)).metadado().line_height(r(18.)).text_color(Cores::tenue()).child(rotulo))
+            .child(div().flex_none().metadado().line_height(r(18.)).text_color(Cores::tenue()).child(rotulo))
+            // Na ponta, na coluna dos outros valores do balão do contexto.
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .items_end()
                     .text_size(r(13.))
                     .line_height(r(18.))
                     .text_color(Cores::texto())
@@ -185,10 +187,10 @@ pub(super) fn ultimo_turno(motor: &Motor, chat: &str) -> Option<AnyElement> {
             )
     };
     // O cache tem a linha dele, com o rótulo na coluna dos rótulos: a frase inteira na coluna dos
-    // valores não cabia ("cache quente por mais 57 min" quebrava em duas linhas).
+    // valores não cabia ("cache vale por mais 57 min" quebrava em duas linhas).
     let cache = linha_do_cache(turno, motor.execucao(chat).rodando(), agora())
         .map(|estado| linha(tr!("Cache"), vec![estado.trim_start_matches(&*tr!("cache ")).to_string()]));
-    Some(v_flex().child(linha(tr!("Último turno"), partes_dos_tokens(&turno.tokens).to_vec())).children(cache).into_any_element())
+    Some(v_flex().child(linha(tr!("Última resposta"), partes_dos_tokens(&turno.tokens).to_vec())).children(cache).into_any_element())
 }
 
 /// "182 mil tokens · US$ 0,84": o gasto numa linha. Sem custo (o Codex não diz), só os tokens;
@@ -300,7 +302,7 @@ impl OndeOUsoFoi {
                                 .text_size(r(13.))
                                 .line_height(r(18.))
                                 .text_color(if existe { Cores::texto() } else { Cores::apagado() })
-                                .child(titulo.unwrap_or_else(|| tr!("Chat apagado").to_string())),
+                                .child(titulo.unwrap_or_else(|| tr!("Conversa apagada").to_string())),
                         )
                         .child(div().flex_none().metadado().text_color(Cores::tenue()).child(gasto_curto(&c.gasto))),
                 )
@@ -328,7 +330,7 @@ impl OndeOUsoFoi {
                         .py(esp::E6)
                         .metadado()
                         .text_color(Cores::tenue())
-                        .child(tr!("e mais {chats} · {gasto}", chats = if resto == 1 { tr!("{n} chat", n = resto) } else { tr!("{n} chats", n = resto) }, gasto = gasto_curto(&soma))),
+                        .child(tr!("e mais {chats} · {gasto}", chats = if resto == 1 { tr!("{n} conversa", n = resto) } else { tr!("{n} conversas", n = resto) }, gasto = gasto_curto(&soma))),
                 )
             })
             .into_any_element()
@@ -365,7 +367,7 @@ impl Render for OndeOUsoFoi {
                 .py(esp::E12)
                 .metadado()
                 .text_color(Cores::tenue())
-                .child(if self.periodo == 0 { tr!("Nenhum turno terminou hoje.") } else { tr!("Nenhum turno terminou nos últimos 7 dias.") })
+                .child(if self.periodo == 0 { tr!("Nenhuma resposta terminou hoje.") } else { tr!("Nenhuma resposta terminou nos últimos 7 dias.") })
                 .into_any_element()
         } else {
             v_flex()
@@ -390,14 +392,14 @@ impl Render for OndeOUsoFoi {
                 .into_any_element()
         };
         let total = (resumo.total.turnos > 0)
-            .then(|| tr!("{turnos} · {gasto}", turnos = if resumo.total.turnos == 1 { tr!("{n} turno", n = resumo.total.turnos) } else { tr!("{n} turnos", n = resumo.total.turnos) }, gasto = gasto_curto(&resumo.total)).to_string());
+            .then(|| tr!("{turnos} · {gasto}", turnos = if resumo.total.turnos == 1 { tr!("{n} resposta", n = resumo.total.turnos) } else { tr!("{n} respostas", n = resumo.total.turnos) }, gasto = gasto_curto(&resumo.total)).to_string());
         v_flex()
             .pt(esp::E16)
             .gap(esp::E6)
             .child(
                 h_flex()
                     .gap(esp::E8)
-                    .child(div().flex_1().min_w_0().child(etiqueta_de_secao(tr!("Onde o uso foi")).px(esp::E4)))
+                    .child(div().flex_1().min_w_0().child(etiqueta_de_secao(tr!("Onde o uso foi")).px(dentro_da_borda(12.))))
                     .children(total.map(|t| div().flex_none().metadado().text_color(Cores::tenue()).child(t)))
                     .child(div().flex_none().child(seletor)),
             )
@@ -414,7 +416,7 @@ impl Render for OndeOUsoFoi {
             )
             .child(
                 div()
-                    .px(esp::E4)
+                    .px(dentro_da_borda(12.))
                     .metadado()
                     .text_color(Cores::tenue())
                     .child(tr!("Custo estimado pelo preço da API, contado desde que esta versão foi instalada.")),
@@ -463,11 +465,11 @@ mod testes {
         // A entrada nova soma a sem desconto e a que foi para o cache.
         assert_eq!(partes_dos_tokens(&tokens), ["8 mil de entrada nova", "170 mil lidos do cache", "4 mil de saída"]);
         assert_eq!(
-            dica_com_gasto("Ver o que o agente fez neste turno", Some(&gasto)),
-            "Ver o que o agente fez neste turno\n182 mil tokens · US$ 0,84\n8 mil de entrada nova · 170 mil lidos do cache · 4 mil de saída"
+            dica_com_gasto("Ver o que o agente fez nesta resposta", Some(&gasto)),
+            "Ver o que o agente fez nesta resposta\n182 mil tokens · US$ 0,84\n8 mil de entrada nova · 170 mil lidos do cache · 4 mil de saída"
         );
         // Conversa antiga, sem o dado: tudo como hoje.
-        assert_eq!(dica_com_gasto("Ver o que o agente fez neste turno", None), "Ver o que o agente fez neste turno");
+        assert_eq!(dica_com_gasto("Ver o que o agente fez nesta resposta", None), "Ver o que o agente fez nesta resposta");
         // Só o custo (um `result` sem os tokens): a dica não inventa os três números.
         let so_custo = Gasto { custo: 0.5, tokens: Tokens::default(), turnos: 1 };
         assert_eq!(dica_com_gasto("Ver", Some(&so_custo)), "Ver\nUS$ 0,50");
@@ -508,8 +510,8 @@ mod testes {
         let estatistica = Estatistica { modelo: "claude-opus-5-5".into(), tempos };
         // O que já havia fica igual, nas mesmas linhas; o novo vem embaixo.
         assert_eq!(
-            dica_do_turno("Ver o que o agente fez neste turno", Some(&gasto), Some(&estatistica)),
-            "Ver o que o agente fez neste turno\n\
+            dica_do_turno("Ver o que o agente fez nesta resposta", Some(&gasto), Some(&estatistica)),
+            "Ver o que o agente fez nesta resposta\n\
              182 mil tokens · US$ 0,84\n\
              8 mil de entrada nova · 170 mil lidos do cache · 4 mil de saída\n\
              96% da entrada veio do cache\n\
@@ -538,32 +540,32 @@ mod testes {
         let so_total = Estatistica { modelo: String::new(), tempos: Tempos { total_ms: 45_000, ..Tempos::default() } };
         assert_eq!(dica_do_turno("Ver", Some(&so_custo), Some(&so_total)), "Ver\nUS$ 0,50\n45 s no total");
         // Conversa antiga, sem o turno no livro: tudo como antes.
-        assert_eq!(dica_do_turno("Ver o que o agente fez neste turno", None, None), "Ver o que o agente fez neste turno");
+        assert_eq!(dica_do_turno("Ver o que o agente fez nesta resposta", None, None), "Ver o que o agente fez nesta resposta");
         assert_eq!(dica_do_turno("Ver", Some(&gasto), None), dica_com_gasto("Ver", Some(&gasto)));
     }
 
     #[test]
     fn cache_quente_ou_frio() {
-        assert_eq!(estado_do_cache(0), "cache frio");
-        assert_eq!(estado_do_cache(180), "cache quente por mais 3 min");
+        assert_eq!(estado_do_cache(0), "cache expirado");
+        assert_eq!(estado_do_cache(180), "cache vale por mais 3 min");
         // Os minutos arredondam para cima: com 2 min 1 s ainda são "3 min", e nunca "0 min".
-        assert_eq!(estado_do_cache(121), "cache quente por mais 3 min");
-        assert_eq!(estado_do_cache(120), "cache quente por mais 2 min");
-        assert_eq!(estado_do_cache(60), "cache quente por mais 1 min");
-        assert_eq!(estado_do_cache(59), "cache quente por mais 59 s");
-        assert_eq!(estado_do_cache(1), "cache quente por mais 1 s");
+        assert_eq!(estado_do_cache(121), "cache vale por mais 3 min");
+        assert_eq!(estado_do_cache(120), "cache vale por mais 2 min");
+        assert_eq!(estado_do_cache(60), "cache vale por mais 1 min");
+        assert_eq!(estado_do_cache(59), "cache vale por mais 59 s");
+        assert_eq!(estado_do_cache(1), "cache vale por mais 1 s");
         // O cache longo, de 1 h.
-        assert_eq!(estado_do_cache(3_420), "cache quente por mais 57 min");
-        assert_eq!(estado_do_cache(3_600), "cache quente por mais 1 h");
+        assert_eq!(estado_do_cache(3_420), "cache vale por mais 57 min");
+        assert_eq!(estado_do_cache(3_600), "cache vale por mais 1 h");
 
         let fim = 1_800_000_000;
         let turno = |ttl: u64| Turno { em: fim, chat: "a".into(), tempos: Tempos { cache_ttl: ttl, ..Tempos::default() }, ..Turno::default() };
         // 5 min de validade, contados do fim do último turno.
-        assert_eq!(linha_do_cache(&turno(300), false, fim + 120).as_deref(), Some("cache quente por mais 3 min"));
-        assert_eq!(linha_do_cache(&turno(300), false, fim + 300).as_deref(), Some("cache frio"));
-        assert_eq!(linha_do_cache(&turno(300), false, fim + 9_000).as_deref(), Some("cache frio"));
+        assert_eq!(linha_do_cache(&turno(300), false, fim + 120).as_deref(), Some("cache vale por mais 3 min"));
+        assert_eq!(linha_do_cache(&turno(300), false, fim + 300).as_deref(), Some("cache expirado"));
+        assert_eq!(linha_do_cache(&turno(300), false, fim + 9_000).as_deref(), Some("cache expirado"));
         // A conta com o cache longo: aos 5 min ainda está quente.
-        assert_eq!(linha_do_cache(&turno(3_600), false, fim + 300).as_deref(), Some("cache quente por mais 55 min"));
+        assert_eq!(linha_do_cache(&turno(3_600), false, fim + 300).as_deref(), Some("cache vale por mais 55 min"));
         // Com o chat trabalhando, e no turno que não diz a validade (o Codex, o de antes disto), nada.
         assert_eq!(linha_do_cache(&turno(300), true, fim + 120), None);
         assert_eq!(linha_do_cache(&turno(0), false, fim + 120), None);
@@ -575,7 +577,7 @@ mod testes {
         assert_eq!(memoria_curta(850 * 1024 * 1024), "850 MB");
         assert_eq!(memoria_curta(1024 * 1024 * 1024), "1,0 GB");
         assert_eq!(memoria_curta(3_328_599_654), "3,1 GB");
-        assert!(dica_da_memoria(3_328_599_654).starts_with("Memória deste chat: 3,1 GB\n"));
+        assert!(dica_da_memoria(3_328_599_654).starts_with("Memória desta conversa: 3,1 GB\n"));
     }
 
     #[test]

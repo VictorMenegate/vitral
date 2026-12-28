@@ -551,7 +551,7 @@ fn mapa(motor: &Motor, chat: &Chat, agentes: &[Agente], ligacoes: &Ligacoes, win
         .when(!resumo.is_empty(), |s| s.child(div().flex_none().metadado().text_color(Cores::tenue()).child(resumo.join(" · "))));
     if agentes.is_empty() {
         let aviso = if rodando {
-            tr!("Este turno ainda não abriu nenhum agente. Quando o Claude dividir o trabalho com subagentes, eles aparecem aqui.")
+            tr!("Esta resposta ainda não abriu nenhum agente. Quando o Claude dividir o trabalho com subagentes, eles aparecem aqui.")
         } else {
             tr!("Esta conversa não abriu nenhum agente. Quando o Claude divide o trabalho com subagentes, eles aparecem aqui.")
         };

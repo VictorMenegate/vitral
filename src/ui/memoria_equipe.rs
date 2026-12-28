@@ -75,7 +75,7 @@ pub fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
             Situacao::Parada if ligada => Some((Cores::tenue(), tr!("Ligada. Para trocar, preencha e teste de novo.").to_string())),
             Situacao::Parada => None,
             Situacao::Testando => Some((Cores::tenue(), tr!("Conferindo com o servidor…").to_string())),
-            Situacao::Ligada(servidor) => Some((Cores::verde(), tr!("Ligada ao {servidor}. Vale a partir da próxima mensagem de cada chat.", servidor = servidor).to_string())),
+            Situacao::Ligada(servidor) => Some((Cores::verde(), tr!("Ligada ao {servidor}. Vale a partir da próxima mensagem de cada conversa.", servidor = servidor).to_string())),
             Situacao::Falhou(motivo) => Some((Cores::vermelho(), motivo.clone())),
         };
         let (m_ligar, m_desligar) = (motor.clone(), motor.clone());
@@ -85,7 +85,7 @@ pub fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
         super::dialogos::moldura(dialogo, largura::M, window)
             .on_close(move |_, _, cx| { s_fechar.update(cx, |s, _| s.fechada = true); })
             .title(super::dialogos::topo(CabecalhoDialogo::new(tr!("Memória da equipe")).subtitulo(
-                div().font_weight(FontWeight::NORMAL).child(tr!("O que um chat aprende ajuda os próximos.")),
+                div().font_weight(FontWeight::NORMAL).child(tr!("O que uma conversa aprende ajuda as próximas.")),
             )))
             .child(
                 v_flex()
@@ -105,7 +105,7 @@ pub fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
                         errou_chave,
                     ))
                     .child(div().metadado().text_color(Cores::tenue()).child(
-                        tr!("Só os aprendizados que o agente registra são compartilhados. O histórico do chat não é enviado automaticamente."),
+                        tr!("Só os aprendizados que o agente registra são compartilhados. O histórico da conversa não é enviado automaticamente."),
                     ))
                     .when(ligada_agora, |s| s.child(
                         botao_fantasma("memoria-consultar", Some(Lucide::Search.into()), tr!("Consultar memória"), TamanhoBotao::Controle, window, cx)
@@ -122,7 +122,7 @@ pub fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
                                 .disabled(testando)
                                 .on_click(move |_, window, cx| {
                                     if let Err(erro) = crate::memoria_equipe::gravar_chave(&pasta_desligar, "") {
-                                        s_desligar.update(cx, |s, _| s.situacao = Situacao::Falhou(format!("Não consegui remover a chave: {erro}")));
+                                        s_desligar.update(cx, |s, _| s.situacao = Situacao::Falhou(tr!("Não consegui remover a chave: {erro}", erro = erro).to_string()));
                                         cx.refresh_windows();
                                         return;
                                     }
@@ -162,7 +162,7 @@ pub fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
                                                     motor.update(cx, |m, cx| m.mudar_config(|c| c.memoria_da_equipe = digitado, cx));
                                                     Situacao::Ligada(servidor)
                                                 }
-                                                Err(erro) => Situacao::Falhou(format!("Não consegui guardar a chave: {erro}")),
+                                                Err(erro) => Situacao::Falhou(tr!("Não consegui guardar a chave: {erro}", erro = erro).to_string()),
                                             },
                                             Err(motivo) => Situacao::Falhou(motivo),
                                         };

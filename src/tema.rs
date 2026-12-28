@@ -141,8 +141,6 @@ pub mod linear {
     /// A barra de baixo: 7 entre as partes de uma pílula de uso, 10 na direita dela.
     pub const USO_VAO: Rems = r(7.);
     pub const USO_DIREITA: Rems = r(10.);
-    /// O botão de texto das Cores (Importar, Copiar): 8 antes e 10 depois do texto.
-    pub const BOTAO_TEXTO_DIREITA: Rems = r(10.);
     /// O aviso do Copiar e do Importar, recuado como as linhas.
     pub const AVISO_LADO: Rems = r(14.);
 }
@@ -192,19 +190,20 @@ pub mod inicio {
     use super::r;
     use gpui_kit::Rems;
     pub const LARGURA: f32 = 600.;
+    /// Dos lados, uma margem só: a do logo, a do passo e a dos botões do pé. No protótipo eram
+    /// três (24, 28 e 20), e o cartão mostrava três começos de linha.
+    pub const LADO: Rems = r(28.);
     pub const TOPO_Y: Rems = r(22.);
-    pub const TOPO_X: Rems = r(24.);
     pub const PILULA_ESQUERDA: Rems = r(7.);
     pub const PILULA_DIREITA: Rems = r(9.);
     pub const PALCO_Y: Rems = r(26.);
-    pub const PALCO_X: Rems = r(28.);
     pub const PASSO_VAO: Rems = r(14.);
     pub const LINHA_Y: Rems = r(8.);
     pub const LINHA_X: Rems = r(10.);
     pub const PASTA_VAO: Rems = r(10.);
     pub const BOTAO_X: Rems = r(11.);
     pub const PE_Y: Rems = r(14.);
-    pub const PE_X: Rems = r(20.);
+    pub const PE_BAIXO: Rems = r(22.);
 }
 
 /// As medidas da página do .md (o `.pagina` do protótipo Linear): 52 à esquerda para a alça, 18 à
@@ -506,15 +505,21 @@ pub fn gradiente_do_pe_do_cartao() -> Background {
     gradiente_do_pe(Cores::cartao_opaco())
 }
 
+/// Do transparente a `cor`, da esquerda para a direita: o fim de uma linha que passa por baixo.
+pub fn esmaecido_para_a_direita(cor: Hsla) -> Background {
+    linear_gradient(90., linear_color_stop(cor.opacity(0.), 0.), linear_color_stop(cor, 1.))
+}
+
 /// Do transparente a `cor`, de cima para baixo: o pé de uma área que rola.
 pub fn gradiente_do_pe(cor: Hsla) -> Background {
     linear_gradient(180., linear_color_stop(cor.opacity(0.), 0.), linear_color_stop(cor, 1.))
 }
 
-/// Logo abaixo da mensagem presa no alto da conversa: da cor do cartão (com a transparência dele)
-/// ao transparente, para o texto recortado sumir aos poucos.
+/// Logo abaixo da mensagem presa no alto da conversa: da cor do cartão ao transparente, para o texto
+/// recortado sumir aos poucos. A cor opaca: com a transparência do cartão, a metade de baixo da
+/// linha recortada ainda aparecia colada na faixa.
 pub fn gradiente_sob_a_presa() -> Background {
-    let cartao = Cores::cartao();
+    let cartao = Cores::cartao_opaco();
     linear_gradient(180., linear_color_stop(cartao, 0.), linear_color_stop(cartao.opacity(0.), 1.))
 }
 
@@ -967,7 +972,11 @@ fn tema_json() -> String {
         // sem a faixa de fora (ver `foco_num_fio`); a 40% passa de 3:1 sobre o cartão.
         ("ring", 0xffffff66),
         ("primary.foreground", v.sobre_destaque),
-        ("button.primary.foreground", v.sobre_destaque),
+        // O botão principal é da cor cheia do escolhido (ver `Variante::primario`).
+        ("button.primary.background", v.primario()[0]),
+        ("button.primary.hover.background", v.primario()[1]),
+        ("button.primary.active.background", v.primario()[2]),
+        ("button.primary.foreground", v.primario()[3]),
         ("sidebar.primary.foreground", v.sobre_destaque),
     ] {
         let alvo = format!("\"{chave}\": \"");
@@ -1222,7 +1231,8 @@ pub mod superficie {
         gaveta: 0x1c1f29fa,
         preto: 0x08090cff,
         recuo: 0x00000066,
-        veu: 0x05060899,
+        // 84% de escuro: com 60%, o texto da conversa e a caixa de baixo competiam com o diálogo.
+        veu: 0x050608d6,
         veu_de_placa: 0x0000008f,
         veu_de_botao: 0x0000005c,
         // As bordas são um fio claro: nos controles, nas peças (o aro) e, mais forte, no que flutua.
@@ -1373,6 +1383,30 @@ pub mod superficie {
         destaque_texto: 0x8ea9ffff,
         ..GRAFITE
     };
+
+    impl Variante {
+        /// O botão principal: em repouso, com o ponteiro, apertado, e a letra. É a cor cheia do
+        /// escolhido, a mesma do enviar, do "+" e do seu balão (28/12/2026: havia três na mesma
+        /// tela, o azul vivo do Aprovar, o branco do Permitir e o marinho do enviar, e no destaque
+        /// claro da paleta do dono a letra branca ficava a 2,8:1). Nos acabamentos em que o
+        /// escolhido é um véu, o destaque.
+        pub fn primario(&self) -> [u32; 4] {
+            if self.selecao & 0xff == 0xff {
+                [self.selecao, clarear(self.selecao, 0.06), clarear(self.selecao, 0.10), 0xffffffff]
+            } else {
+                [self.destaque, self.destaque_hover, self.destaque_ativo, self.sobre_destaque]
+            }
+        }
+    }
+
+    /// A cor com tanto de branco por cima, opaca.
+    fn clarear(cor: u32, quanto: f32) -> u32 {
+        let canal = |deslocamento: u32| {
+            let c = ((cor >> deslocamento) & 0xff) as f32;
+            ((c + (255. - c) * quanto).round() as u32) << deslocamento
+        };
+        canal(24) | canal(16) | canal(8) | 0xff
+    }
 
     /// O acabamento em uso.
     pub const ATUAL: Variante = LINEAR;
@@ -1747,7 +1781,17 @@ impl Cores {
     pub fn destaque_texto() -> Hsla {
         rgba(superficie::atual().destaque_texto).into()
     }
-    /// Texto e ícone por cima do destaque cheio (o "+", o botão primário).
+    /// O fundo do botão principal em repouso, com o ponteiro e apertado, e a letra dele
+    /// (`Variante::primario`).
+    pub fn primario() -> [Hsla; 4] {
+        superficie::atual().primario().map(|c| rgba(c).into())
+    }
+    /// O interruptor ligado: a cor da aba à vista. Com o destaque cheio (um azul claro na paleta do
+    /// dono), a bolinha branca sumia nele e o interruptor gritava mais que o resto da página.
+    pub fn ligado() -> Hsla {
+        Self::selecao_a_vista()
+    }
+    /// Texto e ícone por cima do destaque cheio.
     pub fn sobre_destaque() -> Hsla {
         rgba(superficie::atual().sobre_destaque).into()
     }
@@ -1796,9 +1840,10 @@ impl Cores {
     pub fn divisoria() -> Hsla {
         rgba(superficie::atual().divisoria).into()
     }
-    /// A pastilha do número do painel na lista (protótipo Linear, 25/11/2026).
+    /// A pastilha do número do painel na lista: o texto dela a 14%, como a da aba. Era um azul fixo,
+    /// que sumia numa lista da mesma cor (a paleta do dono).
     pub fn numero() -> Hsla {
-        rgba(0x1a2752ff).into()
+        Self::texto_da_lista().opacity(0.14)
     }
     /// O texto da resposta do agente, um pouco abaixo do corpo (protótipo Linear, 25/11/2026).
     pub fn texto_da_fala() -> Hsla {
@@ -1819,6 +1864,11 @@ impl Cores {
     /// O tênue da lista: seções, horários e atalhos.
     pub fn tenue_da_lista() -> Hsla {
         rgba(superficie::atual().tenue_da_lista).into()
+    }
+    /// O erro escrito numa linha da lista: um vermelho mais claro, porque o de sempre dá 3,3:1
+    /// sobre a linha escolhida.
+    pub fn erro_da_lista() -> Hsla {
+        rgba(0xff9b9bff).into()
     }
     /// A sombra de 1 px na base de dentro das peças.
     pub fn sombra_de_baixo() -> Hsla {
@@ -1847,6 +1897,11 @@ impl Cores {
     /// vista com as peças e os controles sem contorno.
     pub fn traco() -> Hsla {
         rgba(superficie::atual().traco).into()
+    }
+    /// O trilho de um anel de medida: 22% de branco. No traço comum (8%), o anel de uma conta com
+    /// pouco uso sumia no preto, e a pílula parecia não ter medida nenhuma.
+    pub fn trilho_do_anel() -> Hsla {
+        rgba(0xffffff38).into()
     }
     pub fn verde() -> Hsla {
         rgba(0x4ade80ff).into()

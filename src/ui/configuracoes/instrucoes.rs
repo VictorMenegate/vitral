@@ -36,9 +36,8 @@ pub(super) fn abrir(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
         motor,
         Alvo {
             titulo: "Suas instruções",
-            subtitulo: "Para todos os chats",
-            explicacao: "Entram no fim do prompt de sistema de cada chat, do Claude e do Codex, depois do que o Vitral já \
-                         manda. Valem a partir da próxima mensagem.",
+            subtitulo: "Para todas as conversas",
+            explicacao: "Entram no fim do prompt de sistema de cada conversa, do Claude e do Codex, depois do que o Vitral já manda. Valem a partir da próxima mensagem.",
             exemplo: "Rode os testes antes de dizer que terminou.\nMensagens de commit em português.",
             ler: |c| c.instrucoes.clone(),
             gravar: |c, v| c.instrucoes = v,

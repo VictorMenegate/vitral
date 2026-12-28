@@ -474,11 +474,39 @@ pub struct AbrirLinkVitral(pub String);
 /// soltos) nunca.
 pub fn link_permitido(url: &str, do_assistente: bool) -> bool {
     let url = url.trim();
-    let comeca = |p: &str| url.len() > p.len() && url[..p.len()].eq_ignore_ascii_case(p);
+    // Pelo `get`: o corte no meio de uma letra acentuada derrubava a janela.
+    let comeca = |p: &str| url.len() > p.len() && url.get(..p.len()).is_some_and(|inicio| inicio.eq_ignore_ascii_case(p));
     if comeca("http://") || comeca("https://") {
         return true;
     }
     do_assistente && comeca("vitral:") && (ler_link(url).is_some() || ler_comando(url).is_some())
+}
+
+/// O endereço que abre fora do Vitral, para um link que não é `vitral:…`: o que tem esquema (o
+/// `https:`, o `mailto:`) e o `localhost:3000` escrito sem ele. `None` é um caminho do disco: o
+/// `file://`, o "C:\…" (uma letra só não é esquema) e o "mod.rs:120" (depois dos dois pontos vem o
+/// número da linha).
+pub fn endereco_da_web(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.starts_with("localhost:") || url.starts_with("127.0.0.1:") {
+        return Some(format!("http://{url}"));
+    }
+    let (esquema, resto) = url.split_once(':')?;
+    let letras = esquema.len() > 1
+        && esquema.starts_with(|c: char| c.is_ascii_alphabetic())
+        && esquema.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let fora = letras && !esquema.eq_ignore_ascii_case("file") && !resto.starts_with(|c: char| c.is_ascii_digit());
+    fora.then(|| url.to_string())
+}
+
+/// O caminho de um link que não virou `vitral:…`, como foi escrito: sem o `file://`, com os `%XX`
+/// de volta e sem a linha.
+pub fn caminho_solto(url: &str) -> (String, Option<u32>) {
+    let url = url.trim();
+    let cru = if e_file(url) { url[7..].strip_prefix("localhost").unwrap_or(&url[7..]) } else { url };
+    let texto = caminho_do_link(cru).unwrap_or_else(|| cru.to_string());
+    let (caminho, linha) = separar_linha(&texto);
+    (caminho.to_string(), linha)
 }
 
 /// Os arquivos que uma resposta já ligada aponta (os `vitral:arquivo/…` dela), sem repetir, na
@@ -619,7 +647,21 @@ impl super::Janela {
             return;
         }
         let Some(motor) = self.motor.clone() else { return };
-        let Some((caminho, linha)) = ler_link(url) else { return };
+        let (caminho, linha) = match ler_link(url) {
+            Some(achado) => achado,
+            None if url.starts_with("vitral:") => return,
+            // O caminho cru de uma resposta conta da pasta da conversa à vista.
+            None => {
+                let (escrito, linha) = caminho_solto(url);
+                let base = self
+                    .paineis
+                    .get(self.ativo)
+                    .and_then(|p| p.chat.as_ref())
+                    .and_then(|id| motor.read(cx).chat(id).map(|c| c.cwd.clone()))
+                    .unwrap_or_default();
+                (inteiro(&base, &escrito).map_or(escrito, |c| c.to_string_lossy().into_owned()), linha)
+            }
+        };
         let faixa = ler_faixa(url);
         let Ok(inteiro) = dunce::canonicalize(&caminho) else {
             window.push_notification(aviso(Tom::Erro, crate::tr!("{caminho} não existe mais", caminho = caminho)), cx);
@@ -1298,7 +1340,24 @@ mod testes {
     }
 
     #[test]
+    fn o_link_cru_e_da_web_ou_e_um_caminho() {
+        for web in ["https://a.com/b", "mailto:a@b.com", "vscode://file/x"] {
+            assert_eq!(endereco_da_web(web).as_deref(), Some(web));
+        }
+        assert_eq!(endereco_da_web("localhost:3000/x").as_deref(), Some("http://localhost:3000/x"));
+        for caminho in ["src/ui", "relatório final.pdf", "mod.rs:120", "src/a.rs:12", "file:///p/a.rs", "C:\\x\\y.rs", "docs/a:b.md"] {
+            assert_eq!(endereco_da_web(caminho), None, "{caminho}");
+        }
+        assert_eq!(caminho_solto("file:///p/meu%20arquivo.md"), ("/p/meu arquivo.md".to_string(), None));
+        assert_eq!(caminho_solto("src/mod.rs:120"), ("src/mod.rs".to_string(), Some(120)));
+        assert_eq!(caminho_solto("100% pronto.md"), ("100% pronto.md".to_string(), None));
+    }
+
+    #[test]
     fn link_permitido_pela_origem() {
+        // Um acento bem no corte do prefixo já derrubou a janela.
+        assert!(!link_permitido("relató/x", true));
+        assert!(!link_permitido("httpçç://x", false));
         assert!(link_permitido("https://github.com/o/r/pull/1", false));
         assert!(link_permitido("HTTP://exemplo.com", false));
         assert!(!link_permitido("file:///etc/passwd", false));

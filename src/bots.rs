@@ -362,6 +362,18 @@ impl Fluxo {
         comeco..inicio
     }
 
+    /// Quando o fluxo roda sozinho, em poucas letras: "a cada 30 min" ou a hora com os dias dela
+    /// (`Horario::quando`). `None` no que só roda a pedido.
+    pub fn quando_roda(&self) -> Option<String> {
+        if !self.com_hora {
+            return None;
+        }
+        match self.a_cada {
+            Some(minutos) => Some(crate::tr!("a cada {tempo}", tempo = intervalo_escrito(minutos)).to_string()),
+            None => self.horario.as_ref().map(Horario::quando),
+        }
+    }
+
     /// O intervalo chegou: passou o tempo desde a última passada por ele.
     pub fn intervalo_chegou(&self, agora: u64) -> bool {
         self.com_hora && self.a_cada.is_some_and(|minutos| agora.saturating_sub(self.ultima_em.unwrap_or(0)) >= u64::from(minutos.max(INTERVALO_MINIMO)) * 60)
@@ -813,7 +825,40 @@ impl Horario {
     /// Daqui a quantos dias o fluxo roda pela hora: 0 é hoje (ainda não rodou hoje e hoje é dia
     /// dele), 1 é amanhã.
     pub fn dias_ate_rodar(&self, dia_da_semana: u8, rodou_hoje: bool) -> u32 {
-        (0..8u32).find(|d| (*d > 0 || !rodou_hoje) && (self.dias.is_empty() || self.dias.contains(&((u32::from(dia_da_semana) + d) % 7).try_into().unwrap_or(0)))).unwrap_or(0)
+        (0..8u32).find(|d| (*d > 0 || !rodou_hoje) && self.tem_dia(((u32::from(dia_da_semana) + d) % 7) as u8)).unwrap_or(0)
+    }
+
+    /// O dia da semana (0 é segunda) está no horário.
+    pub fn tem_dia(&self, dia: u8) -> bool {
+        self.dias.is_empty() || self.dias.contains(&dia)
+    }
+
+    /// Liga ou desliga um dia da semana. Os sete ligados são a lista vazia (todo dia), e o último
+    /// ligado não desliga: um horário sem dia nenhum não rodaria nunca.
+    pub fn trocar_dia(&mut self, dia: u8) {
+        let mut dias: Vec<u8> = (0..7).filter(|d| self.tem_dia(*d) != (*d == dia)).collect();
+        if dias.is_empty() {
+            return;
+        }
+        if dias.len() == 7 {
+            dias.clear();
+        }
+        self.dias = dias;
+    }
+
+    /// Quando roda, em poucas letras: "às 08:00" (todo dia), "seg. a sex. às 08:00" (três dias ou
+    /// mais seguidos) ou "seg., qua. às 08:00".
+    pub fn quando(&self) -> String {
+        let hora = crate::tr!("às {hora}", hora = self.escrito());
+        let nome = |dia: &u8| crate::i18n::traduzir(crate::modelo::DIAS_CURTOS[usize::from(*dia) % 7]).into_owned();
+        let mut dias = self.dias.clone();
+        dias.sort_unstable();
+        dias.dedup();
+        match dias.as_slice() {
+            [] | [_, _, _, _, _, _, _] => hora.to_string(),
+            [de, .., ate] if dias.len() > 2 && usize::from(ate - de) + 1 == dias.len() => format!("{} {hora}", crate::tr!("{de} a {ate}", de = nome(de), ate = nome(ate))),
+            soltos => format!("{} {hora}", soltos.iter().map(nome).collect::<Vec<_>>().join(", ")),
+        }
     }
 
     /// A hora escrita por inteiro, "8:30" ou "08:30" (ou "17h00"): o campo da tela grava a cada
@@ -827,14 +872,14 @@ impl Horario {
     /// rodou hoje por ela. `dia_da_semana` é 0 na segunda; `minutos` são os do dia (hora × 60 +
     /// minuto), no fuso local.
     pub fn chegou(&self, dia_da_semana: u8, minutos: u32, rodou_hoje: bool) -> bool {
-        !rodou_hoje && (self.dias.is_empty() || self.dias.contains(&dia_da_semana)) && minutos >= self.minutos()
+        !rodou_hoje && self.tem_dia(dia_da_semana) && minutos >= self.minutos()
     }
 
     /// Uma hora marcada passou em branco com o Vitral fechado: entre o dia da última passada e
     /// hoje (sem contar os dois) há um dia do horário. `dias_desde` é quantos dias faz da última;
     /// `dia_da_semana`, o de hoje. Olha até uma semana para trás.
     pub fn perdeu(&self, dias_desde: u32, dia_da_semana: u8) -> bool {
-        (1..dias_desde.min(8)).any(|atras| self.dias.is_empty() || self.dias.contains(&(((u32::from(dia_da_semana) + 14 - atras) % 7) as u8)))
+        (1..dias_desde.min(8)).any(|atras| self.tem_dia(((u32::from(dia_da_semana) + 14 - atras) % 7) as u8))
     }
 
     /// "08:30" (ou `None` se o texto não é uma hora).
@@ -1109,6 +1154,29 @@ mod testes {
         assert_eq!(uteis.dias_ate_rodar(4, true), 3);
         assert_eq!(uteis.dias_ate_rodar(5, false), 2);
         assert_eq!(uteis.dias_ate_rodar(6, false), 1);
+        // Cada dia liga e desliga: os sete viram "todo dia" (a lista vazia), e o último fica.
+        let mut horario = Horario { hora: 8, minuto: 0, dias: vec![] };
+        horario.trocar_dia(6);
+        assert_eq!(horario.dias, [0, 1, 2, 3, 4, 5]);
+        horario.trocar_dia(6);
+        assert!(horario.dias.is_empty());
+        horario.dias = vec![2];
+        horario.trocar_dia(2);
+        assert_eq!(horario.dias, [2]);
+        horario.trocar_dia(0);
+        assert_eq!(horario.dias, [0, 2]);
+        // Em poucas letras: os seguidos numa faixa só, os soltos um a um.
+        assert_eq!(horario.quando(), "seg., qua. às 08:00");
+        assert_eq!((diario.quando().as_str(), uteis.quando().as_str()), ("às 08:30", "seg. a sex. às 08:00"));
+        horario.dias = vec![5, 6];
+        assert_eq!(horario.quando(), "sáb., dom. às 08:00");
+        // O intervalo vale no lugar da hora que ficou guardada; desligado, o fluxo não diz nada.
+        let mut fluxo = Fluxo { com_hora: true, horario: Some(uteis.clone()), a_cada: Some(30), ..Fluxo::default() };
+        assert_eq!(fluxo.quando_roda().as_deref(), Some("a cada 30 min"));
+        fluxo.a_cada = None;
+        assert_eq!(fluxo.quando_roda().as_deref(), Some("seg. a sex. às 08:00"));
+        fluxo.com_hora = false;
+        assert_eq!(fluxo.quando_roda(), None);
         // A hora que passou com o Vitral fechado: um dia do horário entre a última e hoje.
         assert!(!diario.perdeu(0, 2) && !diario.perdeu(1, 2) && diario.perdeu(2, 2) && diario.perdeu(30, 2));
         // Última na sexta, hoje segunda (0): o sábado e o domingo não são dias úteis.

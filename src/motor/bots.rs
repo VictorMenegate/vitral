@@ -395,7 +395,7 @@ impl Motor {
             linhas.push(String::new());
             linhas.extend(self.time.fluxos.iter().map(|f| {
                 let etapas: Vec<&str> = f.etapas.iter().map(|e| self.time.bot(&e.bot).map_or("(sem bot)", |b| b.nome.as_str())).collect();
-                let hora = f.horario.as_ref().filter(|_| f.com_hora).map(|h| format!(" | às {}", h.escrito())).unwrap_or_default();
+                let hora = f.quando_roda().map(|quando| format!(" | {quando}")).unwrap_or_default();
                 format!("- fluxo \"{}\" | etapas: {}{hora}", f.nome, etapas.join(" → "))
             }));
         }
@@ -425,7 +425,7 @@ impl Motor {
         }
         let destino = match self.chat_do_bot(&alvo.id, cx) {
             Ok(destino) => destino,
-            Err(erro) => return Resposta::erro(format!("Não abriu o chat do bot: {erro}")),
+            Err(erro) => return Resposta::erro(format!("Não abriu a conversa do bot, tente de novo: {erro}")),
         };
         let de = format!("{} de \"{}\" (chat {})", if espera { "pedido" } else { "aviso" }, self.nome_de_quem_fala(chat), chat.id);
         let nota = self.contar_ciclo(&chat.id, &destino);
@@ -621,8 +621,8 @@ impl Motor {
     }
 
     /// Marca (ou tira) a hora do fluxo. Marcada para um momento que hoje já passou, a primeira
-    /// passada fica para o próximo dia: senão ligar "Todo dia" às 14h com 08:00 no campo rodava o
-    /// fluxo em 15 s, com você ainda montando.
+    /// passada fica para o próximo dia: senão ligar a hora às 14h com 08:00 no campo rodava o fluxo
+    /// em 15 s, com você ainda montando.
     pub fn marcar_hora_do_fluxo(&mut self, id: &str, com_hora: bool, horario: Horario, cx: &mut Context<Self>) {
         use chrono::{Datelike as _, Timelike as _};
         let local = crate::modelo::no_fuso_local(agora() as i64);

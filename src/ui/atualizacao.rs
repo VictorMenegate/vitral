@@ -194,6 +194,14 @@ fn valor_do_modo(modo: Modo) -> &'static str {
     }
 }
 
+/// O modo que o menu mostra: na cópia que não se atualiza sozinha, o automático só avisa.
+fn valor_a_vista(modo: Modo, sozinha: bool) -> &'static str {
+    match modo {
+        Modo::Automaticas if !sozinha => valor_do_modo(Modo::SoAvisar),
+        modo => valor_do_modo(modo),
+    }
+}
+
 fn modo_do_valor(valor: &str) -> Modo {
     match valor {
         "so_avisar" => Modo::SoAvisar,
@@ -207,28 +215,32 @@ fn modo_do_valor(valor: &str) -> Modo {
 pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Window, cx: &App) -> GrupoDeOpcoes {
     let ancora = if estreito { Anchor::TopLeft } else { Anchor::TopRight };
     let com = |linha: LinhaDeOpcao, controle: AnyElement| if estreito { linha.campo(controle) } else { linha.controle(controle) };
-    let modos = vec![
-        Opcao::new("automaticas", tr!("Automáticas")).descricao(tr!("Baixa e instala sozinho; vale quando você reiniciar")),
+    // A cópia que não se atualiza sozinha (compilada no PC, aberta fora da pasta) não oferece o
+    // automático: o menu dizia "Automáticas" em cima de "sem atualização automática".
+    let sozinha = v.permissao == Permissao::Sozinha;
+    let mut modos = vec![
         Opcao::new("so_avisar", tr!("Só avisar")).descricao(tr!("Avisa da versão nova; você escolhe quando instalar")),
         Opcao::new("desligadas", tr!("Desligadas")).descricao(tr!("Não procura versões novas")),
     ];
+    if sozinha {
+        modos.insert(0, Opcao::new("automaticas", tr!("Automáticas")).descricao(tr!("Baixa e instala sozinho; vale quando você reiniciar")));
+    }
     let modo = menu_escolha(
         "cfg-atualizacoes",
         ancora,
         modos,
-        valor_do_modo(v.modo),
-        "automaticas",
+        valor_a_vista(v.modo, sozinha),
+        if sozinha { "automaticas" } else { "so_avisar" },
         |valor, _, cx| atualizacao::escolher_modo(modo_do_valor(&valor), cx),
         window,
         cx,
     );
     let mut grupo = GrupoDeOpcoes::new(None).linha(com(
-        LinhaDeOpcao::new("cfg-atualizacoes", tr!("Atualizações"))
+        LinhaDeOpcao::new("cfg-atualizacoes", tr!("Modo"))
             .info(
                 tr!("O Vitral procura no GitHub a cada 6 h, confere a assinatura antes de instalar e nunca reinicia \
                  sozinho: a versão nova vale quando você reiniciar."),
-            )
-            .info(tr!("Vale para o app todo.")),
+            ),
         modo,
     ));
     let (procurada, proxima) = v.horas();
@@ -236,7 +248,6 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
     let descricao = div()
         .flex()
         .flex_col()
-        .when_some(linha.origem, |d, origem| d.child(SharedString::from(crate::i18n::traduzir(origem))))
         .child(
             div()
                 .flex()
@@ -247,6 +258,8 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
                 })
                 .child(linha.texto),
         )
+        // De onde veio esta cópia, depois do número dela.
+        .when_some(linha.origem, |d, origem| d.child(SharedString::from(crate::i18n::traduzir(origem))))
         .when_some(linha.erro, |d, (texto, grave)| {
             d.child(div().text_color(if grave { Cores::vermelho() } else { Cores::ambar() }).child(texto))
         });
@@ -333,7 +346,7 @@ fn confirmar_volta(de: String, para: String, trabalhando: usize, window: &mut Wi
             tom: TomConfirmacao::Atencao,
             icone: Lucide::RotateCcw.into(),
             titulo: tr!("Voltar para a {para}?", para = para),
-            texto: tr!("O Vitral reinicia na {para}. Os chats ficam como estão.", para = para),
+            texto: tr!("O Vitral reinicia na {para}. As conversas ficam como estão.", para = para),
             detalhes,
             ok: tr!("Voltar para a {para}", para = para),
             cancelar: tr!("Cancelar").into(),
@@ -570,8 +583,18 @@ mod testes {
     // Sem `use super::*`: o `gpui_kit::*` traz um `test` próprio que encobriria o da biblioteca.
     use super::{
         Aviso, Botao, Erro, Estado, Modo, Novidade, Permissao, Vista, botoes, linha_da_versao, megas, modo_do_valor,
-        texto_do_aviso, texto_do_erro, valor_do_modo, vistas_de_exemplo,
+        texto_do_aviso, texto_do_erro, valor_a_vista, valor_do_modo, vistas_de_exemplo,
     };
+
+    /// Uma cópia que não se instala sozinha (compilada no PC) mostrava "Automáticas", o que ela não faz.
+    #[test]
+    fn a_copia_que_nao_se_atualiza_sozinha_mostra_so_avisar() {
+        assert_eq!(valor_a_vista(Modo::Automaticas, true), valor_do_modo(Modo::Automaticas));
+        assert_eq!(valor_a_vista(Modo::Automaticas, false), valor_do_modo(Modo::SoAvisar));
+        for modo in [Modo::SoAvisar, Modo::Desligadas] {
+            assert_eq!(valor_a_vista(modo, false), valor_do_modo(modo));
+        }
+    }
 
     fn vista(estado: Estado) -> Vista {
         Vista {

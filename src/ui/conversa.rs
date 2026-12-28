@@ -20,7 +20,7 @@ use super::{
     AlternarPainel, Gaveta, Janela,
     NovaConversa, QualFlutuante,
     componentes::{
-        Aba, Anel, CabecalhoPopover, CorpoPopover, EstadoVazio, EventoEscolha, GrupoDeEscolha, ItemDeEscolha,
+        Aba, CabecalhoPopover, CorpoPopover, EstadoVazio, EventoEscolha, GrupoDeEscolha, ItemDeEscolha,
         LarguraPainel, LarguraPopover, PreviaArrasto, Reflexo as _, Simbolo, TamanhoBotao, TomAba,
         botao_fantasma, botao_icone, botao_primario, cor_da_faixa,
         formatar_custo,
@@ -87,7 +87,7 @@ fn linhas_do_historico(motor: &Motor, noutros: &[(String, usize)], so: Option<&[
                 .unwrap_or_default()
         };
         // O estado e o começo da última fala ("Terminou · Pronto, mandei as duas…"), com o quando.
-        let fala = super::falas::estado_e_fala(motor, c);
+        let fala = super::falas::sem_ponto_final(&super::falas::estado_e_fala(motor, c));
         let mut partes: Vec<String> = Vec::new();
         if !fala.is_empty() {
             partes.push(fala);
@@ -112,7 +112,7 @@ fn linhas_do_historico(motor: &Motor, noutros: &[(String, usize)], so: Option<&[
     });
     let recentes = if esperando.is_empty() { None } else { Some("Recentes") };
     let mut linhas: Vec<LinhaDoHistorico> = Vec::new();
-    for (grupo, chats) in [(Some("Esperando você"), esperando), (recentes, ativos), (Some("Arquivados"), arquivados)] {
+    for (grupo, chats) in [(Some("Esperando você"), esperando), (recentes, ativos), (Some("Arquivadas"), arquivados)] {
         linhas.extend(chats.into_iter().map(|c| linha(grupo, c)));
     }
     linhas
@@ -161,7 +161,9 @@ fn grupos_que_casam(
                     };
                 }
                 ItemDeEscolha {
-                    simbolo: Some(Simbolo::Estado(l.sinal)),
+                    // Sem nada a dizer, o lugar do sinal fica vazio: o balão repetido em toda linha
+                    // escondia as que têm estado.
+                    simbolo: Some(l.sinal.map_or(Simbolo::Vazio, |s| Simbolo::Estado(Some(s)))),
                     descricao: Some(l.descricao.clone().into()),
                     termos: Some(l.termos.clone().into()),
                     ..ItemDeEscolha::new(l.chave.clone(), l.titulo.clone())
@@ -247,12 +249,14 @@ pub(super) fn jeito_das_abas(
     if disponivel <= 0. {
         return jeito;
     }
-    let (natural_a_vista, minima_a_vista) = a_vista;
     loop {
         let titulos: Vec<usize> = (0..n).filter(|i| jeito[*i] == JeitoDaAba::Titulo).collect();
-        // Todas as com título (a à vista também) dividem o lugar por igual (`teto_por_igual`); a
-        // de fundo que ficaria abaixo do mínimo dela vira ícone, a mais estreita primeiro.
-        let teto = teto_por_igual(livre_para_titulos(disponivel, &jeito, (so_icone, mais, vao)), &com_a_vista(natural_a_vista, &titulos, naturais));
+        // Todas as com título (a à vista também) dividem o lugar por igual, e a à vista não desce do
+        // mínimo dela: o que falta sai das de fundo (`tetos_das_abas`). A de fundo que ficaria abaixo
+        // do mínimo dela vira ícone, a mais estreita primeiro.
+        let de_fundo: Vec<f32> = titulos.iter().map(|i| naturais[*i]).collect();
+        let livre = livre_para_titulos(disponivel, &jeito, (so_icone, mais, vao));
+        let (_, teto) = tetos_das_abas(livre, a_vista, &de_fundo);
         if let Some(i) = titulos
             .iter()
             .copied()
@@ -262,13 +266,8 @@ pub(super) fn jeito_das_abas(
             jeito[i] = JeitoDaAba::Icone;
             continue;
         }
-        if natural_a_vista.min(teto) >= minima_a_vista {
+        if !titulos.is_empty() || livre >= a_vista.1 {
             return jeito;
-        }
-        // A aba à vista abaixo do mínimo dela: primeiro a de fundo mais estreita vira ícone.
-        if let Some(i) = titulos.iter().copied().min_by(|a, b| naturais[*a].total_cmp(&naturais[*b])) {
-            jeito[i] = JeitoDaAba::Icone;
-            continue;
         }
         // Nem com as de fundo em ícone a aba à vista chega ao mínimo dela: a mais antiga sai.
         match (0..n).find(|i| jeito[*i] != JeitoDaAba::Fora) {
@@ -278,16 +277,25 @@ pub(super) fn jeito_das_abas(
     }
 }
 
+/// O teto da aba à vista e o das de fundo que têm título, em `livre`: todas por igual e, quando a
+/// parte igual não chega ao mínimo da que está à vista, ela fica com o mínimo e as de fundo repartem
+/// o resto. Antes a de fundo virava bolinha para a à vista crescer, com lugar para o nome das duas
+/// (três abas numa faixa de 396: duas bolinhas e 100 px vazios).
+fn tetos_das_abas(livre: f32, (natural, minima): (f32, f32), de_fundo: &[f32]) -> (f32, f32) {
+    let todas: Vec<f32> = std::iter::once(natural).chain(de_fundo.iter().copied()).collect();
+    let igual = teto_por_igual(livre, &todas);
+    if natural.min(igual) >= minima {
+        return (igual, igual);
+    }
+    (minima, teto_por_igual((livre - minima).max(0.), de_fundo))
+}
+
 /// O lugar da faixa para os títulos: o que sobra dos vãos, das abas em ícone e do "+N" das que
 /// saíram.
 pub(super) fn livre_para_titulos(disponivel: f32, jeito: &[JeitoDaAba], (so_icone, mais, vao): (f32, f32, f32)) -> f32 {
     let conta = |j: JeitoDaAba| jeito.iter().filter(|x| **x == j).count() as f32;
     let com_mais = if conta(JeitoDaAba::Fora) > 0. { mais + vao } else { 0. };
     (disponivel - vao * (jeito.len() as f32 - conta(JeitoDaAba::Fora)) - so_icone * conta(JeitoDaAba::Icone) - com_mais).max(0.)
-}
-
-fn com_a_vista(natural_a_vista: f32, titulos: &[usize], naturais: &[f32]) -> Vec<f32> {
-    std::iter::once(natural_a_vista).chain(titulos.iter().map(|i| naturais[*i])).collect()
 }
 
 /// O teto que reparte `livre` por igual entre abas que pedem `naturais`: a que pede menos que a
@@ -364,7 +372,7 @@ fn menu_do_painel(
         /// O modo foco (Ctrl+Alt) ligado.
         foco: bool,
         direita_aberta: bool,
-        /// O que a direita mostra (o arquivo aberto ou Este chat).
+        /// O que a direita mostra (o arquivo aberto ou os Detalhes).
         direita: Direita,
         rotulo: Option<String>,
     }
@@ -399,7 +407,7 @@ fn menu_do_painel(
     };
     // Linear (26/11/2026): sem o rótulo do custo e do modelo em cima, como o menu da conversa do
     // protótipo (o custo mora no popover do contexto).
-    let mut menu = menu.min_w(tam(window, 272.)).max_w(tam(window, 320.));
+    let mut menu = menu.min_w(tam(window, 260.)).max_w(tam(window, 260.));
     let _ = d.rotulo;
     // Linear (25/11/2026): o Modo foco (Ctrl+Alt) e o painel da direita em todo painel; saíram o
     // Maximizar (é o clique duplo na aba) e o "Nova conversa ao lado". O antigo "modo foco em todos
@@ -457,11 +465,13 @@ pub(super) fn uso_da_conversa(motor: &Motor, chat: &Chat, extras: Vec<AnyElement
         h_flex()
             .h(r(28.))
             .gap(esp::E8)
-            .child(div().flex_none().w(r(104.)).metadado().text_color(Cores::tenue()).child(rotulo))
+            .child(div().flex_none().metadado().text_color(Cores::tenue()).child(rotulo))
+            // O valor na ponta, na mesma coluna da porcentagem do cabeçalho.
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
+                    .justify_end()
                     .gap(esp::E6)
                     .text_size(r(13.))
                     .line_height(r(18.))
@@ -500,23 +510,16 @@ pub(super) fn uso_da_conversa(motor: &Motor, chat: &Chat, extras: Vec<AnyElement
         ),
         None => (None, valor_do_uso(chat.agente, None, &custo)),
     };
-    let tokens = contexto.map(|(usados, (fracao, _, janela))| {
-        h_flex()
-            .gap(esp::E6)
-            .child(Anel::new("uso-contexto", fracao).diametro(20.).cor(cor_da_faixa(fracao, Cores::destaque())).encher())
-            .child(div().truncate().child(tr!(
-                "{usados} de {janela}",
-                usados = composer::milhares(usados),
-                janela = composer::milhares(janela)
-            )))
-            .into_any_element()
+    // Sem outro anel: o do cabeçalho já é o do contexto.
+    let tokens = contexto.map(|(usados, (_, _, janela))| {
+        texto(tr!("{usados} de {janela}", usados = composer::milhares(usados), janela = composer::milhares(janela)).to_string())
     });
     CorpoPopover::new(LarguraPopover::P320)
         .cabecalho(CabecalhoPopover::Escolha {
             simbolo,
             titulo: tr!("Contexto"),
             valor: Some((valor.into(), Cores::forte())),
-            dica: None,
+            direita: None,
         })
         .child(
             v_flex()
@@ -526,19 +529,10 @@ pub(super) fn uso_da_conversa(motor: &Motor, chat: &Chat, extras: Vec<AnyElement
                 .when_some(tokens, |s, t| s.child(linha(tr!("Tokens"), t)))
                 .children(extras),
         )
-        .rodape(
-            h_flex()
-                .gap(esp::E8)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .metadado()
-                        .text_color(Cores::tenue())
-                        .child(nota_do_uso(chat.agente)),
-                )
-                .child(div().flex_none().child(acao)),
-        )
+        // A nota na largura toda e a ação embaixo: lado a lado, a nota virava quatro linhas de três
+        // palavras.
+        .rodape(div().metadado().text_color(Cores::tenue()).child(nota_do_uso(chat.agente)))
+        .rodape(h_flex().justify_end().child(acao))
 }
 
 /// Quanto as ações do cabeçalho (foco, "⋯", painel da direita) ficam apagadas enquanto o
@@ -655,7 +649,7 @@ impl Janela {
                     .into_any_element()
             }
             _ => {
-                // O "Comece um chat" entra com fade e 8 px de baixo quando aparece (fechou a
+                // O "Comece uma conversa" entra com fade e 8 px de baixo quando aparece (fechou a
                 // última conversa do painel).
                 let nova = ix.is_some_and(|ix| self.paineis[ix].ja_vistos.borrow_mut().novo("vazio"));
                 entrada(SharedString::from(format!("entra-vazio-{painel_id}")), nova, De::Baixo, div().flex_1().flex().flex_col().child(self.sem_conversa(window, cx)))
@@ -1055,7 +1049,16 @@ impl Janela {
             .text_color(Cores::tenue())
             .child(marca)
             .child(div().flex_none().child(tr!("Conversa do subagente, só leitura")))
-            .when(!estado.is_empty(), |s| s.child(div().flex_none().text_color(Cores::apagado()).child("·")).child(div().min_w_0().truncate().child(estado)));
+            .when(!estado.is_empty(), |s| s.child(div().flex_none().text_color(Cores::apagado()).child("·")).child(div().min_w_0().truncate().child(estado)))
+            // Sem caixa aqui, explicar uma recusa ou dizer o que mudar é na conversa que chamou.
+            .when(espera, |s| {
+                let pai = sub.pai.clone();
+                s.child(div().flex_1()).child(
+                    botao_fantasma(SharedString::from(format!("responder-na-conversa-{}", sub.chamada)), None, tr!("Abrir a conversa"), TamanhoBotao::Linha, window, cx)
+                        .tooltip(tr!("Para responder escrevendo"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.responder_na_caixa(&pai, window, cx))),
+                )
+            });
         v_flex()
             .flex_none()
             .w_full()
@@ -1221,22 +1224,21 @@ impl Janela {
         // O teto de cada aba com título, igual para todas: o lugar que sobra dividido por igual,
         // com quem pede menos ficando com o que pede (dono, 17/11/2026: "deixar mais igual
         // todos"). Sem aperto, cada uma com o título inteiro (até o teto natural).
-        let teto = {
+        let (teto_a_vista, teto) = {
             let livre = livre_para_titulos(
                 painel.largura_abas.as_f32(),
                 &jeitos,
                 (tam(window, ABA_SO_ICONE).as_f32(), tam(window, BOTAO_MAIS).as_f32(), tam(window, 6.).as_f32()),
             );
-            let com_titulo: Vec<f32> = std::iter::once(natural_a_vista.as_f32())
-                .chain(jeitos.iter().zip(&naturais).filter(|(j, _)| **j == JeitoDaAba::Titulo).map(|(_, n)| *n))
-                .collect();
-            let teto = teto_por_igual(livre, &com_titulo);
+            let com_titulo: Vec<f32> = jeitos.iter().zip(&naturais).filter(|(j, _)| **j == JeitoDaAba::Titulo).map(|(_, n)| *n).collect();
             // Antes da primeira medida da faixa (o painel acabou de abrir), o título inteiro: com a
             // largura zero, o teto zerava e as abas de fundo piscavam encolhidas por um quadro.
-            let teto = if painel.largura_abas <= px(0.) { f32::INFINITY } else { teto };
-            px(if teto.is_finite() { teto } else { teto_natural.as_f32() }.floor())
+            let sem_medida = painel.largura_abas <= px(0.);
+            let em_px = |teto: f32| px(if teto.is_finite() && !sem_medida { teto } else { teto_natural.as_f32() }.floor());
+            let (a_vista, de_fundo) = tetos_das_abas(livre, (natural_a_vista.as_f32(), minima_a_vista.as_f32()), &com_titulo);
+            (em_px(a_vista), em_px(de_fundo))
         };
-        let a_vista_maxima = teto.max(minima_a_vista);
+        let a_vista_maxima = teto_a_vista.max(minima_a_vista);
         let jeito_de = |id: &str| fundo.iter().position(|c| c.id == id).map_or(JeitoDaAba::Titulo, |i| jeitos[i]);
         painel
             .abas
@@ -1534,7 +1536,7 @@ impl Janela {
             .trigger(botao_icone(
                 ("historico-painel", painel_id as usize),
                 Lucide::Plus,
-                tr!("Novo chat ou recentes"),
+                tr!("Nova conversa ou recentes"),
                 TamanhoBotao::Linha,
                 window,
                 cx,
@@ -1616,10 +1618,10 @@ impl Janela {
                 LinhaDoHistorico {
                     grupo: Some(GRUPO_DE_ACAO),
                     chave: NOVO_CHAT_NO_PAINEL.into(),
-                    titulo: tr!("Novo chat").to_string(),
+                    titulo: tr!("Nova conversa").to_string(),
                     descricao: String::new(),
                     sinal: None,
-                    termos: tr!("novo chat criar conversa").to_string(),
+                    termos: tr!("nova conversa criar chat").to_string(),
                 },
             );
         }
@@ -1813,11 +1815,10 @@ impl Janela {
     }
 
     fn sem_conversa(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let vazio = EstadoVazio::new(Lucide::MessageSquarePlus, tr!("Comece um chat"))
-            .texto(tr!("Cada chat trabalha direto numa pasta do seu computador, como num terminal. Sem pasta, ele ganha uma vazia só dele."))
+        let vazio = EstadoVazio::new(Lucide::MessageSquarePlus, tr!("Comece uma conversa"))
             .acao(
-                botao_primario("comecar", Some(Lucide::Plus.into()), tr!("Novo chat"), TamanhoBotao::Controle, window, cx)
-                    .tooltip_with_action(tr!("Novo chat"), &NovaConversa, None)
+                botao_primario("comecar", Some(Lucide::Plus.into()), tr!("Nova conversa"), TamanhoBotao::Controle, window, cx)
+                    .tooltip_with_action(tr!("Nova conversa"), &NovaConversa, None)
                     .on_click(cx.listener(|this, _, window, cx| this.novo_chat_direto(window, cx))),
             )
             .acao(
@@ -1828,7 +1829,7 @@ impl Janela {
     }
 }
 
-/// O que o painel da direita mostra: o arquivo aberto ou Este chat.
+/// O que o painel da direita mostra: o arquivo aberto ou os Detalhes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Direita {
     Arquivo,
@@ -1841,14 +1842,14 @@ impl Direita {
         match self {
             // Curtos (Linear, 25/11/2026): o visto ao lado já diz se está à vista.
             Direita::Arquivo => tr!("Arquivo aberto"),
-            Direita::EsteChat => tr!("Este chat"),
+            Direita::EsteChat => tr!("Detalhes"),
         }
     }
 }
 
 #[cfg(test)]
 mod testes {
-    use super::{JeitoDaAba, LinhaDoHistorico, grupos_que_casam, jeito_das_abas, modelo_da_conversa, nota_do_uso, teto_por_igual, valor_do_uso};
+    use super::{JeitoDaAba, LinhaDoHistorico, grupos_que_casam, jeito_das_abas, modelo_da_conversa, nota_do_uso, teto_por_igual, tetos_das_abas, valor_do_uso};
     use crate::modelo::Chat;
 
     /// O Codex não diz o custo: o popover do contexto mostra só a porcentagem e não fala do preço.
@@ -1880,7 +1881,7 @@ mod testes {
             .into_iter()
             .map(|c| (c.id.clone(), crate::ui::lateral::preparado(&cache, c)))
             .collect();
-        let linhas = vec![linha("b", "Ajustes", None), linha("a", "Integração do Tiny", None), linha("c", "Outro", Some("Arquivados"))];
+        let linhas = vec![linha("b", "Ajustes", None), linha("a", "Integração do Tiny", None), linha("c", "Outro", Some("Arquivadas"))];
         let achados = grupos_que_casam(&linhas, &preparados, "integracao");
         let chaves: Vec<String> = achados.iter().flat_map(|g| g.itens.iter().map(|i| i.chave.to_string())).collect();
         // O que casa no título vem antes do que casa só numa fala, mesmo sendo mais antigo.
@@ -1888,7 +1889,7 @@ mod testes {
         // Sem busca, tudo, na ordem e nos grupos de antes.
         let todos = grupos_que_casam(&linhas, &preparados, "");
         assert_eq!(todos.len(), 2);
-        assert_eq!(todos[1].titulo.as_ref().map(|t| t.to_string()), Some("Arquivados".to_string()));
+        assert_eq!(todos[1].titulo.as_ref().map(|t| t.to_string()), Some("Arquivadas".to_string()));
     }
 
     /// Com espaço, todas com título; apertando, todas dividem por igual e só vira ícone a de fundo
@@ -1903,15 +1904,18 @@ mod testes {
         let (naturais, minimos) = ([150., 110.], [114., 108.]);
         let jeito = |largura: f32| jeito_das_abas(largura, (200., 140.), &naturais, &minimos, (36., 40., 6.));
         assert_eq!(jeito(500.), [Titulo, Titulo]);
-        // 400: as três dividem 388 com teto de 139: a à vista ficaria 1 abaixo dos 140 dela, e a
-        // mais estreita de fundo vira ícone; as outras duas cabem inteiras.
-        assert_eq!(jeito(400.), [Titulo, Icone]);
+        // 400: as três dividem 388 com teto de 139: a à vista ficaria 1 abaixo dos 140 dela, fica com
+        // os 140, e as de fundo repartem o resto (138 e 110): todas com título.
+        assert_eq!(jeito(400.), [Titulo, Titulo]);
+        assert_eq!(tetos_das_abas(388., (200., 140.), &[150., 110.]), (140., 138.));
+        // Com lugar para a parte igual, o teto é um só.
+        assert_eq!(tetos_das_abas(450., (200., 140.), &[150., 110.]), (190., 190.));
         // O teto: quem pede menos que a parte fica com o que pede, e o resto se divide.
         assert_eq!(teto_por_igual(300., &[50., 200., 200.]), 125.);
         assert!(teto_por_igual(500., &[50., 200., 200.]).is_infinite());
-        // 340: com teto de 109, a de 150 não chega aos 114 dela e vira ícone; a de 110 fica com
-        // título (antes as duas viravam bolinha).
-        assert_eq!(jeito(340.), [Icone, Titulo]);
+        // 340: tirados os 140 da à vista, sobram 188 para duas que pedem 114 e 108: a mais estreita
+        // vira ícone e a outra fica com o título.
+        assert_eq!(jeito(340.), [Titulo, Icone]);
         // 200: com as duas em ícone sobram 116 para a aba à vista, menos que os 140 dela. A mais
         // antiga sai, mas o "+N" (40 e o vão) ocupa mais que ela: sai a outra também, e sobram 154.
         assert_eq!(jeito(200.), [Fora, Fora]);

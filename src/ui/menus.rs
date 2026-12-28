@@ -62,16 +62,16 @@ pub(super) fn menu_conversa(
         .iter()
         .filter(|i| i.chat.as_deref() == Some(chat) && i.coluna != crate::ideias::Coluna::Feitas)
         .count();
-    let rotulo_ideias = if ideias == 0 { tr!("Ideias").to_string() } else { tr!("Ideias ({n})", n = ideias).to_string() };
+    // Sem nenhuma, o item guarda uma; com alguma, mostra as que há.
+    let rotulo_ideias = if ideias == 0 { tr!("Guardar ideia…").to_string() } else { tr!("Ideias ({n})", n = ideias).to_string() };
     let (i1, i2, i3, i4, i5, i6, i7) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id);
     let (m1, m2, m3) = (motor.clone(), motor.clone(), motor.clone());
-    menu.when(ao_lado, |menu| {
-        menu.item(
-            acao(tr!("Abrir ao lado"), Lucide::Columns2, &janela, move |this, window, cx| {
-                this.abrir_ao_lado(i1.clone(), None, window, cx)
-            })
-            .disabled(!cabe),
-        )
+    // Sem lugar para mais um painel (ou já aberta), o item sai: cinza, no alto do menu, ele era o
+    // primeiro que o olho lia.
+    menu.when(ao_lado && cabe, |menu| {
+        menu.item(acao(tr!("Abrir ao lado"), Lucide::Columns2, &janela, move |this, window, cx| {
+            this.abrir_ao_lado(i1.clone(), None, window, cx)
+        }))
         .separator()
     })
     .item(acao(tr!("Renomear…"), Lucide::Pencil, &janela, move |this, window, cx| {
@@ -91,7 +91,7 @@ pub(super) fn menu_conversa(
     .separator()
     .when(pode_marcar_nao_lido, |menu| {
         menu.item(
-            PopupMenuItem::new(tr!("Não lido"))
+            PopupMenuItem::new(tr!("Marcar não lida"))
                 .icon(Lucide::CircleDot)
                 .on_click(move |_, _, cx| m3.update(cx, |m, cx| m.marcar_nao_lido(&i6, cx))),
         )

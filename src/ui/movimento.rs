@@ -272,7 +272,7 @@ pub fn entrada_em<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, n
 }
 
 /// A `entrada` que espera `atraso` antes de andar: os grupos de um painel entram um depois do outro
-/// quando o assunto dele troca (o "Este chat" ao mudar de chat). Como a `entrada`, só toca quando
+/// quando o assunto dele troca (o "Detalhes" ao mudar de chat). Como a `entrada`, só toca quando
 /// `nova`; remontado, o grupo aparece pronto.
 pub fn entrada_depois_em<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, nova: bool, de: De, atraso: Duration, d: Duration, el: E) -> ComEstado {
     let id = id.into();
@@ -915,9 +915,9 @@ pub fn escolher_animacoes(escolha: Animacoes, cx: &mut App) {
 
 /// O aviso da escolha "Do sistema" nas Configurações, com o sistema sem animações.
 pub const SISTEMA_SEM_ANIMACOES: &str = if cfg!(windows) {
-    "O Windows está sem os efeitos de animação: tudo aparece pronto."
+    "Desligadas no Windows"
 } else {
-    "O GNOME está sem animações: tudo aparece pronto."
+    "Desligadas no GNOME"
 };
 
 /// Movimento reduzido no sistema: o GNOME com as animações desligadas, o Windows com os "Efeitos de

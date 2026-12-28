@@ -32,6 +32,9 @@ pub enum Simbolo {
     /// O estado de um chat, como o ícone dele na lista (`icone_de_estado`): se copia, para as
     /// listas de escolha que desenham a cada quadro.
     Estado(Option<Sinal>),
+    /// O lugar do símbolo, sem nada: os títulos de uma lista em que só algumas linhas têm o que
+    /// mostrar continuam na mesma coluna.
+    Vazio,
     Elemento(AnyElement),
 }
 
@@ -55,6 +58,7 @@ impl Simbolo {
             Simbolo::Anel { fracao, cor } => Simbolo::Anel { fracao: *fracao, cor: *cor },
             Simbolo::Imagem(imagem) => Simbolo::Imagem(imagem.clone()),
             Simbolo::Estado(sinal) => Simbolo::Estado(*sinal),
+            Simbolo::Vazio => Simbolo::Vazio,
             Simbolo::Elemento(_) => return None,
         })
     }
@@ -67,6 +71,9 @@ impl Simbolo {
                 .flex_none()
                 .when_some(cor, |i, cor| i.text_color(cor))
                 .into_any_element(),
+            // Pequeno, o logo vai solto, como na caixa e no cabeçalho da resposta: o disco cheio
+            // (branco nos que não têm cor de fundo) só no tamanho de ilustração.
+            Simbolo::Marca(marca) if lado <= 20. => marca.glifo(lado),
             Simbolo::Marca(marca) => marca.disco(lado).into_any_element(),
             Simbolo::Glifo(marca) => marca.glifo(lado),
             Simbolo::Papel(papel) => papel.circulo(lado).into_any_element(),
@@ -80,6 +87,7 @@ impl Simbolo {
                 .into_any_element(),
             Simbolo::Imagem(imagem) => img(imagem).flex_none().size(r(lado)).into_any_element(),
             Simbolo::Estado(sinal) => icone_de_estado(sinal, lado).into_any_element(),
+            Simbolo::Vazio => div().flex_none().size(r(lado)).into_any_element(),
             Simbolo::Elemento(elemento) => elemento,
         }
     }

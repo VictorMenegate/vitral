@@ -74,6 +74,10 @@ os eventos do hook (só com `--include-hook-events`) e pede a permissão à ferr
 `--permission-prompt-tool`, sem o motivo (ele só vem no evento do hook). Sem essa ferramenta nos
 argumentos, a chamada volta recusada com o motivo do hook como erro, sem perguntar a ninguém.
 
+Com `[pedidos <Nome> <detalhe>; <Nome> <detalhe>; ...]`, encena chamadas em paralelo que pedem
+permissão ao mesmo tempo (as de uma resposta só): cada uma tem o pedido dela, e o turno segue quando
+todas voltam.
+
 Com `[pergunta <Cabeçalho> | <pergunta> | <opção>: <descrição>; <opção>; ...]` (e `[pergunta+ ...]`
 para a que aceita várias, o `multiSelect`), encena a AskUserQuestion como o 2.1.328: todas as
 perguntas da mensagem numa chamada só, o pedido à ferramenta do `--permission-prompt-tool` com as
@@ -1566,6 +1570,39 @@ def pedir_permissao(numero, nome, entrada, id_):
     return decisao
 
 
+# `[pedidos Nome detalhe; Nome detalhe]`: chamadas em paralelo, cada uma com o pedido dela.
+PEDIDOS = re.compile(r"\[pedidos ([^\]]+)\]")
+
+
+def encenar_pedidos(texto):
+    """Cada `[pedidos ...]` vira as chamadas em paralelo de uma resposta só: os tool_use juntos, e um
+    pedido de permissão de cada um sem esperar o do outro. O turno segue quando todas voltam."""
+    proprio = "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith(">"))
+    for n, lista in enumerate(PEDIDOS.findall(proprio), start=1):
+        chamadas = []
+        for i, item in enumerate((p.strip() for p in lista.split(";") if p.strip()), start=1):
+            nome, _, detalhe = item.partition(" ")
+            chamadas.append((9500 + n * 100 + i, f"toolu_falso_q{n}_{i}", nome, detalhe.strip()))
+        for _, id_, nome, detalhe in chamadas:
+            emitir({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id_, "name": nome, "input": entrada_da_ferramenta(nome, detalhe)}]}})
+
+        def uma(numero, id_, nome, detalhe):
+            decisao = pedir_permissao(numero, nome, entrada_da_ferramenta(nome, detalhe), id_) or {}
+            permitiu = decisao.get("behavior") == "allow"
+            anotar({"pedido": nome, "permitiu": permitiu})
+            resultado = f"(claude falso) {nome} em {detalhe}" if permitiu else decisao.get("message") or "negado"
+            emitir({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id_, "content": resultado, "is_error": not permitiu}]}})
+
+        threads = [threading.Thread(target=uma, args=c, daemon=True) for c in chamadas]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        absorver_fila()
+
+
 # `[pergunta Cabeçalho | pergunta | opção: descrição; opção]`; com `+`, aceita várias.
 PERGUNTA = re.compile(r"\[pergunta(\+?) ([^\]|]+?)\s*\|\s*([^\]|]+?)\s*\|\s*([^\]]+)\]")
 # O que foi respondido, para o fim da resposta do turno.
@@ -1710,6 +1747,7 @@ if revisando:
 else:
     fingir_ferramentas(texto)
 encenar_hooks(texto)
+encenar_pedidos(texto)
 encenar_perguntas(texto)
 encenar_planos(texto)
 encenar_compactacao(texto)

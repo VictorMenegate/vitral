@@ -34,12 +34,9 @@ pub struct Painel {
     pub composer: Entity<TextareaState>,
     /// Máximo de linhas da caixa, que diminui em janela baixa.
     pub linhas_caixa: usize,
-    /// O esforço na caixa só com o ícone porque inteiro ele não cabia ao lado do modelo (ia para
-    /// a segunda linha, que fica escondida, e sumia: dono, 24/11/2026). Guarda a largura que ele
-    /// pedia inteiro, para voltar quando houver lugar (`composer::decidir_esforco`).
-    pub esforco_compacto: Option<Pixels>,
-    /// Na caixa estreita, o chip do modelo só com a marca porque o nome da família não coube.
-    pub modelo_so_icone: Option<Pixels>,
+    /// A largura da fileira dos controles da caixa no último desenho, em px a 100%: decide o que
+    /// entra nela (`fileira::Pecas::na_largura`). Zero antes de medir.
+    pub fileira: std::rc::Rc<std::cell::Cell<f32>>,
     pub rolagem: ScrollHandle,
     pub leitura: super::mensagens::Leitura,
     pub seguindo: bool,
@@ -545,7 +542,7 @@ impl Janela {
             },
         ));
         // O histórico do cabeçalho: escolher um chat mostra ele neste painel, como uma aba.
-        let busca_historico = cx.new(|cx| ListaDeEscolha::new(&tr!("Buscar chat"), window, cx));
+        let busca_historico = cx.new(|cx| ListaDeEscolha::new(&tr!("Buscar conversa"), window, cx));
         self._assinaturas.push(cx.subscribe_in(&busca_historico, window, move |this, _, evento: &EventoEscolha, window, cx| {
             this.escolheu_no_historico(id, evento, window, cx)
         }));
@@ -566,8 +563,7 @@ impl Janela {
             abas: Vec::new(),
             composer,
             linhas_caixa: super::composer::LINHAS_CAIXA,
-            esforco_compacto: None,
-            modelo_so_icone: None,
+            fileira: Default::default(),
             rolagem: ScrollHandle::new(),
             mostrar_historico: crate::importar::ITENS_POR_VEZ,
             preservar_topo: None,
@@ -709,7 +705,8 @@ impl Janela {
         painel.ja_vistos.borrow_mut().esquecer();
     }
 
-    /// O fundo da caixa de cada painel: logo depois de um Esc, "O que fazer em vez disso? Enter
+    /// O fundo da caixa de cada painel: com um pedido aberto, o que escrever ali faz com ele
+    /// (`composer::pede_na_caixa`); logo depois de um Esc, "O que fazer em vez disso? Enter
     /// continua"; com a sugestão da próxima mensagem, ela e o Tab que a aceita; fora disso, o
     /// texto de sempre (item 6.2).
     pub(super) fn acertar_dicas_das_caixas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -720,11 +717,13 @@ impl Janela {
             let Some(chat) = painel.chat.clone() else {
                 continue;
             };
-            let (parou, sugestao) = {
+            let (pedido, parou, sugestao) = {
                 let m = motor.read(cx);
-                (m.parou_por_voce(&chat), m.sugestao(&chat).map(str::to_string))
+                (super::composer::pede_na_caixa(super::composer::enter_no_turno(m, &chat)), m.parou_por_voce(&chat), m.sugestao(&chat).map(str::to_string))
             };
-            let dica: SharedString = if parou {
+            let dica: SharedString = if let Some(pedido) = pedido {
+                pedido
+            } else if parou {
                 tr!("O que fazer em vez disso? Enter continua")
             } else if let Some(sugestao) = sugestao {
                 format!("{sugestao}  ·  Tab").into()
@@ -765,6 +764,51 @@ impl Janela {
         self.paineis.get(self.ativo).map(|p| p.composer.clone())
     }
 
+    /// As Ideias, os Bots ou o navegador na janela inteira cobrem as conversas: os atalhos delas não
+    /// agem no que não está à vista (o Ctrl+W fechava a aba escondida, e o Esc parava a resposta).
+    pub(super) fn tela_na_frente(&self) -> bool {
+        self.quadro.is_some() || self.time.is_some() || self.navegador.is_some()
+    }
+
+    /// Fecha a tela que cobre as conversas e devolve o cursor à caixa. Devolve se havia uma.
+    pub(super) fn fechar_a_tela_da_frente(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.navegador.is_some() {
+            self.fechar_navegador_cheio(window, cx);
+        } else if self.quadro.is_some() || self.time.is_some() {
+            self.fechar_quadro(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Abrir uma conversa (da lista, de um aviso, de um cartão) tira da frente a tela que a cobre,
+    /// sem mexer no cursor.
+    fn largar_a_tela_da_frente(&mut self, cx: &mut Context<Self>) {
+        if self.quadro.take().is_some() | self.time.take().is_some() {
+            self.vista_da_lista.update(cx, |_, cx| cx.notify());
+        }
+        if self.navegador.take().is_some()
+            && let Some(motor) = self.motor.clone()
+        {
+            motor.update(cx, |m, cx| m.devolver_paginas(cx));
+        }
+    }
+
+    /// Depois de trocar o painel ativo: o cursor na caixa de outro painel traria o ativo de volta para
+    /// ele (a caixa com o foco ativa o painel dela), como no clique de uma notificação, que abria a
+    /// conversa certa e escrevia na antiga.
+    fn trazer_o_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let noutro = self
+            .paineis
+            .iter()
+            .enumerate()
+            .any(|(ix, p)| ix != self.ativo && p.composer.read(cx).focus_handle(cx).is_focused(window));
+        if noutro {
+            self.focar_composer(window, cx);
+        }
+    }
+
     /// Alt+1…4: põe o foco na caixa de mensagem do painel com esse número.
     pub(super) fn focar_painel(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(painel) = self.paineis.get(ix) else {
@@ -772,6 +816,8 @@ impl Janela {
         };
         let id = painel.id;
         let foco = painel.composer.read(cx).focus_handle(cx);
+        // Ir a um painel com as Ideias, os Bots ou o navegador na frente é voltar às conversas.
+        self.fechar_a_tela_da_frente(window, cx);
         // A caixa pode estar embaixo de uma gaveta.
         if self.gaveta.take().is_some() {
             cx.notify();
@@ -806,9 +852,8 @@ impl Janela {
 
     /// Abre a conversa no painel ativo (ou num novo, se não houver nenhum).
     pub fn selecionar(&mut self, chat: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        // Abrir uma conversa (da lista, de um aviso, de um cartão) tira as Ideias da frente.
-        if chat.is_some() && (self.quadro.take().is_some() | self.time.take().is_some()) {
-            self.vista_da_lista.update(cx, |_, cx| cx.notify());
+        if chat.is_some() {
+            self.largar_a_tela_da_frente(cx);
         }
         // Escolher o chat que já estava à vista (o clique na lista, no mesmo chat) não é visita.
         let ja_a_vista = chat.is_some() && chat == self.selecionado;
@@ -845,6 +890,9 @@ impl Janela {
         // Só com o ativo já trocado: a gaveta devolve o foco à caixa dele (o foco na caixa
         // antiga, no quadro seguinte, ativaria de novo o painel antigo).
         self.recolher_gaveta_da_lista(window, cx);
+        self.trazer_o_cursor(window, cx);
+        // O chat que espera uma resposta já abre com o convite dela na caixa.
+        self.acertar_dicas_das_caixas(window, cx);
         cx.notify();
     }
 
@@ -861,6 +909,7 @@ impl Janela {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.largar_a_tela_da_frente(cx);
         if let Some(ix) = self.paineis.iter().position(|p| p.chat.as_deref() == Some(chat.as_str())) {
             self.ativo = ix;
             self.selecionado = Some(chat);
@@ -885,8 +934,10 @@ impl Janela {
             self.ativo = ix;
             self.selecionado = Some(chat);
         }
-        // Como em `selecionar`: a gaveta só fecha com o ativo certo.
+        // Como em `selecionar`: a gaveta só fecha com o ativo certo, e o cursor vai junto.
         self.recolher_gaveta_da_lista(window, cx);
+        self.trazer_o_cursor(window, cx);
+        self.acertar_dicas_das_caixas(window, cx);
         cx.notify();
     }
 
@@ -926,6 +977,7 @@ impl Janela {
         self.abrir_ao_lado(raia, Some((painel, Lado::Direita)), window, cx);
         // O foco fica onde o usuário estava escrevendo.
         self.ativar_painel(painel, cx);
+        self.trazer_o_cursor(window, cx);
     }
 
     pub(super) fn fechar_painel(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -948,8 +1000,12 @@ impl Janela {
     }
 
     /// Ctrl+W: fecha a aba à vista do painel ativo; na última aba, fecha o painel (a conversa
-    /// continua na lista) e põe o cursor na caixa do que fica ativo.
+    /// continua na lista) e põe o cursor na caixa do que fica ativo. Com as Ideias, os Bots ou o
+    /// navegador na frente, é essa tela que fecha.
     pub(super) fn fechar_painel_ativo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fechar_a_tela_da_frente(window, cx) {
+            return;
+        }
         let Some(painel) = self.paineis.get(self.ativo) else {
             return;
         };
@@ -972,7 +1028,7 @@ impl Janela {
 
     /// Ctrl+Tab (`passo` 1) e Ctrl+Shift+Tab (-1): a aba vizinha do painel ativo, dando a volta.
     pub(super) fn andar_nas_abas(&mut self, passo: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(painel) = self.paineis.get(self.ativo) else {
+        let Some(painel) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()) else {
             return;
         };
         let (id, n) = (painel.id, painel.abas.len() as i32);
@@ -1003,6 +1059,9 @@ impl Janela {
 
     /// Ctrl+Shift+C: a última resposta do chat à vista vai para a área de transferência.
     pub(super) fn copiar_ultima_resposta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tela_na_frente() {
+            return;
+        }
         let Some(motor) = self.motor.clone() else { return };
         let chat = self.paineis.get(self.ativo).and_then(|p| p.chat.clone());
         let texto = chat.and_then(|id| {
@@ -1016,7 +1075,7 @@ impl Janela {
                 cx.write_to_clipboard(ClipboardItem::new_string(texto));
                 tr!("Última resposta copiada")
             }
-            None => tr!("Este chat ainda não tem resposta para copiar"),
+            None => tr!("Esta conversa ainda não tem resposta para copiar"),
         };
         window.push_notification(super::componentes::aviso(super::componentes::Tom::Info, aviso), cx);
     }
@@ -1137,15 +1196,15 @@ impl Janela {
                 let (fraca, chat) = (cx.weak_entity(), chat.to_string());
                 let quem = if agentes == 1 { tr!("o agente") } else { tr!("os {n} agentes", n = agentes) };
                 let texto = if agentes > 0 {
-                    tr!("Fechar esta aba para o turno e {quem} em segundo plano. O que parou fica em Esperando você, com o botão Retomar.", quem = quem)
+                    tr!("Fechar esta aba para a resposta e {quem} em segundo plano. O que parou fica em Esperando você, com o botão Retomar.", quem = quem)
                 } else {
-                    tr!("Fechar esta aba para o turno inteiro, com o que ele roda em segundo plano. O que parou fica em Esperando você, com o botão Retomar.")
+                    tr!("Fechar esta aba para a resposta inteira, com o que roda em segundo plano. O que parou fica em Esperando você, com o botão Retomar.")
                 };
                 super::componentes::confirmar(
                     super::componentes::Confirmacao {
                         tom: super::componentes::TomConfirmacao::Atencao,
                         icone: Lucide::TriangleAlert.into(),
-                        titulo: tr!("Parar este chat?"),
+                        titulo: tr!("Parar esta conversa?"),
                         texto: texto.into(),
                         detalhes: Vec::new(),
                         ok: tr!("Fechar e parar"),
@@ -1267,7 +1326,7 @@ impl Janela {
     /// Ctrl+PgUp e Ctrl+PgDn: o foco vai para a caixa do painel vizinho, dando a volta nas pontas.
     pub(super) fn painel_vizinho(&mut self, passo: isize, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.paineis.len() as isize;
-        if n > 1 {
+        if n > 1 && !self.tela_na_frente() {
             let ix = (self.ativo as isize + passo).rem_euclid(n) as usize;
             self.focar_painel(ix, window, cx);
         }
@@ -1275,14 +1334,14 @@ impl Janela {
 
     /// Ctrl+Shift+PgUp e Ctrl+Shift+PgDn: o painel ativo troca de lugar com o vizinho.
     pub(super) fn mover_painel(&mut self, passo: isize, cx: &mut Context<Self>) {
-        if let Some(id) = self.paineis.get(self.ativo).map(|p| p.id) {
+        if let Some(id) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()).map(|p| p.id) {
             self.mover_este_painel(id, passo, cx);
         }
     }
 
     /// Maximiza o painel ativo, ou devolve o arranjo (Ctrl+Shift+Enter e o menu do painel).
     pub(super) fn alternar_maximizado_ativo(&mut self, cx: &mut Context<Self>) {
-        let Some(ativo) = self.paineis.get(self.ativo).map(|p| p.id) else {
+        let Some(ativo) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()).map(|p| p.id) else {
             return;
         };
         self.maximizado = alternar_maximizado(self.maximizado, ativo, self.paineis.len());
@@ -1324,7 +1383,7 @@ impl Janela {
     /// ali com o mouse.
     pub(super) fn mover_aba_do_ativo(&mut self, lado: Lado, dividir: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((origem, Some(chat), com_outras)) =
-            self.paineis.get(self.ativo).map(|p| (p.id, p.chat.clone(), p.abas.len() > 1))
+            self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()).map(|p| (p.id, p.chat.clone(), p.abas.len() > 1))
         else {
             return;
         };

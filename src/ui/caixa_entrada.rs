@@ -159,7 +159,7 @@ impl Janela {
     /// Ctrl+G (e Ctrl+Shift+G, para trás): a pendência seguinte à do chat aberto, achada pelo chat
     /// e não pela posição, dando a volta depois da última (dono, 16/11/2026: rodada de uso, item
     /// 3.4; antes ele recomeçava do início e, com A, B e C pendentes, alternava entre A e B). Ao
-    /// chegar, o foco vai para o lugar útil, e a pílula diz onde está ("2 de 3 · Parada · WMS").
+    /// chegar, o foco vai para o lugar útil, e a pílula diz onde está ("2 de 3 · Interrompida · WMS").
     pub(super) fn andar_nas_pendencias(&mut self, passo: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
             return;
@@ -182,12 +182,11 @@ impl Janela {
         let titulo = motor.read(cx).chat(&chat).map(|c| c.titulo.clone()).unwrap_or_default();
         let pilula = tr!("{n} de {total} · {tipo} · {titulo}", n = ix + 1, total = chats.len(), tipo = rotulo_da_pendencia(&pendencia), titulo = titulo);
         window.push_notification(aviso(Tom::Info, pilula).chave("ctrl-g"), cx);
-        // O foco no lugar útil: o Retomar da parada, o Tentar de novo do erro, o comentário do
-        // plano; nos outros casos, a caixa. (O pedido de permissão pelo teclado é o item 6.5.)
+        // O foco no lugar útil: o Retomar da parada, o Tentar de novo do erro; nos outros casos, a
+        // caixa, que é onde se responde escrevendo a um pedido.
         let painel = self.paineis.get(self.ativo);
         let foco = match &pendencia {
             Pendencia::Parada { .. } | Pendencia::Erro { pode_tentar: true, .. } => painel.map(|p| p.foco_faixa.clone()),
-            Pendencia::Plano { pedido, .. } => self.feedback_plano.get(pedido).map(|campo| campo.read(cx).focus_handle(cx)),
             _ => None,
         }
         .or_else(|| painel.map(|p| p.composer.read(cx).focus_handle(cx)));
@@ -234,7 +233,7 @@ fn rotulo_da_pendencia(p: &Pendencia) -> SharedString {
         Pendencia::Plano { .. } => tr!("Plano para aprovar"),
         Pendencia::Pergunta { .. } => tr!("Pergunta"),
         Pendencia::Erro { .. } => tr!("Erro"),
-        Pendencia::Parada { .. } => tr!("Parada"),
+        Pendencia::Parada { .. } => tr!("Interrompida"),
         Pendencia::Nova { .. } => tr!("Resposta nova"),
     }
 }
@@ -361,7 +360,7 @@ fn caixa_do_sino(
     corpo = corpo
         .children(secao(0, tr!("Pedidos"), &secoes.pedidos, Some(Cores::espera())))
         .children(secoes.pedidos.into_iter().map(|l| linha_de_pedido(l, janela, &popover, &motor, window, cx)))
-        .children(secao(1, tr!("Paradas"), &secoes.paradas, Some(Cores::espera())).map(|cabecalho| {
+        .children(secao(1, tr!("Interrompidas"), &secoes.paradas, Some(Cores::espera())).map(|cabecalho| {
             // Com duas ou mais, "Retomar tudo" (o mesmo da lista; item 3.4): depois de "Vitral
             // fechou" eram N cliques.
             if secoes.paradas.len() < 2 {

@@ -68,7 +68,7 @@ impl Aba {
 
     /// O estado do chat no fio preto da aba (dono, 18/11/2026: "colocar algo de quando tá rodando e
     /// quando acaba algo, faz na borda preta"): trabalhando, o fio azul respira; terminou e você não
-    /// leu, verde; esperando você, âmbar; erro, vermelho. `chave` nomeia a vista do contorno que
+    /// leu, verde; esperando você, azul-claro; erro, vermelho. `chave` nomeia a vista do contorno que
     /// respira (uma por aba).
     pub fn borda(mut self, sinal: Option<Sinal>, chave: impl Into<String>) -> Self {
         self.borda = sinal.map(|s| (s, chave.into()));

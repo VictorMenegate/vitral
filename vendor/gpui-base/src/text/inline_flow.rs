@@ -264,6 +264,24 @@ impl CodeBox {
             ..self
         }
     }
+
+    /// Vitral: a code span wrapped across lines keeps its rounded corners only where the span
+    /// starts and ends, as a browser slices an inline box. Rounded on every line, one long
+    /// command read as several separate ones.
+    fn sliced(mut self, before: bool, after: bool) -> Self {
+        if before || after {
+            let corners = &mut Arc::make_mut(&mut self.style).corner_radii;
+            if before {
+                corners.top_left = Some(px(0.).into());
+                corners.bottom_left = Some(px(0.).into());
+            }
+            if after {
+                corners.top_right = Some(px(0.).into());
+                corners.bottom_right = Some(px(0.).into());
+            }
+        }
+        self
+    }
 }
 
 /// Atom decorations are overlays so they remain visible over opaque content.
@@ -1115,7 +1133,8 @@ fn layout_measured_flow(
                                     window,
                                 )
                             })
-                            .flatten();
+                            .flatten()
+                            .map(|code| code.sliced(start > segment.start, end < segment.end));
                         line_ascent = line_ascent.max(baseline - body_overflow_above);
                         line_descent =
                             line_descent.max(glyph_size.height - baseline - body_overflow_below);

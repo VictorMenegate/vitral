@@ -3,10 +3,8 @@
 //! Os chips da barra, com os menus e os popovers deles, ficam em `composer_seletores.rs`.
 
 use std::{
-    cell::Cell,
     collections::HashSet,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 use gpui_kit::component::{
@@ -26,6 +24,7 @@ use super::componentes::{
     Anel, BotaoRedondo, FaixaCaixa, Flutuante as _, TamanhoBotao, VarianteRedonda, botao_fantasma, cor_da_faixa,
     popover, variante_fantasma,
 };
+use super::fileira::{self, Pecas, largura_do_texto};
 use super::movimento::{self, Curva, com_estado};
 use crate::{
     modelo::Chat,
@@ -37,7 +36,7 @@ use crate::{
 mod seletores;
 
 use seletores::Barra;
-pub(super) use seletores::{descricao_do_codex, rotulo_com_gatilho};
+pub(super) use seletores::{barras_do_esforco, descricao_do_codex, rotulo_com_gatilho};
 pub(super) use seletores::Abertos as AbertosDoModelo;
 
 /// (valor, nome, descrição) dos modos de permissão do Claude Code.
@@ -244,6 +243,16 @@ pub(super) struct Sugestao {
     pub skill: bool,
     /// O arquivo que o painel da direita abre ("ver a skill").
     pub arquivo: Option<PathBuf>,
+}
+
+/// O ícone de uma sugestão: o arquivo e a pasta do "@", e a skill entre os comandos. Os outros não têm
+/// (o "/" e o "@" do nome já dizem).
+fn icone_da_sugestao(sinal: char, s: &Sugestao) -> Option<Lucide> {
+    match sinal {
+        '/' => Some(if s.skill { Lucide::Sparkles } else { Lucide::Terminal }),
+        _ if s.valor.is_empty() || s.titulo.starts_with('@') => None,
+        _ => Some(if s.titulo.ends_with('/') { Lucide::Folder } else { Lucide::File }),
+    }
 }
 
 /// O que a palavra sob o cursor pede: o sinal, o que veio depois dele até o cursor, e onde a palavra
@@ -490,6 +499,13 @@ pub(super) fn escolha_do_enter(comandos: &[String], prefixo: &str, tamanho_do_me
     Some(marcado.min(tamanho_do_menu - 1))
 }
 
+/// O Enter completa com `valor` a palavra que começa em `inicio`? No começo da caixa, sempre: ali é
+/// um comando. No meio do texto, "/vendas" pode ser uma rota ou uma pasta, e o Enter trocava a
+/// palavra em vez de enviar: só completa o que já está escrito até ali.
+pub(super) fn enter_completa(inicio: usize, digitado: &str, valor: &str) -> bool {
+    inicio == 0 || (!digitado.is_empty() && valor.trim_start_matches('/').starts_with(digitado))
+}
+
 /// O grupo de hover da caixa de um painel (a moldura), que acende os controles em repouso.
 fn grupo_da_caixa(painel: u64) -> SharedString {
     SharedString::from(format!("caixa-{painel}"))
@@ -537,8 +553,8 @@ fn descricao_do_esforco(indice: usize) -> &'static str {
         1 => "Rápido e direto, bom para tarefas simples",
         2 => "Equilíbrio entre rapidez e cuidado",
         3 => "Implementação completa, com testes",
-        4 => "Raciocínio estendido e análise minuciosa",
-        5 => "O máximo de raciocínio; gasta muito do plano",
+        4 => "Pensa por mais tempo e revisa em detalhe",
+        5 => "O máximo de esforço; gasta muito do plano",
         _ => "Usa o padrão do modelo.",
     }
 }
@@ -592,7 +608,7 @@ pub fn nome_curto_modelo(id: &str) -> String {
     }
 }
 
-/// O agente e o modelo do chat por extenso, para a linha do Este chat ("Claude · Opus 5.5").
+/// O agente e o modelo do chat por extenso, para a linha dos Detalhes ("Claude · Opus 5.5").
 pub(super) fn modelo_por_extenso(motor: &Motor, chat: &Chat) -> String {
     match chat.agente {
         crate::modelo::Agente::Codex => match chat.modelo.as_deref() {
@@ -656,18 +672,15 @@ pub(super) fn tokens(n: u64) -> String {
     }
 }
 
-/// Onde começa o texto da caixa, da borda de fora dela: a moldura (1 de borda e 2 de folga), a
-/// borda do campo (1), a margem (8; na estreita, 6 com o campo 2 para a esquerda) e os 10 do
-/// campo do kit, que crescem com o zoom como o resto. Cai na coluna do ícone do primeiro chip, e
-/// a faixa do turno se alinha por aqui.
-pub(super) fn recuo_do_texto(estreita: bool, window: &Window) -> Pixels {
-    tam(window, if estreita { 18. } else { 22. })
+/// Onde começa o texto da caixa, da borda de fora dela: os 3 da moldura, a borda de 1 do campo e os
+/// 10 dele. A faixa do turno, em cima da caixa, se alinha por aqui.
+pub(super) fn recuo_do_texto(window: &Window) -> Pixels {
+    tam(window, 14.)
 }
 
-/// Da borda de fora da caixa ao conteúdo (o enviar, à direita): a moldura, a borda do campo e a
-/// margem.
-pub(super) fn borda_ao_conteudo(estreita: bool, window: &Window) -> Pixels {
-    tam(window, if estreita { 10. } else { 12. })
+/// Da borda de fora da caixa ao enviar, à direita: os 3 da moldura e os 6 do miolo.
+pub(super) fn borda_ao_conteudo(window: &Window) -> Pixels {
+    tam(window, 9.)
 }
 
 /// Da beirada da coluna à borda de fora da caixa: a margem da coluna de leitura (24) ou, na caixa
@@ -685,7 +698,7 @@ const ALTURA_DO_ENVIAR: f32 = 26.67;
 
 /// A dica dos botões de compactar: o clique compacta já; quem quer foco escreve a instrução.
 pub(super) const DICA_DO_COMPACTAR: &str =
-    "Resume a conversa agora, sem mexer no que está escrito na caixa (com o turno rodando, entra na fila). Para compactar com foco, escreva “/compact” e a instrução na caixa.";
+    "Resume a conversa agora, sem mexer no que está na caixa (durante uma resposta, entra na fila). Para dizer o que manter, escreva “/compact” e a instrução.";
 
 /// O máximo de letras de um trecho citado (uma seleção enorme não vira a mensagem).
 const MAX_DA_CITACAO: usize = 4_000;
@@ -728,6 +741,8 @@ pub(super) enum Enter {
     RespondePedido(usize),
     /// O que está aberto é uma pergunta com opções (AskUserQuestion): o texto é a resposta a ela.
     RespondePergunta,
+    /// O que está aberto é um plano para aprovar: o texto é o que mudar nele.
+    MudaPlano,
     /// Espera a vez na fila.
     Fila,
 }
@@ -736,8 +751,23 @@ pub(super) fn enter_no_turno(motor: &Motor, chat: &str) -> Enter {
     match motor.pedidos_abertos(chat) {
         0 if dirige_o_turno(motor, chat) => Enter::Dirige,
         0 => Enter::Fila,
-        _ if motor.so_perguntas_abertas(chat) => Enter::RespondePergunta,
+        _ if motor.so_abertos_de(chat, "AskUserQuestion") => Enter::RespondePergunta,
+        _ if motor.so_abertos_de(chat, "ExitPlanMode") => Enter::MudaPlano,
         pedidos => Enter::RespondePedido(pedidos),
+    }
+}
+
+/// O texto de fundo da caixa com um pedido aberto na conversa: escrever nela é responder a ele, e é
+/// aqui que se descobre isso. Era uma dica no rodapé de cada cartão, que no painel estreito aparecia
+/// pela metade ("Ou escreva na caixa para negar…"), e um campo a mais dentro do cartão (28/12/2026).
+pub(super) fn pede_na_caixa(enter: Enter) -> Option<SharedString> {
+    match enter {
+        Enter::RespondePergunta => Some(tr!("Escrever outra resposta")),
+        Enter::MudaPlano => Some(tr!("O que mudar no plano?")),
+        Enter::RespondePedido(1) => Some(tr!("Negar e dizer o que fazer")),
+        // Nega todos: o agente só lê a mensagem depois de todos terem resposta.
+        Enter::RespondePedido(quantos) => Some(tr!("Negar os {n} e dizer o que fazer", n = quantos)),
+        Enter::Dirige | Enter::Fila => None,
     }
 }
 
@@ -745,19 +775,20 @@ pub(super) fn enter_no_turno(motor: &Motor, chat: &str) -> Enter {
 /// Ultrathink ou o Ultracode ligado na caixa, que valem para o turno inteiro.
 fn dica_do_enviar(enter: Enter, reforco: bool) -> SharedString {
     match enter {
-        Enter::Fila => tr!("Enviar\nEntra na fila: este turno não recebe mensagem agora"),
-        _ if reforco => tr!("Enviar\nO Ultrathink e o Ultracode valem para o turno inteiro: esta espera a vez na fila"),
-        Enter::Dirige => tr!("Enviar\nEntra no turno que está rodando, sem pará-lo\nCtrl+Enter manda depois, na fila"),
+        Enter::Fila => tr!("Enviar\nVai para a fila: a resposta em andamento não recebe mensagem agora"),
+        _ if reforco => tr!("Enviar\nUltrathink e Ultracode valem para a resposta inteira: esta mensagem espera na fila"),
+        Enter::Dirige => tr!("Enviar\nEntra na resposta em andamento, sem interromper\nCtrl+Enter manda depois, na fila"),
         Enter::RespondePedido(1) => tr!("Enviar\nNega o pedido aberto e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"),
         Enter::RespondePedido(_) => tr!("Enviar\nNega os pedidos abertos e manda isto ao agente como resposta\nCtrl+Enter manda depois, na fila"),
         Enter::RespondePergunta => tr!("Enviar\nResponde à pergunta com isto, sem escolher opção\nCtrl+Enter manda depois, na fila"),
+        Enter::MudaPlano => tr!("Enviar\nDevolve o plano com isto, e o agente o refaz\nCtrl+Enter manda depois, na fila"),
     }
 }
 
 /// A dica do Enviar com "Enter vai para a fila": o Enter espera a vez, o Ctrl+Enter entra no turno.
 fn dica_do_enviar_na_fila(enter: Enter) -> Option<SharedString> {
     matches!(enter, Enter::Dirige).then_some(
-        tr!("Enviar\nVai para a fila e espera este turno acabar\nCtrl+Enter entra no turno que está rodando, sem pará-lo"),
+        tr!("Enviar\nVai para a fila e espera esta resposta acabar\nCtrl+Enter entra na resposta em andamento"),
     )
 }
 
@@ -864,9 +895,9 @@ impl Janela {
         // folha dimensional de 23/11/2026. A borda é 1 px em qualquer zoom; a folga cresce com ele.
         // Protótipo Linear (25/11/2026): a moldura de 17 com 3 de folga, e o miolo de 14 dentro.
         let raio_miolo = raio::cartao();
-        // A linha de estado: com o chat trabalhando, o que ele faz agora (M15); parada, as teclas.
-        // A linha de baixo só existe com o chat trabalhando (o que ele faz agora e o Esc). Parada,
-        // a caixa não tem mais a linha das teclas (dono, 13/11/2026: "tira essa parte de baixo").
+        // A linha de baixo só existe com algo a parar, abrir ou avisar (a fila, os comandos no fundo,
+        // os subagentes, o Esc armado): a caixa não tem a linha das teclas (dono, 13/11/2026: "tira
+        // essa parte de baixo"), e uma resposta comum não muda a altura dela.
         let estado = self.linha_de_estado(motor, chat, painel_id, window, cx);
 
         let citacao = self.citacoes.get(&chat.id).map(|trecho| self.cartao_da_citacao(&chat.id, trecho, window, cx).into_any_element());
@@ -978,8 +1009,8 @@ impl Janela {
             )
             .child(div().h(esp::E4))
             .child(div().pl(esp::E6).child(barra));
-        // Na altura, os 2 de cima igualam a folga de baixo da moldura. Quando o turno começa, ela
-        // entra com fade (sem deslize: ela abre o lugar dela na moldura, e a caixa cresce 22 px).
+        // Na altura, os 2 de cima igualam a folga de baixo da moldura. Ela entra com fade (sem
+        // deslize: ela abre o lugar dela na moldura, e a caixa cresce 22 px).
         let estado_novo = estado.is_some() && self.paineis[ix].ja_vistos.borrow_mut().novo("linha-de-estado");
         let linha_de_estado = estado.map(|(estado_esquerda, estado_direita)| {
             // 22 de altura, 8 na esquerda e 9 na direita, em 12 (protótipo Linear, 25/11/2026).
@@ -1057,8 +1088,8 @@ impl Janela {
                     window.prevent_default();
                 }
             })
-            // O agente do chat sem o programa ou sem login: a linha âmbar na casca, em cima de
-            // tudo, com o botão que resolve.
+            // O agente do chat sem o programa ou sem login: uma linha na casca, em cima de tudo, na
+            // cor do que espera você, com o botão que resolve.
             .children(aviso_do_agente)
             // Os anexos moram na casca, em cima do campo (a referência do dono, 13/11/2026: a
             // "prompt box" da 21st.dev): pílulas com a miniatura, e a imagem abre na ilha.
@@ -1115,9 +1146,9 @@ impl Janela {
             .child(caixa)
     }
 
-    /// "Modo · modelo · esforço · conta" à esquerda e, à direita, o anel do contexto, o clipe, o
-    /// "…" e o enviar. O modo fica sempre à vista; os outros vêm num grupo que quebra linha com
-    /// a segunda linha escondida, então o que não cabe some inteiro, a conta primeiro.
+    /// O modo, o modelo e o esforço à esquerda; à direita, o relógio da resposta, as pílulas, o anel
+    /// do contexto, o "…", a voz e o enviar. O que cabe sai de uma conta só (`fileira::Pecas`), com a
+    /// largura medida no desenho anterior: os controles ficam sempre, e o resto entra pela ordem.
     #[allow(clippy::too_many_arguments)]
     fn barra_da_caixa(
         &self,
@@ -1129,7 +1160,6 @@ impl Janela {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let estreita = b.faixa == FaixaCaixa::Estreita;
         // A fileira dos controles: os chips de 26 e o enviar de 26,67 (protótipo Linear, 25/11/2026).
         let altura = ALTURA_DO_ENVIAR;
         let vazio = sem_anexos && b.composer.read(cx).value().trim().is_empty();
@@ -1158,52 +1188,49 @@ impl Janela {
             .into_any_element()
         };
         let grupo = |e: AnyElement| div().flex_none().ml(linear::CONTROLES_VAO).child(e);
-        // O esforço que não cabe inteiro ao lado do modelo fica só com o ícone, em vez de ir para a
-        // segunda linha escondida e sumir (`decidir_esforco`).
-        let compacto = self.paineis[ix].esforco_compacto;
-        let medida_do_modelo: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-        let medida_da_linha: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let sem_perguntar = motor.permissao_de(chat) == "bypassPermissions";
         let modo = self.chip_modo(motor, chat, b, window, cx);
         let modo = if sem_perguntar { modo } else { em_repouso("repouso-modo", modo) };
+        let turno = super::mensagens::turno_na_fileira(motor, chat);
+        let pilulas = super::pilulas::pilulas_do_chat(motor, chat);
+        // Só sem a barra de baixo (o modo foco, a lista recolhida): com ela à vista o contexto do
+        // chat aberto já está lá, e clicável (dono, 27/11/2026: "tira a porcentagem do contexto da
+        // caixa ... porque tem lá embaixo").
+        let contexto = self.anel_do_contexto(chat, b, cx).filter(|_| !self.lista);
+        let navegador = self.botao_do_navegador(motor, chat, b, window, cx);
+        let pecas = self.pecas_da_fileira(motor, chat, ix, turno.as_ref(), &pilulas, contexto.is_some(), navegador.is_some(), b.rodando, window);
+        let medida = self.paineis[ix].fileira.clone();
+        let cabe = pecas.na_largura(medida.get());
+        // Antes da primeira medida as pílulas nem são pedidas: elas contariam como já vistas e
+        // entrariam com fade no quadro seguinte.
+        let pilulas_da_fileira = if medida.get() > 0. { self.pilulas_da_fileira(motor, chat, painel_id, &pilulas, cabe, cx) } else { Vec::new() };
+        let janela = cx.entity().downgrade();
         div()
             .flex()
             .items_center()
             .h(r(altura))
+            .on_prepaint(move |limites, window, _| {
+                let largura = limites.size.width / tam(window, 1.);
+                medida.set(largura);
+                // O painel mudou de largura: se o que cabe mudou, a fileira se refaz no quadro
+                // seguinte. A conta só depende da largura, então ela não fica indo e voltando.
+                if pecas.na_largura(largura) != cabe {
+                    window.on_next_frame(move |_, cx| {
+                        let _ = janela.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            })
             .child(div().flex_none().child(modo))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .flex_1()
                     .min_w_0()
                     .h(r(altura))
                     .overflow_hidden()
-                    // A linha de cima nunca fica vazia: sem este marcador, a primeira opção que
-                    // não coubesse ficaria nela, cortada. Com a altura da linha, a segunda começa
-                    // abaixo do recorte.
-                    .child(div().h(r(altura)))
-                    .on_prepaint({
-                        let caixa = medida_da_linha.clone();
-                        move |limites, _, _| caixa.set(Some(limites))
-                    })
-                    .child(grupo(em_repouso("repouso-modelo", self.chip_modelo(motor, chat, ix, b, window, cx))).on_prepaint({
-                        let modelo = medida_do_modelo.clone();
-                        move |limites, _, _| modelo.set(Some(limites))
-                    }))
-                    .child(
-                        grupo(em_repouso("repouso-esforco", self.chip_esforco(motor, chat, ix, b, compacto.is_some(), window, cx)))
-                            .on_prepaint(medir_esforco(
-                                cx.entity().downgrade(),
-                                painel_id,
-                                medida_do_modelo,
-                                medida_da_linha,
-                                compacto,
-                                estreita,
-                                self.paineis[ix].modelo_so_icone,
-                            )),
-                    ),
+                    .child(grupo(em_repouso("repouso-modelo", self.chip_modelo(motor, chat, ix, b, cabe.nome, window, cx))))
+                    .child(grupo(em_repouso("repouso-esforco", self.chip_esforco(motor, chat, ix, b, window, cx)))),
             )
             .child(
                 div()
@@ -1212,11 +1239,12 @@ impl Janela {
                     .items_center()
                     .gap(linear::CONTROLES_VAO)
                     .ml(linear::CONTROLES_VAO)
-                    // Só sem a barra de baixo (o modo foco, a lista recolhida): com ela à vista o
-                    // contexto do chat aberto já está lá, e clicável (dono, 27/11/2026: "tira a
-                    // porcentagem do contexto da caixa ... porque tem lá embaixo").
-                    .children(self.anel_do_contexto(chat, b, cx).filter(|_| !self.lista))
-                    .children(self.botao_do_navegador(motor, chat, b, window, cx))
+                    // O relógio do turno, os passos e o que ele mudou: aqui, e não numa linha a mais
+                    // embaixo, para a caixa não mudar de altura quando a resposta começa e termina.
+                    .children(turno.filter(|_| cabe.relogio).map(|t| t.desenhar(painel_id, cabe.atividade, cx)))
+                    .children(pilulas_da_fileira.into_iter().map(|(tipo, pilula)| if tipo == "mudancas" { em_repouso("repouso-mudancas", pilula) } else { pilula }))
+                    .children(contexto)
+                    .children(navegador)
                     // O clipe mora no "…" (protótipo Linear, 25/11/2026).
                     .child(em_repouso("repouso-mais", self.botao_mais(motor, chat, b, window, cx).into_any_element()))
                     .child({
@@ -1226,6 +1254,57 @@ impl Janela {
                     })
                     .children(self.botoes_de_envio(b, vazio, enter_no_turno(motor, &chat.id), envios, cx)),
             )
+    }
+
+    /// O que a fileira tem a mostrar, com a largura de cada peça.
+    #[allow(clippy::too_many_arguments)]
+    fn pecas_da_fileira(
+        &self,
+        motor: &Motor,
+        chat: &Chat,
+        ix: usize,
+        turno: Option<&super::mensagens::TurnoNaFileira>,
+        pilulas: &super::pilulas::Pilulas,
+        contexto: bool,
+        navegador: bool,
+        rodando: bool,
+        window: &Window,
+    ) -> Pecas {
+        let metadado = |texto: &str| largura_do_texto(window, texto, 12., FontWeight::NORMAL, true);
+        // O modo, a marca do modelo, o esforço, o "…", a voz e o enviar.
+        let mut fixas = 5. * fileira::ICONE + ALTURA_DO_ENVIAR;
+        // O parar pequeno ao lado do enviar: ele aparece quando você começa a escrever, e o lugar já
+        // conta antes, para as pílulas não sumirem na primeira letra.
+        if rodando {
+            fixas += fileira::ICONE;
+        }
+        if navegador {
+            fixas += fileira::ICONE;
+        }
+        // O anel de 14, os 5 até a porcentagem e os 4 de cada lado.
+        if contexto && let Some(usados) = chat.contexto {
+            let (_, numero, _) = uso_do_contexto(usados, chat.janela, chat.modelo_atual.as_deref());
+            fixas += 14. + 5. + 2. * 4. + metadado(&format!("{numero}%")) + fileira::VAO;
+        }
+        // O nome vem depois da marca, com 4 entre eles; sem ele o chip é um quadrado de 26, e com ele
+        // são 5 de cada lado e a borda.
+        let nome = largura_do_texto(window, &seletores::nomes_do_modelo(motor, chat).no_chip, 13., FontWeight::MEDIUM, false) + 16. + 4. + 2. * 5. + 2. - 26.;
+        let (passos, mudancas, arquivos) = super::pilulas::larguras_na_fileira(pilulas, super::mensagens::larga(self.paineis[ix].medida.nivel), metadado);
+        Pecas {
+            fixas,
+            nome,
+            // O relógio (ou o anel de 12) com 4 de cada lado. Zeros no lugar dos dígitos: a conta não
+            // muda a cada segundo.
+            relogio: turno.map(|t| {
+                let conteudo = t.relogio.as_ref().map_or(12., |texto| metadado(&texto.replace(|c: char| c.is_ascii_digit(), "0")));
+                conteudo + 2. * 4. + fileira::VAO
+            }),
+            passos,
+            mudancas,
+            arquivos,
+            // No fim da conversa, o que o agente faz já está à vista nela.
+            atividade: turno.is_some_and(|t| t.relogio.is_none() || !self.paineis[ix].seguindo),
+        }
     }
 
     /// O enviar claro (apagado com a caixa vazia) e, com o chat rodando, o parar. O botão grande
@@ -1310,7 +1389,7 @@ impl Janela {
             return None;
         }
         let id = chat.id.clone();
-        let botao = super::componentes::botao_icone(("navegador-do-chat", b.painel as usize), Lucide::Compass, tr!("Ver a página que este chat abriu"), TamanhoBotao::Barra, window, cx)
+        let botao = super::componentes::botao_icone(("navegador-do-chat", b.painel as usize), Lucide::Compass, tr!("Ver a página que esta conversa abriu"), TamanhoBotao::Caixa, window, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.ver_pagina_do_chat(&id, window, cx)));
         Some(botao.into_any_element())
     }
@@ -1321,7 +1400,7 @@ impl Janela {
         let painel = b.painel;
         let ouvindo = self.ouvindo_no_painel(painel);
         let (icone, dica) = if ouvindo { (Lucide::Square, tr!("Parar de ouvir")) } else { (Lucide::Mic, tr!("Falar a mensagem")) };
-        let botao = super::componentes::botao_icone(("voz", painel as usize), icone, dica, TamanhoBotao::Barra, window, cx)
+        let botao = super::componentes::botao_icone(("voz", painel as usize), icone, dica, TamanhoBotao::Caixa, window, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.alternar_voz(painel, window, cx)));
         botao.into_any_element()
     }
@@ -1331,27 +1410,17 @@ impl Janela {
     fn anel_do_contexto(&self, chat: &Chat, b: &Barra, cx: &Context<Self>) -> Option<AnyElement> {
         let usados = chat.contexto?;
         let (fracao, numero, janela) = uso_do_contexto(usados, chat.janela, chat.modelo_atual.as_deref());
-        let estreita = b.faixa == FaixaCaixa::Estreita;
-        // O anel com fenda, sem número dentro (lia como selo de notificação): a porcentagem vai
-        // ao lado, em mono, e acompanha o arco quando ele sai do destaque (âmbar a 70%, vermelho
-        // a 90%). Também na caixa estreita, mais justa: só o anel, com a fenda e o arco azul
-        // parcial, ficava igual ao anel girando de "rodando", e com 3 painéis a porcentagem nunca
-        // aparecia (relatório de design, 16/11/2026).
-        // Um medidor deitado, e não um anel: o anel com um pedaço azul lia como o "carregando"
-        // (dono, 18/11/2026: "melhora o design dessa parte de usos e contexto").
+        // A porcentagem vai ao lado do anel (dentro, lia como selo de notificação) e acompanha o
+        // arco quando ele sai do destaque (âmbar a 70%, vermelho a 90%).
         let cor_arco = cor_da_faixa(fracao, Cores::destaque_texto());
-        // Linear (25/11/2026): de novo um anel, fino, com o número ao lado ("essa parte da
-        // porcentagem de contexto tá feia", sobre o medidor deitado de 18/11). O anel inteiro e
-        // na cor do da barra de baixo: com a fenda ele lia como o "carregando" (dono, 26/11/2026:
-        // "trocar esse ícone do contexto pra igual o de baixo"). Âmbar e vermelho continuam
-        // avisando perto do fim.
+        // O anel inteiro e na cor do da barra de baixo: com a fenda ele lia como o "carregando"
+        // (dono, 26/11/2026: "trocar esse ícone do contexto pra igual o de baixo").
         let barra = Anel::new(("anel-contexto", b.painel as usize), fracao).diametro(14.).espessura(2.).inteiro().cor(cor_arco);
         let cor_numero = if cor_arco == Cores::destaque_texto() { Cores::tenue() } else { cor_arco };
         // O Codex e o Gemini não dizem o custo: o popover mostra os tokens.
         let o_que_abre = if chat.agente == crate::modelo::Agente::Claude { tr!("O custo, o modelo e o Compactar") } else { tr!("Os tokens, o modelo e o Compactar") };
         let dica: SharedString = tr!("Contexto: {usados} de {janela}\n{o_que_abre}", usados = milhares(usados), janela = tokens(janela), o_que_abre = o_que_abre);
         // O anel de 14 e a porcentagem em 12, com 5 entre eles e 4 dos lados (protótipo Linear).
-        let _ = estreita;
         let gatilho = Button::new(("contexto", b.painel as usize))
             .custom(variante_fantasma(cx))
             .h(r(26.))
@@ -1393,7 +1462,7 @@ impl Janela {
                     .unwrap_or_default();
                 let compactar = botao_fantasma(
                     ("compactar", painel as usize),
-                    Some(Lucide::Minimize.into()),
+                    Some(Lucide::FoldVertical.into()),
                     tr!("Compactar a conversa"),
                     TamanhoBotao::Barra,
                     window,
@@ -1514,7 +1583,7 @@ impl Janela {
     /// Ctrl+Shift+M e Ctrl+E: abre o popover no painel ativo (com conversa), ou fecha se é o que
     /// está aberto. O foco passa antes pela caixa, para voltar a ela quando o popover fechar.
     pub(super) fn alternar_pop(&mut self, qual: PopCaixa, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(painel) = self.paineis.get(self.ativo).filter(|p| p.chat.is_some()) else {
+        let Some(painel) = self.paineis.get(self.ativo).filter(|p| p.chat.is_some() && !self.tela_na_frente()) else {
             return;
         };
         let (id, chat, composer, lista) = (
@@ -1544,6 +1613,25 @@ impl Janela {
         window.focus(&foco, cx);
         self.so_um_flutuante(super::QualFlutuante::Caixa);
         self.pop_caixa = Some((id, qual));
+        cx.notify();
+    }
+
+    /// O `/conta` sem nome: o seletor de modelo já com as contas à vista, e a troca num clique (era
+    /// uma linha de texto na conversa com o nome e o uso de cada uma, e a troca só digitando).
+    pub(super) fn abrir_contas_da_caixa(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(painel) = self.paineis.get(self.ativo) else {
+            return;
+        };
+        let (id, chat, lista) = (painel.id, painel.chat.clone().unwrap_or_default(), painel.busca_modelo.clone());
+        if self.pop_caixa != Some((id, PopCaixa::Modelo)) {
+            self.alternar_pop(PopCaixa::Modelo, window, cx);
+        }
+        let Some(motor) = self.motor.clone().filter(|_| self.pop_caixa == Some((id, PopCaixa::Modelo))) else {
+            return;
+        };
+        let (abertos, cursor) = seletores::Abertos::nas_contas();
+        self.abertos_do_modelo = Some((id, abertos));
+        seletores::preparar_modelos(&lista, &motor, &chat, None, Some(abertos), Some(cursor), window, cx);
         cx.notify();
     }
 
@@ -1675,7 +1763,7 @@ impl Janela {
                 let (chat_ilha, alvo_ilha) = (chat.clone(), caminho.clone());
                 let tirar = {
                     let chat = chat.clone();
-                    BotaoRedondo::new(("tirar-anexo", i), Some(Lucide::X.into()), tr!("Remover o anexo"))
+                    BotaoRedondo::new(("tirar-anexo", i), Some(Lucide::X.into()), tr!("Tirar o anexo"))
                         .variante(VarianteRedonda::Plano)
                         .diametro(20.)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1990,8 +2078,8 @@ impl Janela {
 
     /// O menu das sugestões, acima da caixa. Entra como os popovers: fade e 6 px vindos de baixo,
     /// do lado da caixa. O marcado (o primeiro, até as setas andarem) é o que o Enter e o Tab
-    /// escolhem. A lista rola: o "/" mostra o catálogo inteiro (cada linha com a descrição, a
-    /// dica de argumento, o selo "skill" e a origem; o ícone à direita abre o `SKILL.md`).
+    /// escolhem. A lista rola: o "/" mostra o catálogo inteiro (cada linha com a dica de argumento, a
+    /// descrição e a origem; o ícone à direita abre o `SKILL.md`).
     fn menu_comandos(&self, chat: &Chat, ix: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
         let painel = self.paineis[ix].id;
         let sugestoes = self.menu_da_caixa(ix, chat, cx);
@@ -2002,74 +2090,59 @@ impl Janela {
             let linhas = lista.into_iter().enumerate().map(|(i, sugestao)| {
                 let valor = sugestao.valor.clone();
                 let arquivo = sugestao.arquivo.clone();
+                // Uma linha por sugestão, todas da mesma altura: o que ela é (o ícone), o nome e, no
+                // tênue, o que faz ou onde está. Em duas, a lista mostrava metade e a altura mudava de
+                // uma para a outra (só o arquivo dentro de uma pasta tinha a segunda).
+                let simbolo = icone_da_sugestao(sinal, &sugestao);
+                let inteiro = [sugestao.titulo.clone()].into_iter().chain(sugestao.dica.clone()).chain(sugestao.detalhe.clone()).collect::<Vec<_>>().join("\n");
                 div()
                     .id(("sugestao-caixa", i))
                     .flex()
                     .flex_none()
-                    .flex_col()
-                    .justify_center()
-                    .min_h(r(32.))
-                    .py(esp::E4)
+                    .items_center()
+                    .gap(esp::E8)
+                    .h(r(30.))
                     .px(esp::E8)
-                    .rounded(raio::CONTROLE)
+                    .rounded(raio::controle())
                     .cursor_pointer()
                     .when(i == marcado, |s| s.bg(Cores::selecao()))
                     .when(i != marcado, |s| s.hover(|s| s.bg(Cores::hover())))
+                    .children(simbolo.map(|s| super::mensagens::icone_de(s, 14.).text_color(Cores::tenue())))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(esp::E8)
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(relative(0.6))
-                                    .truncate()
-                                    .map(|d| if sinal == '/' { d.mono().text_color(Cores::codigo()) } else { d.corpo_ui().text_color(Cores::texto()) })
-                                    .child(sugestao.titulo.clone()),
-                            )
-                            .when_some(sugestao.dica.clone(), |s, dica| {
-                                s.child(div().flex_1().min_w_0().truncate().mono_pequeno().text_color(Cores::tenue()).child(dica))
-                            })
-                            .when(sugestao.dica.is_none(), |s| s.child(div().flex_1()))
-                            .when(sugestao.skill, |s| {
-                                s.child(
-                                    div()
-                                        .flex_none()
-                                        .px(esp::E4)
-                                        .rounded(raio::de(4.))
-                                        .border_1()
-                                        .border_color(Cores::borda())
-                                        .etiqueta()
-                                        .text_color(Cores::tenue())
-                                        .child("skill"),
-                                )
-                            })
-                            .when_some(sugestao.origem.clone(), |s, origem| {
-                                s.child(div().flex_none().max_w(relative(0.35)).truncate().etiqueta().text_color(Cores::tenue()).child(origem))
-                            })
-                            .when_some(arquivo, |s, arquivo| {
-                                s.child(
-                                    div()
-                                        .id(("abrir-skill", i))
-                                        .flex_none()
-                                        .p(esp::E4)
-                                        .rounded(raio::de(6.))
-                                        .cursor_pointer()
-                                        .text_color(Cores::tenue())
-                                        .hover(|s| s.bg(Cores::hover()).text_color(Cores::texto()))
-                                        .child(super::mensagens::icone_de(Lucide::ScrollText, 14.))
-                                        .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Ver o arquivo da skill (Ctrl+O)")).build(window, cx))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.abrir_arquivo_da_skill(&arquivo, window, cx);
-                                            cx.stop_propagation();
-                                        })),
-                                )
-                            }),
+                            .flex_shrink_0()
+                            .max_w(relative(0.6))
+                            .truncate()
+                            .map(|d| if sinal == '/' { d.mono().text_color(Cores::codigo()) } else { d.corpo_ui().text_color(Cores::texto()) })
+                            .child(sugestao.titulo.clone()),
                     )
-                    .when_some(sugestao.detalhe.clone(), |s, d| {
-                        s.child(div().min_w_0().truncate().metadado().text_color(Cores::tenue()).child(d))
+                    .when_some(sugestao.dica.clone(), |s, dica| {
+                        s.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.3)).truncate().mono_pequeno().text_color(Cores::apagado()).child(dica))
                     })
+                    .child(div().flex_1().min_w_0().truncate().metadado().text_color(Cores::tenue()).children(sugestao.detalhe.clone()))
+                    .when_some(sugestao.origem.clone(), |s, origem| {
+                        s.child(div().flex_none().max_w(relative(0.25)).truncate().etiqueta().text_color(Cores::apagado()).child(origem))
+                    })
+                    .when_some(arquivo, |s, arquivo| {
+                        s.child(
+                            div()
+                                .id(("abrir-skill", i))
+                                .flex_none()
+                                .p(esp::E4)
+                                .rounded(raio::de(6.))
+                                .cursor_pointer()
+                                .text_color(Cores::tenue())
+                                .hover(|s| s.bg(Cores::hover()).text_color(Cores::texto()))
+                                .child(super::mensagens::icone_de(Lucide::ScrollText, 14.))
+                                .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Ver o arquivo da skill (Ctrl+O)")).build(window, cx))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.abrir_arquivo_da_skill(&arquivo, window, cx);
+                                    cx.stop_propagation();
+                                })),
+                        )
+                    })
+                    // A descrição que a linha corta, inteira.
+                    .when(sugestao.detalhe.is_some(), |s| s.dica_no_ponteiro(move |window, cx| Tooltip::new(inteiro.clone()).build(window, cx)))
                     .on_click(cx.listener(move |this, _, window, cx| this.escolher_sugestao(painel, inicio, &valor, window, cx)))
             });
             let menu = div()
@@ -2175,7 +2248,7 @@ impl Janela {
         }
         // O `/conta` é do Vitral: troca a conta do Claude deste chat (26/11/2026).
         if !lista.iter().any(|c| c.nome == "conta") {
-            lista.insert(1.min(lista.len()), ComandoOferecido { descricao: "Troca a conta do Claude deste chat (/conta nome, automática ou padrão)".into(), ..so_nome("conta") });
+            lista.insert(1.min(lista.len()), ComandoOferecido { descricao: tr!("Troca a conta desta conversa").to_string(), ..so_nome("conta") });
         }
         lista
     }
@@ -2295,7 +2368,7 @@ fn comandos_fora_do_claude(chat: &Chat) -> Option<Vec<String>> {
 fn descricao_comando(comando: &str) -> Option<SharedString> {
     Some(match comando {
         "clear" => tr!("Limpa a conversa e começa do zero"),
-        "conta" => tr!("Troca a conta deste chat (/conta nome ou padrão)"),
+        "conta" => tr!("Troca a conta desta conversa"),
         "compact" => tr!("Resume a conversa para liberar contexto"),
         "context" => tr!("Mostra o uso do contexto"),
         "usage" => tr!("Uso do plano"),
@@ -2315,7 +2388,7 @@ fn descricao_comando(comando: &str) -> Option<SharedString> {
 /// Uma regra de "permitir sempre" como aparece no menu do modo.
 fn descricao_regra(regra: &str) -> String {
     if regra == "edicoes" {
-        return tr!("Edições de arquivos neste chat").to_string();
+        return tr!("Edições de arquivos nesta conversa").to_string();
     }
     if let Some(comando) = regra.strip_prefix("bash:") {
         let linha = comando.lines().next().unwrap_or_default();
@@ -2350,82 +2423,6 @@ fn ajustar_linhas(
                 }
             });
         });
-    }
-}
-
-/// Mede o chip do esforço depois do layout e liga ou desliga o modo só com o ícone; na caixa
-/// estreita mede também se o nome da família ainda cabe no chip do modelo (`decidir_modelo`).
-fn medir_esforco(
-    janela: WeakEntity<Janela>,
-    painel: u64,
-    modelo: Rc<Cell<Option<Bounds<Pixels>>>>,
-    linha: Rc<Cell<Option<Bounds<Pixels>>>>,
-    compacto: Option<Pixels>,
-    estreita: bool,
-    modelo_so_icone: Option<Pixels>,
-) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
-    move |esforco, window, _| {
-        let Some(modelo) = modelo.get() else {
-            return;
-        };
-        let novo = decidir_esforco(compacto, modelo, esforco, linha.get());
-        let novo_modelo = if estreita { decidir_modelo(modelo_so_icone, modelo, esforco, linha.get()) } else { None };
-        if novo == compacto && novo_modelo == modelo_so_icone {
-            return;
-        }
-        window.on_next_frame(move |_, cx| {
-            let _ = janela.update(cx, |this, cx| {
-                if let Some(p) = this.paineis.iter_mut().find(|p| p.id == painel) {
-                    p.esforco_compacto = novo;
-                    p.modelo_so_icone = novo_modelo;
-                    cx.notify();
-                }
-            });
-        });
-    }
-}
-
-/// O chip do modelo da caixa estreita com o nome da família (`None`) ou só com a marca
-/// (`Some(largura que a linha pedia com o nome)`). Mesmo sinal do esforço: o chip seguinte caiu
-/// para a linha escondida. Volta com o nome quando a linha tem a largura que ele pedia, mais 16 px
-/// de folga para não ficar indo e voltando.
-pub(super) fn decidir_modelo(
-    so_icone: Option<Pixels>,
-    modelo: Bounds<Pixels>,
-    esforco: Bounds<Pixels>,
-    linha: Option<Bounds<Pixels>>,
-) -> Option<Pixels> {
-    let quebrou = esforco.origin.y > modelo.origin.y + px(2.);
-    match (so_icone, linha) {
-        (None, Some(linha)) if quebrou => Some(modelo.right() - linha.left() + esforco.size.width + px(4.)),
-        (None, _) => None,
-        (Some(pedia), Some(linha)) if linha.size.width >= pedia + px(16.) => None,
-        (Some(_), _) => so_icone,
-    }
-}
-
-/// O esforço da caixa inteiro (`None`) ou só com o ícone (`Some(largura que ele pede inteiro)`).
-/// O grupo do modelo e do esforço quebra linha com a segunda escondida: inteiro, o esforço que
-/// não cabia ia para ela e sumia (dono, 24/11/2026: "o chat fica sumindo o esforço dele"). Abaixo
-/// da linha do modelo é o sinal de que não coube; volta inteiro quando a sobra à direita do
-/// modelo couber a largura que ele pedia, com 16 px de folga para não ficar indo e voltando.
-pub(super) fn decidir_esforco(
-    compacto: Option<Pixels>,
-    modelo: Bounds<Pixels>,
-    esforco: Bounds<Pixels>,
-    linha: Option<Bounds<Pixels>>,
-) -> Option<Pixels> {
-    let quebrou = esforco.origin.y > modelo.origin.y + px(2.);
-    match compacto {
-        None if quebrou => Some(esforco.size.width),
-        None => None,
-        Some(inteiro) => {
-            let Some(linha) = linha else {
-                return compacto;
-            };
-            let sobra = linha.right() - modelo.right();
-            if !quebrou && sobra >= inteiro + px(16.) { None } else { compacto }
-        }
     }
 }
 
@@ -2558,6 +2555,30 @@ mod testes_sugestoes {
         assert_eq!(comandos_fora_do_claude(&chat).unwrap(), ["clear"]);
     }
 
+    #[test]
+    fn no_meio_do_texto_o_enter_so_completa_o_que_ja_esta_escrito() {
+        use super::enter_completa;
+        assert!(enter_completa(0, "ven", "/eita-vendas"), "no começo da caixa é um comando");
+        assert!(enter_completa(0, "", "/clear"));
+        assert!(enter_completa(14, "revi", "/revisar"));
+        assert!(!enter_completa(14, "vendas", "/eita-vendas"), "“arruma a tela /vendas” é uma rota");
+        assert!(!enter_completa(14, "", "/clear"), "uma barra sozinha no meio do texto");
+    }
+
+    #[test]
+    fn cada_sugestao_diz_o_que_e_pelo_icone() {
+        use super::icone_da_sugestao;
+        use crate::tema::Lucide;
+        let s = |valor: &str, titulo: &str, skill: bool| Sugestao { valor: valor.into(), titulo: titulo.into(), skill, ..Sugestao::default() };
+        let e = |sinal: char, s: Sugestao, esperado: Lucide| assert_eq!(icone_da_sugestao(sinal, &s), Some(esperado));
+        e('/', s("/compact", "/compact", false), Lucide::Terminal);
+        e('/', s("/revisar", "/revisar", true), Lucide::Sparkles);
+        e('@', s("@css/", "css/", false), Lucide::Folder);
+        e('@', s("@css/estilo.css", "estilo.css", false), Lucide::File);
+        assert!(icone_da_sugestao('@', &s("@codex", "@codex", false)).is_none());
+        assert!(icone_da_sugestao('@', &s("", "Lendo a pasta…", false)).is_none());
+    }
+
     fn sugestao(valor: &str, chave: &str, busca: &str, peso: usize) -> Sugestao {
         Sugestao {
             valor: valor.into(),
@@ -2648,7 +2669,7 @@ mod testes_sugestoes {
 #[cfg(test)]
 mod testes_caixa {
     use super::{
-        Enter, Envio, LINHAS_CAIXA, MODOS, com_claude, decidir_esforco, decidir_modelo, dica_do_enviar, envio, gastar_chave, indice_esforco, linhas_da_caixa,
+        Enter, Envio, LINHAS_CAIXA, MODOS, com_claude, dica_do_enviar, envio, gastar_chave, indice_esforco, linhas_da_caixa, pede_na_caixa,
         milhares, nomes_dos_niveis, proximo_modo, rotulo_modelo, tokens, usa_esforco, uso_do_contexto,
     };
 
@@ -2712,47 +2733,6 @@ mod testes_caixa {
     }
 
     #[test]
-    fn o_esforco_que_nao_cabe_fica_so_com_o_icone_e_volta_com_lugar() {
-        use gpui_kit::{Bounds, point, px, size};
-        let caixa = |x: f32, y: f32, w: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(32.)) };
-        let modelo = caixa(200., 10., 220.);
-        let linha = Some(caixa(180., 10., 420.));
-        // Inteiro e na mesma linha do modelo: fica inteiro.
-        assert_eq!(decidir_esforco(None, modelo, caixa(424., 10., 150.), linha), None);
-        // Inteiro e na linha de baixo (a escondida): só o ícone, lembrando que pedia 150.
-        assert_eq!(decidir_esforco(None, modelo, caixa(180., 42., 150.), linha), Some(px(150.)));
-        // Só o ícone, sobra 180 à direita do modelo (600 - 420): 150 + 16 cabe, volta inteiro.
-        assert_eq!(decidir_esforco(Some(px(150.)), modelo, caixa(424., 10., 32.), linha), None);
-        // Sobra pouca: continua só com o ícone, sem ficar indo e voltando.
-        let estreita = Some(caixa(180., 10., 330.));
-        assert_eq!(decidir_esforco(Some(px(150.)), modelo, caixa(424., 10., 32.), estreita), Some(px(150.)));
-        // Sem a medida da linha ainda: não muda.
-        assert_eq!(decidir_esforco(Some(px(150.)), modelo, caixa(424., 10., 32.), None), Some(px(150.)));
-    }
-
-    /// O nome da família no chip do modelo da caixa estreita: some quando o esforço cai para a linha
-    /// escondida e volta quando a linha tem a largura que ele pedia (mais 16 de folga).
-    #[test]
-    fn o_nome_da_familia_some_quando_nao_cabe_e_volta_com_lugar() {
-        use gpui_kit::{Bounds, point, px, size};
-        let caixa = |x: f32, y: f32, w: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(32.)) };
-        let modelo = caixa(200., 10., 110.);
-        let linha = Some(caixa(180., 10., 200.));
-        // O esforço (32) cabe ao lado do modelo (termina em 310; 310 + 4 + 32 < 380): fica o nome.
-        assert_eq!(decidir_modelo(None, modelo, caixa(314., 10., 32.), linha), None);
-        // O esforço caiu para a linha de baixo: só a marca, lembrando o que a linha pedia
-        // (310 - 180 + 32 + 4 = 166).
-        assert_eq!(decidir_modelo(None, modelo, caixa(180., 42., 32.), linha), Some(px(166.)));
-        // Linha de 200 com o chip só com a marca: 166 + 16 cabe, o nome volta.
-        assert_eq!(decidir_modelo(Some(px(166.)), caixa(200., 10., 60.), caixa(264., 10., 32.), linha), None);
-        // Linha de 170: não cabe com folga, fica só com a marca.
-        let curta = Some(caixa(180., 10., 170.));
-        assert_eq!(decidir_modelo(Some(px(166.)), caixa(200., 10., 60.), caixa(264., 10., 32.), curta), Some(px(166.)));
-        // Sem a medida da linha ainda: não muda.
-        assert_eq!(decidir_modelo(Some(px(166.)), modelo, caixa(264., 10., 32.), None), Some(px(166.)));
-    }
-
-    #[test]
     fn niveis_de_esforco() {
         assert_eq!(indice_esforco(""), 0);
         assert_eq!(indice_esforco("medium"), 2);
@@ -2799,15 +2779,28 @@ mod testes_caixa {
         );
         assert_eq!(
             dica_do_enviar(Enter::Dirige, false),
-            "Enviar\nEntra no turno que está rodando, sem pará-lo\nCtrl+Enter manda depois, na fila"
+            "Enviar\nEntra na resposta em andamento, sem interromper\nCtrl+Enter manda depois, na fila"
         );
-        assert_eq!(dica_do_enviar(Enter::Fila, false), "Enviar\nEntra na fila: este turno não recebe mensagem agora");
+        assert_eq!(dica_do_enviar(Enter::Fila, false), "Enviar\nVai para a fila: a resposta em andamento não recebe mensagem agora");
         // O Ultrathink e o Ultracode valem para o turno inteiro: a mensagem espera a vez, e o
         // pedido continua aberto.
-        let reforco = "Enviar\nO Ultrathink e o Ultracode valem para o turno inteiro: esta espera a vez na fila";
+        let reforco = "Enviar\nUltrathink e Ultracode valem para a resposta inteira: esta mensagem espera na fila";
         assert_eq!(dica_do_enviar(Enter::Dirige, true), reforco);
         assert_eq!(dica_do_enviar(Enter::RespondePedido(1), true), reforco);
-        assert_eq!(dica_do_enviar(Enter::Fila, true), "Enviar\nEntra na fila: este turno não recebe mensagem agora");
+        assert_eq!(dica_do_enviar(Enter::Fila, true), "Enviar\nVai para a fila: a resposta em andamento não recebe mensagem agora");
+    }
+
+    /// O texto de fundo da caixa com um pedido aberto diz o que escrever faz; com vários, que nega
+    /// todos: o agente só lê a mensagem depois de todos terem resposta.
+    #[test]
+    fn a_caixa_diz_a_que_se_responde() {
+        let fundo = |enter| pede_na_caixa(enter).map(|t| t.to_string());
+        assert_eq!(fundo(Enter::RespondePedido(1)).as_deref(), Some("Negar e dizer o que fazer"));
+        assert_eq!(fundo(Enter::RespondePedido(3)).as_deref(), Some("Negar os 3 e dizer o que fazer"));
+        assert_eq!(fundo(Enter::MudaPlano).as_deref(), Some("O que mudar no plano?"));
+        assert_eq!(fundo(Enter::RespondePergunta).as_deref(), Some("Escrever outra resposta"));
+        assert_eq!(fundo(Enter::Dirige), None);
+        assert_eq!(fundo(Enter::Fila), None);
     }
 
     /// Com a pergunta com opções aberta, escrever é responder a ela: a dica não fala em negar.
@@ -2817,7 +2810,7 @@ mod testes_caixa {
             dica_do_enviar(Enter::RespondePergunta, false),
             "Enviar\nResponde à pergunta com isto, sem escolher opção\nCtrl+Enter manda depois, na fila"
         );
-        let reforco = "Enviar\nO Ultrathink e o Ultracode valem para o turno inteiro: esta espera a vez na fila";
+        let reforco = "Enviar\nUltrathink e Ultracode valem para a resposta inteira: esta mensagem espera na fila";
         assert_eq!(dica_do_enviar(Enter::RespondePergunta, true), reforco);
     }
 

@@ -30,7 +30,7 @@ use crate::{
     agente_gemini::{GrupoDoGemini, UsoGemini},
     codex::Codex,
     contas::{self, Conta, Creditos, Parada, Plano, previsao::Previsao},
-    modelo::agora,
+    modelo::{agora, com_maiuscula},
     motor::{Motor, Uso},
     sistema,
     tema::{Cores, Lucide, Tipo as _, esp, halo_foco, r},
@@ -92,7 +92,6 @@ const INSTALAR_CLAUDE_WINDOWS: &str = "$claude = (Get-Command claude -ErrorActio
     if (Test-Path $claude) { Write-Host 'Pronto. Entre com a sua conta em Configurações, Agentes, Claude Code, no Vitral.' } \
     else { Write-Host 'O Claude Code não foi encontrado depois da instalação.' }";
 
-const DIAS: [&str; 7] = ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."];
 
 /// Abre o terminal com o instalador (se faltar) e o login de qualquer agente.
 pub(super) fn instalar(agente: crate::modelo::Agente) {
@@ -221,6 +220,11 @@ impl Janela {
     /// arquivo e a primeira linha do código ficavam por baixo dos anéis). A folga conta da borda
     /// da direita da janela: a distância dos anéis até ela, o diâmetro e 8 de respiro.
     pub(super) fn reserva_dos_aneis(&self, window: &Window, cx: &App) -> Option<Pixels> {
+        // Fora do modo foco o uso está na barra de baixo, e nada flutua no canto (`uso_no_canto`):
+        // a reserva sobrava como um vão de 58 px à direita do arquivo e da busca.
+        if self.lista {
+            return None;
+        }
         // Sem anel (nenhuma conta conectada), não há o que guardar.
         let ligado = self.motor.as_ref().is_some_and(|m| {
             let m = m.read(cx);
@@ -476,7 +480,7 @@ struct Leitura {
 
 impl Leitura {
     /// O número curto da pílula da barra de baixo: "42%", "até 12:30" (ou "até 19/12") no limite,
-    /// vazio sem leitura (o "Claude –" de antes parecia um valor que faltava; o anel vazio já diz).
+    /// vazio sem leitura (o "Claude –" de antes parecia um valor que faltava; o nome apagado já diz).
     fn curto(&self) -> String {
         if self.bloqueado {
             return match self.volta {
@@ -695,9 +699,15 @@ fn detalhes_claude(
             detalhe: Some(contexto.into()),
             selo: plano_em_uso.map(Selo::neutro),
         })
-        .when(uso.bloqueado, |s| s.child(Alerta::new(Tom::Erro, maiuscula(&limite_atingido(volta)))))
-        .child(linha_janela(tr!("Sessão de 5 h").into(), uso.cinco_horas, uso.renova_5h, previsoes.cinco_horas, base, agora))
-        .child(linha_janela(tr!("Semana").into(), uso.semana, uso.renova_semana, previsoes.semana, base, agora))
+        .when(uso.bloqueado, |s| s.child(Alerta::new(Tom::Erro, com_maiuscula(&limite_atingido(volta)))))
+        // Sem leitura nenhuma, uma frase só, e não duas janelas dizendo "Sem leitura".
+        .map(|s| {
+            if uso.cinco_horas.is_none() && uso.semana.is_none() && !uso.bloqueado {
+                return s.child(texto(tr!("O uso do plano aparece aqui depois da primeira leitura.")));
+            }
+            s.child(linha_janela(tr!("Sessão de 5 h").into(), uso.cinco_horas, uso.renova_5h, previsoes.cinco_horas, base, agora))
+                .child(linha_janela(tr!("Semana").into(), uso.semana, uso.renova_semana, previsoes.semana, base, agora))
+        })
         .children(plano.por_modelo.into_iter().map(move |(modelo, fracao, renova)| {
             // A mesma regra do `Uso::juntar`: o limite que já renovou volta a zero.
             let fracao = if renova.is_some_and(|r| r <= agora) { 0.0 } else { fracao };
@@ -820,7 +830,7 @@ fn barra(fracao: f64, cor: Hsla) -> Div {
 
 /// Uma janela no popover: o anel com fenda de 44 (enche de 0 ao abrir) com a porcentagem no
 /// meio (em âmbar ou vermelho a partir de 70%, como o arco) e, à direita, o rótulo e quando
-/// renova. Sem dado, só o rótulo e "sem dado": o anel vazio diria 0%. Com a previsão, mais uma
+/// renova. Sem dado, só o rótulo e "Sem leitura": o anel vazio diria 0%. Com a previsão, mais uma
 /// linha embaixo da renovação: a hora em que chega a 100% no ritmo de agora (em âmbar) ou "Dá até
 /// a renovação".
 fn linha_janela(
@@ -857,9 +867,9 @@ fn linha_janela(
                 .min_w_0()
                 .gap(esp::E2)
                 .child(div().rotulo().text_color(Cores::texto()).child(rotulo))
-                .when(fracao.is_none(), |s| s.child(div().metadado().text_color(Cores::apagado()).child(tr!("sem dado"))))
+                .when(fracao.is_none(), |s| s.child(div().metadado().text_color(Cores::apagado()).child(tr!("Sem leitura"))))
                 .when_some(texto_renovacao(renova, agora), |s, t| {
-                    s.child(div().metadado().text_color(Cores::tenue()).child(t))
+                    s.child(div().metadado().text_color(Cores::tenue()).child(com_maiuscula(&t)))
                 })
                 .when_some(texto_previsao(previsao, agora), |s, t| {
                     let cor = if previsao.estoura().is_some() { Cores::ambar() } else { Cores::tenue() };
@@ -897,7 +907,7 @@ fn linha_creditos(creditos: &Creditos) -> impl IntoElement + use<> {
             div()
                 .metadado()
                 .text_color(if esgotado { Cores::vermelho() } else { Cores::tenue() })
-                .child(legenda),
+                .child(com_maiuscula(&legenda)),
         )
 }
 
@@ -956,7 +966,7 @@ fn secao_contas(
         .child(
             CartaoDeLista::new("uso-conta-automatica", tr!("Automática"))
                 .simbolo(Simbolo::Elemento(circulo_automatica(window)))
-                .subtitulo(tr!("a de menor uso em cada turno"))
+                .subtitulo(tr!("A de menor uso em cada resposta"))
                 .acao_fixa(marca(automatica))
                 .on_click(move |_, window, cx| escolha_de_conta::escolher(&escolher.0, &escolher.1, Alvo::Padrao, contas::AUTOMATICA, window, cx)),
         )
@@ -1010,11 +1020,11 @@ fn linha_conta(
         .diametro(30.)
         .bloqueado(uso.bloqueado);
     let meta = if linha.sem_login {
-        div().text_color(Cores::espera()).child(tr!("sem login"))
+        div().text_color(Cores::espera()).child(tr!("Sem login"))
     } else if uso.bloqueado {
-        div().text_color(Cores::vermelho()).child(limite_atingido(linha.volta))
+        div().text_color(Cores::vermelho()).child(com_maiuscula(&limite_atingido(linha.volta)))
     } else {
-        div().child(resumo_conta(&uso))
+        div().child(com_maiuscula(&resumo_conta(&uso)))
     };
     // Toda conta se desconecta, a principal também: com uma só, é o jeito de trocar (dono,
     // 27/11/2026: "tem que dar pra desconectar a conta que tá usando").
@@ -1096,12 +1106,13 @@ fn inicial(conta: &Conta) -> String {
 fn nome_do_plano(plano: Option<&Plano>, conta: &Conta) -> Option<String> {
     plano
         .and_then(|p| p.nome.clone())
-        .or_else(|| (!conta.plano.is_empty()).then(|| maiuscula(&conta.plano)))
+        .or_else(|| (!conta.plano.is_empty()).then(|| com_maiuscula(&conta.plano)))
 }
 
-/// "atualizado há 3 min" (com "não deu para atualizar" embaixo quando a última busca falhou), o
-/// botão de atualizar agora e, no do Claude, o diálogo das contas. No Claude, "Atualizar" relê o
-/// cache e busca na Anthropic; no Codex, relê os arquivos dele.
+/// "Atualizado há 3 min" (ou que a última busca falhou, com a idade do número na dica), o botão de
+/// atualizar agora e, no do Claude, o diálogo das contas. Uma linha só: eram duas, apertadas ao
+/// lado dos botões. Sem leitura nenhuma, quem diz é o corpo. No Claude, "Atualizar" relê o cache e
+/// busca na Anthropic; no Codex, relê os arquivos dele.
 fn rodape(
     marca: Marca,
     medido_em: Option<i64>,
@@ -1113,16 +1124,19 @@ fn rodape(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let linha = |texto: SharedString| div().truncate().metadado().text_color(Cores::apagado()).child(texto);
+    let idade = medido_em.map(|_| com_maiuscula(&atualizado(medido_em, agora)));
+    let (texto, dica) = if sem_atualizar { (Some(tr!("Não deu para atualizar").to_string()), idade) } else { (idade, None) };
     h_flex()
         .gap(r(4.))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(linha(atualizado(medido_em, agora).into()))
-                .when(sem_atualizar, |s| s.child(linha(tr!("não deu para atualizar").into()))),
-        )
+        .child(div().flex_1().min_w_0().children(texto.map(|texto| {
+            div()
+                .id(("uso-idade", marca.indice()))
+                .truncate()
+                .metadado()
+                .text_color(Cores::apagado())
+                .child(texto)
+                .when_some(dica, |s, dica| s.dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx)))
+        })))
         .child(
             botao_fantasma(("uso-atualizar", marca.indice()), Some(Lucide::RotateCw.into()), tr!("Atualizar"), TamanhoBotao::Barra, window, cx)
                 .on_click(move |_, _, cx| {
@@ -1136,7 +1150,7 @@ fn rodape(
         )
         .when(marca == Marca::Claude, |s| {
             s.child(
-                botao_fantasma("uso-contas", Some(Lucide::CircleUser.into()), tr!("Contas…"), TamanhoBotao::Barra, window, cx)
+                botao_fantasma("uso-contas", Some(Lucide::CircleUserRound.into()), tr!("Contas…"), TamanhoBotao::Barra, window, cx)
                     .on_click(move |_, window, cx| {
                         let _ = popover.update(cx, |p, cx| p.dismiss(window, cx));
                         let _ = janela.update(cx, |this, cx| this.dialogo_contas(window, cx));
@@ -1163,8 +1177,9 @@ fn texto(conteudo: SharedString) -> impl IntoElement + use<> {
     div().metadado().text_color(Cores::tenue()).child(conteudo)
 }
 
+/// O que separa dois blocos do popover: só o vão em dobro, sem linha (os menus do dono não têm).
 fn separador() -> impl IntoElement + use<> {
-    div().h(px(1.)).bg(Cores::traco())
+    div().flex_none().h(px(0.))
 }
 
 /// Porcentagem inteira mostrada (a cor da faixa segue o mesmo número).
@@ -1244,14 +1259,6 @@ fn dinheiro(minimo: i64, casas: u32, moeda: &str) -> String {
     }
 }
 
-fn maiuscula(texto: &str) -> String {
-    let mut letras = texto.chars();
-    letras
-        .next()
-        .map(|c| c.to_uppercase().chain(letras).collect())
-        .unwrap_or_default()
-}
-
 /// Há quanto tempo o número foi medido (pelo `fetchedAtMs`, pelo último evento do Claude Code
 /// ou pela linha do Codex).
 fn atualizado(medido_em: Option<i64>, agora: i64) -> String {
@@ -1282,7 +1289,7 @@ pub(super) fn quando((dia, semana, hora, minuto): (i64, usize, i32, i32), hoje: 
         0 => horario,
         1 => tr!("amanhã {horario}", horario = horario).to_string(),
         -1 => tr!("ontem {horario}", horario = horario).to_string(),
-        _ => format!("{} {horario}", crate::i18n::traduzir(DIAS[semana % 7])),
+        _ => format!("{} {horario}", crate::i18n::traduzir(crate::modelo::DIAS_CURTOS[(semana + 6) % 7])),
     }
 }
 
@@ -1572,7 +1579,7 @@ impl Janela {
         pilulas
     }
 
-    /// "Limite até 12:30" quando o agente está no limite do plano (o grupo Revisão do Este chat).
+    /// "Limite até 12:30" quando o agente está no limite do plano (o grupo Revisão dos Detalhes).
     pub(super) fn limite_do_agente(&self, agente: crate::modelo::Agente, cx: &App) -> Option<String> {
         let m = self.motor.as_ref()?.read(cx);
         let leitura = match agente {
@@ -1596,11 +1603,15 @@ impl Janela {
     /// com a barra à vista, a caixa não repete o número (dono, 27/11/2026: "faz o de baixo ser
     /// clicável").
     pub(super) fn pilula_do_contexto(&self, m: &Motor, cx: &Context<Self>) -> Option<AnyElement> {
+        // Com as Ideias ou os Bots na frente não há conversa à vista de quem ser o contexto.
+        if self.tela_na_frente() {
+            return None;
+        }
         let chat = self.selecionado.as_deref().and_then(|id| m.chat(id))?;
         let usados = chat.contexto?;
         let (fracao, numero, janela) = super::composer::uso_do_contexto(usados, chat.janela, chat.modelo_atual.as_deref());
         let dica: SharedString = tr!(
-            "Contexto do chat aberto: {usados} de {janela}",
+            "Contexto da conversa aberta: {usados} de {janela}",
             usados = super::composer::milhares(usados),
             janela = super::composer::tokens(janela)
         );
@@ -1722,16 +1733,19 @@ impl RenderOnce for PilulaDeUso {
                 s.hover(|s| s.bg(Cores::preto().blend(Cores::forte().opacity(0.05))))
                     .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
             })
-            .child(
-                AnelDeUso::new(("uso-pilula-anel", id), self.marca, l.fora.map(|f| f as f32))
-                    .semana(l.dentro.map(|f| f as f32))
-                    .diametro(14.)
-                    .sem_marca()
-                    .bloqueado(l.bloqueado)
-                    .apagado(l.apagado)
-                    .atencao(l.atencao),
-            )
-            .child(div().text_color(Cores::texto_da_fala()).child(self.marca.nome()))
+            // Sem leitura, só o nome apagado: o anel vazio dizia "0%".
+            .when(!curto.is_empty(), |s| {
+                s.child(
+                    AnelDeUso::new(("uso-pilula-anel", id), self.marca, l.fora.map(|f| f as f32))
+                        .semana(l.dentro.map(|f| f as f32))
+                        .diametro(14.)
+                        .sem_marca()
+                        .bloqueado(l.bloqueado)
+                        .apagado(l.apagado)
+                        .atencao(l.atencao),
+                )
+            })
+            .child(div().text_color(if curto.is_empty() { Cores::apagado() } else { Cores::texto_da_fala() }).child(self.marca.nome()))
             .when(!curto.is_empty(), |s| s.child(div().tabular().text_color(if l.bloqueado { Cores::ambar() } else { Cores::tenue() }).child(curto)))
     }
 }

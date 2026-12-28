@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::{
     Janela, acentos,
     componentes::{EventoEscolha, GrupoDeEscolha, ItemDeEscolha, ListaDeEscolha, Simbolo, largura},
-    dialogos::{cabecalho, moldura, nome_da_pasta, topo},
+    dialogos::{dialogo_de_lista, nome_da_pasta},
     fila::juntar_na_caixa,
     tempo_relativo,
 };
@@ -41,9 +41,9 @@ enum Origem {
 impl Origem {
     fn titulo(self) -> SharedString {
         match self {
-            Origem::DesteChat => tr!("Deste chat"),
+            Origem::DesteChat => tr!("Desta conversa"),
             Origem::DestaPasta => tr!("Desta pasta"),
-            Origem::Outros => tr!("Outros chats"),
+            Origem::Outros => tr!("Outras conversas"),
         }
     }
 }
@@ -164,8 +164,11 @@ impl Janela {
             Rc::new(enviadas(&m.chats, self.selecionado.as_deref(), &m.dados.pasta_avulso("")))
         };
         let vista = cx.new(|cx| {
-            let mut vista = ListaDeEscolha::new(&tr!("Buscar nas suas mensagens"), window, cx);
+            let mut vista = ListaDeEscolha::new(&tr!("Usar qual mensagem sua?"), window, cx);
             vista.em_dialogo();
+            // A mensagem inteira numa linha e de onde ela veio na de baixo: lado a lado, sobrava
+            // metade de cada uma.
+            vista.uma_linha(false);
             vista.definir(grupos(&lista, ""), None, cx);
             let filtro = lista.clone();
             vista.filtro_proprio(move |busca| grupos(&filtro, busca));
@@ -190,10 +193,7 @@ impl Janela {
         self.foco_antes_do_dialogo(window, cx);
         let no_dialogo = vista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
-            moldura(dialogo, largura::G, window)
-                .title(topo(cabecalho(tr!("Suas mensagens"), Some(tr!("De todos os chats, as mais recentes primeiro").to_string()))))
-                .child(no_dialogo.clone())
-                .on_ok(|_, _, _| false)
+            dialogo_de_lista(dialogo, &no_dialogo, largura::G, window)
         });
         vista.update(cx, |l, cx| l.abrir(window, cx));
     }

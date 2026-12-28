@@ -1,5 +1,5 @@
-//! O quadro de ideias: um kanban com quatro colunas (Ideias, Próximas, Fazendo, Feitas). Cada
-//! cartão é um pedido pronto para virar chat: "Abrir chat" cria a conversa na pasta do cartão, já
+//! O quadro de ideias: um kanban com quatro colunas (Guardadas, Próximas, Fazendo, Feitas). Cada
+//! cartão é um pedido pronto para virar chat: "Abrir conversa" cria a conversa na pasta do cartão, já
 //! com o pedido, e o cartão passa para Fazendo, ligado a ela. Com o Linear ligado (`crate::linear`),
 //! o quadro é o do time: cada cartão espelha uma issue, e o que é só do Vitral (a pasta, o chat, o
 //! porquê) fica no cartão. O motor guarda tudo em `ideias.json`, na pasta de dados, e o quadro abre
@@ -28,7 +28,8 @@ impl Coluna {
 
     pub fn titulo(self) -> &'static str {
         match self {
-            Coluna::Ideias => "Ideias",
+            // Não "Ideias": é o nome da tela inteira, e a primeira coluna são as só guardadas.
+            Coluna::Ideias => "Guardadas",
             Coluna::Proximas => "Próximas",
             Coluna::Fazendo => "Fazendo",
             Coluna::Feitas => "Feitas",

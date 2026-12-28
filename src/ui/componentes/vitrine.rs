@@ -432,7 +432,7 @@ impl Vitrine {
                     .child(botao_icone(id("i28h"), Lucide::Ellipsis, "Mais", TamanhoBotao::Barra, window, cx).bg(Cores::hover()))
                     .child(botao_icone(id("i28s"), Lucide::PanelRight, "Painel da direita", TamanhoBotao::Barra, window, cx).selected(true))
                     .child(botao_perigo(id("perigo"), Some(Lucide::Unplug.into()), "Desconectar…", TamanhoBotao::Barra, window, cx))
-                    .child(botao_primario(id("prim"), Some(Lucide::Plus.into()), "Novo chat", TamanhoBotao::Controle, window, cx)))
+                    .child(botao_primario(id("prim"), Some(Lucide::Plus.into()), "Nova conversa", TamanhoBotao::Controle, window, cx)))
                 .child(fileira()
                     .child(BotaoRedondo::new(id("r-prim"), Some(Lucide::Plus.into()), "Nova conversa").variante(VarianteRedonda::Primario).diametro(28.))
                     .child(BotaoRedondo::new(id("r-claro"), Some(Lucide::ArrowUp.into()), "Enviar").variante(VarianteRedonda::Claro))
@@ -866,7 +866,7 @@ impl Vitrine {
                     simbolo: Some(Simbolo::Sinal { nivel: esforco as u8 + 1, total: 5 }),
                     titulo: "Esforço".into(),
                     valor: Some((["Baixo", "Médio", "Alto", "Extra", "Máximo"][esforco].into(), Cores::ciano())),
-                    dica: Some("mais rápido → mais esperto".into()),
+                    direita: None,
                 })
                 .child(
                     ControleSegmentado::new("pop-esforco", ["Baixo", "Médio", "Alto", "Extra", "Máximo"], esforco, mudar)
@@ -952,7 +952,7 @@ impl Vitrine {
                     .item(cabecalho_objeto(Simbolo::icone(Lucide::Folder), "Vitral", Some("17 chats".into())))
                     .separator()
                     .item(PopupMenuItem::new("Nova conversa").icon(Lucide::MessageSquarePlus).action(Box::new(NovaConversa)))
-                    .item(PopupMenuItem::new("Novo chat em outra pasta…").icon(Lucide::FolderOpen))
+                    .item(PopupMenuItem::new("Conversa em outra pasta…").icon(Lucide::FolderOpen))
                     .separator()
                     .label("Chats")
                     .item(PopupMenuItem::new("Fixada").icon(Lucide::Pin).checked(true))
@@ -1109,7 +1109,7 @@ impl Vitrine {
             )
             .child(
                 div().flex_1().child(
-                    EstadoVazio::new(Lucide::MessageSquarePlus, "Comece um chat")
+                    EstadoVazio::new(Lucide::MessageSquarePlus, "Comece uma conversa")
                         .texto("Cada chat trabalha direto numa pasta do seu computador, como o Claude Code.")
                         .amplo(),
                 ),
@@ -1530,7 +1530,7 @@ impl Vitrine {
             .rounded(raio::PECA)
             .bg(Cores::dialogo())
             .shadow(sombra_elevado())
-            .child(CabecalhoDialogo::new("Novo chat").subtitulo("Em qual pasta?").voltar(|_, _| {}))
+            .child(CabecalhoDialogo::new("Nova conversa").subtitulo("Em qual pasta?").voltar(|_, _| {}))
             .child(
                 CabecalhoDialogo::new("Contas do Claude")
                     .simbolo(Marca::Claude.disco(32.))

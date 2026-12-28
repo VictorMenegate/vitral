@@ -1,4 +1,4 @@
-//! Painel da direita, aba do chat: "Este chat" no jeito do Linear (25/11/2026), em grupos com um
+//! Painel da direita, aba do chat: "Detalhes" no jeito do Linear (25/11/2026), em grupos com um
 //! rótulo pequeno e linhas de 26, sem cartões: Agora (o estado, o modelo, o modo, o esforço e a
 //! conta), Pasta (onde ele trabalha e o ramo), Passos, Nesta conversa, Mudanças, Na pasta e
 //! Revisão.
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     modelo::{Agente, Chat, Execucao},
     motor::Motor,
-    tema::{Cores, FONTE_MONO, Lucide, esp, linear, r, raio},
+    tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, linear, r, raio},
 };
 
 /// Abaixo desta largura (em rem, uns 330 px a 100%) o painel da direita fica no desenho estreito.
@@ -80,11 +80,13 @@ pub(super) fn mono_da_linha(t: impl Into<SharedString>) -> Div {
     div().min_w_0().truncate().font_family(FONTE_MONO).text_size(r(11.5)).child(t.into())
 }
 
-/// O +N −M de uma linha de arquivo.
+/// O +N −M de uma linha de arquivo, na letra da linha e com os números alinhados. Um só para o app
+/// inteiro: na mono, o sinal de menos sai curto e baixo e lê como um hífen.
 pub(super) fn mais_e_menos(entram: usize, saem: usize) -> Div {
     h_flex()
         .flex_none()
-        .gap(linear::PASSO_VAO)
+        .tabular()
+        .gap(esp::E6)
         .when(entram > 0, |s| s.child(div().text_color(Cores::verde()).child(format!("+{entram}"))))
         .when(saem > 0, |s| s.child(div().text_color(Cores::vermelho()).child(format!("−{saem}"))))
 }
@@ -212,7 +214,7 @@ impl Janela {
                     let rotulo = match sinal {
                         super::componentes::Sinal::Erro => tr!("Falhou"),
                         super::componentes::Sinal::Pedido => tr!("Esperando você"),
-                        super::componentes::Sinal::Parada => tr!("Parada no meio"),
+                        super::componentes::Sinal::Parada => tr!("Interrompida"),
                         super::componentes::Sinal::Nova => tr!("Resposta nova"),
                         super::componentes::Sinal::Rodando => tr!("Trabalhando"),
                     };
@@ -245,7 +247,6 @@ impl Janela {
         );
         let (atual, padrao, usa) = super::composer::esforco_do_chat(motor, chat);
         if usa {
-            let nivel = if atual == 0 { padrao.unwrap_or(0) } else { atual };
             let rotulo = match (atual, padrao) {
                 (0, Some(p)) => tr!("Esforço auto · {nivel}", nivel = crate::i18n::traduzir(super::composer::ESFORCOS[p].1).to_lowercase()),
                 (0, None) => tr!("Esforço automático"),
@@ -254,7 +255,7 @@ impl Janela {
             linhas.push(
                 clicavel(linha_da_direita(id("esforco")))
                     // 9,5 de altura para as cinco barras caberem nos 15 dos outros ícones.
-                    .child(simbolo_da_linha(Simbolo::Sinal { nivel: nivel as u8, total: 5 }.desenhar(9.5, window)))
+                    .child(simbolo_da_linha(super::composer::barras_do_esforco(atual, padrao).altura(9.5)))
                     .child(div().min_w_0().truncate().child(rotulo))
                     .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Trocar o esforço")).action(&super::composer::AbrirEsforco, Some("Vitral")).build(window, cx))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(super::composer::AbrirEsforco), cx))
@@ -282,7 +283,7 @@ impl Janela {
         let sumiu = !pasta.exists();
         let mut linhas: Vec<AnyElement> = Vec::new();
         let (curta, dica): (String, SharedString) = if motor.sem_pasta(chat) {
-            (tr!("Sem pasta").to_string(), tr!("Um chat sem pasta, numa pasta vazia só dele: os arquivos que ele criar ficam lá."))
+            (tr!("Sem pasta").to_string(), tr!("Conversa sem pasta, com uma vazia só dela: os arquivos criados ficam lá."))
         } else if sumiu {
             (super::dialogos::com_til(&pasta), tr!("A pasta não foi encontrada (disco desmontado ou pasta renomeada)"))
         } else {
@@ -365,7 +366,7 @@ fn mudancas(chat: &Chat, window: &Window) -> Option<AnyElement> {
 }
 
 /// Uma linha de Mudanças: o ícone do tipo, o nome em mono, o +N −M e o "novo"; a pasta na dica.
-/// Um arquivo que saiu do disco fica apagado e sem clique.
+/// Um arquivo que saiu do disco fica apagado, e o clique mostra o que a conversa trocou nele.
 fn linha_mudanca(chat: &Chat, arquivo: &super::mensagens::ArquivoMudado, id: String, window: &Window) -> AnyElement {
     let inteiro = super::links_arquivo::resolver(&chat.cwd, &arquivo.caminho);
     let relativo = inteiro
@@ -376,17 +377,18 @@ fn linha_mudanca(chat: &Chat, arquivo: &super::mensagens::ArquivoMudado, id: Str
     let icone = super::seletor_arquivos::icone_do_arquivo(&nome);
     let existe = inteiro.is_some();
     // O clique abre o arquivo já na edição que o chat fez nele (dono, 16/11/2026: "ver a edição").
-    let alvo = inteiro.map(|_| super::edicao::AbrirEdicao { chat: chat.id.clone(), itens: arquivo.itens.clone(), caminho: None });
+    let alvo = super::edicao::AbrirEdicao { chat: chat.id.clone(), itens: arquivo.itens.clone(), caminho: None };
     let dica = SharedString::from(if existe { relativo.clone() } else { tr!("{relativo} (não está mais no disco)", relativo = relativo).to_string() });
     linha_da_direita(SharedString::from(id))
-        .when(existe, |s| s.cursor_pointer().hover(|s| s.bg(Cores::hover())))
+        .cursor_pointer()
+        .hover(|s| s.bg(Cores::hover()))
         .when(!existe, |s| s.text_color(Cores::tenue()))
         .child(simbolo_da_linha(super::componentes::icone(icone, 15., window)).text_color(Cores::tenue()))
         .child(mono_da_linha(nome).flex_shrink(1.))
         .child(mais_e_menos(arquivo.entram, arquivo.saem))
         .when(arquivo.novo, |s| s.child(Selo::cor(tr!("novo"), Cores::verde())))
         .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-        .when_some(alvo, |s, alvo| s.on_click(move |_, window, cx| window.dispatch_action(Box::new(alvo.clone()), cx)))
+        .on_click(move |_, window, cx| window.dispatch_action(Box::new(alvo.clone()), cx))
         .into_any_element()
 }
 

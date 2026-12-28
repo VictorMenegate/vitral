@@ -223,7 +223,7 @@ impl Motor {
         let pasta = (!self.sem_pasta(chat)).then(|| chat.cwd.clone());
         let id = match self.novo_chat(pasta.as_deref(), &format!("chat:{}", chat.id), cx) {
             Ok(id) => id,
-            Err(erro) => return Resposta::erro(format!("Não abriu o chat: {erro}")),
+            Err(erro) => return Resposta::erro(format!("Não abriu a conversa, tente de novo: {erro}")),
         };
         let titulo = titulo_do_chat_aberto(titulo, &pedido);
         if let Some(c) = self.chat_mut(&id) {

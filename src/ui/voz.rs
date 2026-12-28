@@ -397,7 +397,7 @@ impl Janela {
 
 /// O que fazer com um microfone que não capta, pelo lugar onde ele se escolhe.
 fn trocar_de_microfone() -> SharedString {
-    if voz::ESCOLHE_A_ENTRADA { tr!("Escolha outro em Configurações > Chats > Voz.") } else { tr!("Troque a entrada de áudio do sistema e fale de novo.") }
+    if voz::ESCOLHE_A_ENTRADA { tr!("Escolha outro em Configurações > Conversas > Voz.") } else { tr!("Troque a entrada de áudio do sistema e fale de novo.") }
 }
 
 fn quando() -> String {

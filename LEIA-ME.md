@@ -25,11 +25,11 @@ componentes do GPUI Kit.
   dela). **Sem pasta** dá ao chat uma pasta vazia só dele, em `~/.local/share/vitral/avulsos/<chat>`.
 - **Chat novo.** O "+" e o Ctrl+N criam um na hora, sem perguntar, como o "novo chat" do VS Code
   (`novo_chat_direto`, em `src/ui/dialogos.rs`): com **pasta de trabalho** (`Config.pasta_de_trabalho`,
-  escolhida nas boas-vindas; **Pasta dos chats novos**, em Configurações, Chats, troca), é sempre nela.
+  escolhida nas boas-vindas; **Pasta das novas conversas**, em Configurações, Conversas, troca), é sempre nela.
   Sem pasta de trabalho: na pasta do chat aberto (o chat Sem pasta abre outro Sem pasta); sem chat
   aberto, na última pasta usada (a do último chat criado, guardada como
   `ultimo_destino` no `interface.json`, ou a do chat mexido por último); sem nenhuma, a paleta
-  pergunta. **Novo chat em outra pasta…**, no menu do logo, abre a paleta "Em qual pasta?": as
+  pergunta. **Conversa em outra pasta…**, no menu do logo, abre a paleta "Em qual pasta?": as
   pastas que já têm chat (a usada há menos tempo primeiro, com a busca no nome e no caminho), os
   **Worktrees**, **Outra pasta…** (o seletor do sistema) e **Sem pasta**. O grupo Worktrees
   (`src/ui/copias.rs`) traz as cópias dos repositórios dessas pastas: o que o `git worktree list
@@ -70,7 +70,7 @@ componentes do GPUI Kit.
   o Claude conta como instalado só com o programa achado (`Agente::instalado`, que relê a cada 3 s;
   era `true` sempre), e o chat e o bot novos nascem no padrão se ele estiver instalado, senão no
   primeiro instalado (`Agente::para_novo`). O seletor de modelo só mostra as abas das IAs
-  instaladas, e a da IA sem login ganha um ponto âmbar, com "sem login" na dica
+  instaladas, e a da IA sem login ganha um ponto azul-claro, com "sem login" na dica
   (`Motor::login_do_agente`: o Claude pelas contas, o Codex pelo `codex login status`, o Gemini
   pelo uso lido; dos ACP o Vitral não sabe). Com a IA do chat sem o programa ou sem login, a
   caixa avisa em cima ("O Codex está sem login.", "O Kimi não está instalado.") com o botão que
@@ -104,9 +104,9 @@ componentes do GPUI Kit.
   de fora da pasta). Permitir é `accept`, Negar é `decline` (o item volta `declined` e o turno
   segue), e o cartão que some sem resposta é `cancel`. O `serverRequest/resolved` fecha o canal do
   cartão (`Evento::PermissaoRetirada`) e ele sai. O "Permitir sempre" e o modo de agora valem para
-  o Codex como para o Gemini, e a revisão pelo outro agente tem tudo negado. No "Negar e explicar",
-  a decisão volta pelo protocolo e a explicação segue como mensagem no turno; se ele já estiver
-  terminando, ela fica na fila. O mesmo vale para escrever na caixa com o pedido aberto. Medido no 0.169.0 com turnos de verdade:
+  o Codex como para o Gemini, e a revisão pelo outro agente tem tudo negado. Escrever na caixa com o
+  pedido aberto nega e explica: a decisão volta pelo protocolo e o texto segue como mensagem no
+  turno; se ele já estiver terminando, fica na fila. Medido no 0.169.0 com turnos de verdade:
   o id do pedido é um número, o `availableDecisions` do comando não lista o `decline` (que mesmo
   assim vale) e o `resolved` chega logo depois de cada resposta.
   **Comandos de barra** (24/11/2026): os que o app-server atende. O `/compact` vai como
@@ -197,16 +197,16 @@ componentes do GPUI Kit.
   23/11/2026). No `fim_de_turno` sem erro, o turno que mudou `LINHAS_PARA_REVISAR` (20) linhas ou
   mais (a conta das Mudanças do turno, `linhas_mudadas_no_turno`) é revisto pelo outro agente (o
   Codex num chat do Claude, o Claude nos outros; `Agente::outro`), se a opção
-  `Config.revisar_edicoes` ("Revisão automática pelo outro agente", em Configurações, Agentes;
-  ligada de fábrica) estiver ligada. Não roda com o outro fora (não instalado ou no limite do
+  `Config.revisar_edicoes` (**Ligada**, em Configurações, Revisão; ligada de fábrica) estiver
+  ligada. Não roda com o outro fora (não instalado ou no limite do
   plano), com o chat em Planejar, nem no turno que veio de uma revisão mandada (nada de laço;
   `motivo_sem_revisao`). O revisor entra como o parceiro da dupla (`abrir`, que cria o parceiro se o
   chat não tinha), roda um turno só em Planejar (no Codex, o sandbox `read-only`; o pedido de
   permissão dele é negado sem perguntar) e o chat volta a quem era (`fechar`): o que ele fez sai da
   conversa e entra o resultado, a linha "Codex revisou: nada a acrescentar" ou o `Item::Revisao`, o
   cartão com o achado e **Mandar ao Claude** (`Motor::mandar_revisao`, que entrega o texto ao agente
-  do chat como uma mensagem de "Revisão do Codex"). Enquanto roda, a linha de estado diz "Codex
-  revisando o turno…" e o chat conta como parado; uma mensagem sua corta a revisão, sem deixar
+  do chat como uma mensagem de "Revisão do Codex"). Enquanto roda, a fileira da caixa mostra um
+  anel com "Codex revisando a resposta…" e o chat conta como parado; uma mensagem sua corta a revisão, sem deixar
   nada. Na linha "Trabalhou…" do último turno pronto, **Revisar com o Codex** (ou "com o Claude";
   `ui/mensagens/revisao.rs`, `Motor::pode_revisar`) pede a mesma revisão para qualquer turno. Na
   bancada, `[ferramenta EditGrande x.py]` faz um turno de 30 linhas e `[revisor-acha]` na mensagem
@@ -313,7 +313,7 @@ componentes do GPUI Kit.
   (`compactar_conversa`, rodada de uso, item 6.3). Turno rodando, parada, falha, pasta sumida, fila de
   mensagens e o "Você parou" (item 6.2) vêm antes dela. O que o último turno mudou ("3 arquivos
   mudados · +40 −12", que ficava por último nessa faixa) é desde a 0.10.0 a pílula das mudanças, na
-  linha de estado da caixa (ver **Pílulas da caixa**): o clique abre a direita em "Este chat", na seção
+  fileira da caixa (ver **Pílulas da caixa**): o clique abre a direita em **Detalhes**, na seção
   Mudanças (rodada de uso, item 5.1). (3) `Chat::contexto_grande` põe uma linha no seletor
   de modelo, na aba do Claude, dizendo quanto a troca faz reler. O medidor da conversa (contexto,
   custo, modelo, conta e Compactar) já existia, no anel da caixa.
@@ -325,7 +325,7 @@ componentes do GPUI Kit.
   vista (`mensagens::fica_fora_do_recolhido`, que recebe se o turno ainda roda).
 - **Marco de compactação.** Enquanto o Claude Code resume a conversa (o `/compact`, ou sozinho com
   o contexto cheio), a linha viva do turno diz "Compactando…" no lugar do "Pensando…", na conversa
-  e na linha de estado da caixa (`mensagens::rotulo_do_turno_calado`, `Motor::compactando`). Ao
+  e na dica do relógio da caixa (`mensagens::rotulo_do_turno_calado`, `Motor::compactando`). Ao
   terminar, entra na conversa o marco "Contexto compactado (automático, 168 mil tokens antes)"
   (ou "manual", no `/compact`; `motor::marco_da_compactacao`), uma nota da conversa como o
   "Turno interrompido", que fica à vista também com o turno recolhido em "Trabalhou…", e o anel
@@ -385,39 +385,39 @@ componentes do GPUI Kit.
   aberto): terminando numa resposta só em texto, terminou; gravado há menos de 2 min, trabalha
   (o turno da conversa pode ter caído e voltado, com o `SendMessage`, e o subagente seguiu por
   fora: era o "Interrompido" de um agente que trabalhava); parado há mais, segue interrompido.
-- **Pílulas da caixa** (`src/ui/pilulas.rs`). O que acontece naquele chat, na linha de estado da
-  caixa de cada painel (dentro da moldura, embaixo do campo; `Janela::linha_de_estado` a monta, e
-  `Janela::pilulas_da_linha` desenha as pílulas), **depois** do que o turno faz agora, do relógio,
-  da mensagem dirigida e da fila: uma pílula que aparece ou some não move nada à esquerda dela, e
-  quem cede, se faltar largura, é o texto do turno, que encurta com reticências. A linha existe
-  com o turno vivo, na revisão da memória por baixo ou com alguma pílula (um comando que segue no
-  fundo e as mudanças do turno ficam com o turno já parado, e aí a caixa cresce os 22 px da
-  linha; sem pílula e sem turno ela some, e as teclas e a faixa de Parou, Relê e Compactar
-  continuam acima da caixa). Acima da caixa e no pé da lista de mensagens não fica lugar nenhum
-  para elas (`pe_da_lista`; a pílula de voltar ao fim não sobe por causa delas). As pílulas, nesta ordem (`pilulas::montar`, pura e com teste): **os comandos no
-  fundo** (o `run_in_background` do Bash e o comando que passou do tempo; "2 comandos no fundo",
-  e o clique lista cada um com **Parar**, o `stop_task` dele, e **Parar todos**; antes o clique
-  parava todos de uma vez; o comando que você para não fica marcado como falho, e o aviso de fim
-  de um comando de fundo não põe mais a conta de subagente na linha dele, o "0 ferramentas ·
-  falhou"); **os subagentes por estado**, cada estado com a marca dele (o anel de quem trabalha, o
-  ponto de quem espera: "2 trabalhando", "1 esperando você", e "1 falhou" enquanto o turno roda;
-  o clique lista os subagentes deste turno, com o que cada um faz, e o clique num deles abre a
-  conversa dele numa aba; os agentes em segundo plano continuam contando depois da resposta do
-  turno, e a lista diz a última ação de quem trabalha com as palavras da linha dele na conversa,
-  `meta_na_lista`); **os passos do
-  agente** ("3/5", o TodoWrite ou as ferramentas de tarefa; a lista inteira na dica e, no clique,
-  com o que ele faz agora em destaque); e **as mudanças do turno** ("2 arquivos +40 −12", pelas chamadas de edição desde a
-  sua última mensagem; o clique abre a lista à direita, em "Este chat"). As três primeiras só
-  com o turno rodando; a das mudanças fica depois dele, até a próxima mensagem. No painel
+- **Pílulas da caixa** (`src/ui/pilulas.rs`). O que acontece naquele chat, em dois lugares, para a
+  caixa não mudar de altura a cada resposta (28/12/2026: a linha de estado nascia e sumia com cada
+  turno, e a conversa inteira pulava 22 px). **Na fileira dos controles**, à direita, ao lado do
+  relógio (`na_fileira`, `Janela::pilulas_da_fileira`): **os passos do agente** ("3/5", o TodoWrite
+  ou as ferramentas de tarefa, só com o turno rodando; a lista inteira na dica e, no clique, com o
+  que ele faz agora em destaque) e **as mudanças do turno** ("+40 −12", pelas chamadas de edição
+  desde a sua última mensagem, até a próxima; no painel largo, também quantos arquivos; o clique
+  abre a lista à direita, em **Detalhes**). Fora do painel largo vai uma, e a dos passos vale mais.
+  Quem decide o que entra na fileira é uma conta só (`src/ui/fileira.rs`, `Pecas::na_largura`), com a
+  largura medida no desenho anterior: o modo, o modelo, o esforço e os botões ficam sempre, e o resto
+  entra nesta ordem enquanto couber: o nome do modelo, o relógio, os passos, as mudanças, quantos
+  arquivos e, com sobra, o que o agente faz agora.
+  **Na linha de estado** (dentro da moldura, embaixo do campo; `na_linha`,
+  `Janela::linha_de_estado`), que só existe quando há o que parar, abrir ou avisar: a fila, o "sem
+  sinal há N min", o "Esc de novo para parar…", **os comandos no fundo** (o `run_in_background` do
+  Bash e o comando que passou do tempo; "2 comandos no fundo", e o clique lista cada um com
+  **Parar**, o `stop_task` dele, e **Parar todos**; o comando que você para não fica marcado como
+  falho, e o aviso de fim de um comando de fundo não põe a conta de subagente na linha dele) e **os
+  subagentes por estado**, cada estado com a marca dele (o anel de quem trabalha, o ponto de quem
+  espera: "2 trabalhando", "1 esperando você", e "1 falhou" enquanto o turno roda; o clique lista os
+  subagentes deste turno, com o que cada um faz, e o clique num deles abre a conversa dele numa aba;
+  os agentes em segundo plano continuam contando depois da resposta do turno, e a lista diz a
+  última ação de quem trabalha com as palavras da linha dele na conversa, `meta_na_lista`). Acima da
+  caixa e no pé da lista de mensagens não fica lugar nenhum para elas (`pe_da_lista`). A conta é
+  pura e com teste (`pilulas::montar`). No painel
   estreito ficam o ícone e o número. "Esperando você" é o subagente que fez um pedido de
   permissão ainda sem resposta: cada chamada de subagente chega com o id dela
   (`Evento::SubFerramenta.id`), o motor guarda de qual subagente ela é
   (`Motor.chamadas_dos_subs`) e o pedido de permissão traz o id da chamada que o fez
   (`Motor::subagentes_esperando`). De onde cada uma saiu: moravam na linha de estado (os comandos
   no fundo, o "3/7" dos passos e "N agentes"), foram a uma linha flutuante acima da caixa em
-  23/11 (0.10.2, `d01160e`) e voltaram em 24/11, a pedido do dono ("tava melhor lá"); o "N
-  arquivos mudados" saiu de uma faixa acima da caixa que empurrava a conversa. O estado do turno
-  não é uma pílula: segue como o texto da linha.
+  23/11 (0.10.2, `d01160e`) e voltaram para baixo em 24/11, a pedido do dono ("tava melhor lá");
+  em 28/12 os passos e as mudanças passaram para a fileira.
   Referência: as "tracks" do Paseo (`composer/tracks.tsx`), 23/11/2026.
 - **Passos do agente** (`src/motor/passos.rs`). A lista de passos de cada chat (`Motor.passos`,
   só na memória) vem de duas famílias de ferramenta do Claude Code. O `TodoWrite` manda a lista
@@ -505,8 +505,7 @@ componentes do GPUI Kit.
   ou no Codex, vale o de antes: SIGTERM no processo (`motor::como_parar`).
 - **Responder a um pedido de permissão escrevendo.** Com um pedido aberto no chat, o Enter na
   caixa nega o pedido (todos os abertos daquele chat) e entrega o texto ao modelo como a
-  explicação da recusa, pelo mesmo caminho do **Negar e explicar…** do cartão
-  (`Motor::responder_pedido_escrevendo`, `motor::recusa_explicada`; no pedido de aprovar um
+  explicação da recusa (`Motor::responder_pedido_escrevendo`, `motor::recusa_explicada`; no pedido de aprovar um
   plano, o texto é o pedido de mudanças; na pergunta com opções o texto não nega nada, é a
   resposta dela). A mensagem entra na conversa como sua, antes do
   resultado negado da chamada. No Codex e no Gemini, a recusa só leva a decisão: o texto segue
@@ -703,7 +702,7 @@ componentes do GPUI Kit.
     esse relógio avisa só as mensagens dos painéis cujo chat tem chamada sem resultado
     (`Janela::andar_os_relogios_das_chamadas`): um desenho por segundo do painel que trabalha, e
     a Janela, a lista e os outros painéis ficam no cache.
-  - **As pílulas são montadas com a linha de estado da caixa**, em todo quadro de cada painel: por isso
+  - **As pílulas são montadas com a caixa**, em todo quadro de cada painel: por isso
     `pilulas::montar` só conta (os subagentes sem resultado, as edições do turno), sem copiar
     nada da conversa. Tudo o que muda uma pílula chega por um evento do motor que não é texto,
     e esses avisam a Janela; a conversa de um subagente que cresce avisa só os painéis que a
@@ -754,11 +753,11 @@ componentes do GPUI Kit.
   ai-memory no computador de cada pessoa. O prompt orienta os agentes a consultar antes de
   trabalhar e a usar o dono e o nome do repositório como workspace e projeto, para o caminho local
   de cada computador não dividir a memória da equipe.
-- **Revisão da memória ao terminar** (Configurações, **Rever a memória ao terminar**). Quando um
+- **Revisão da memória ao terminar** (Configurações > Memória, **Guardar aprendizados**). Quando um
   turno que mexeu em arquivo termina, uma vez por sessão, o Vitral pede ao agente para rever o que
   vale guardar na memória e nas instruções. O turno de trabalho conta como terminado na hora: o
   "Terminou", o sino, a lista e a notificação saem sem esperar a revisão, que roda por baixo, com
-  "Revendo a memória…" discreto na linha de estado e sem notificar de novo (ela continua contando
+  "Revendo a memória…" discreto na fileira da caixa e sem notificar de novo (ela continua contando
   como trabalho para o fechar e o Reiniciar). Uma mensagem sua durante a revisão nunca entra nela:
   se a revisão ainda não usou ferramenta de escrita, ela é cortada e a mensagem abre um turno
   normal (a revisão volta a ser pedida no próximo fim); se já escreveu, a mensagem espera na fila.
@@ -773,7 +772,7 @@ componentes do GPUI Kit.
   nada e, quando traz, avisa na janela. A marca da passada é a hora em que a leitura começou, nunca
   fica à frente do relógio e só anda até ali se todas as pastas abriram (com uma que falhou, fica no
   máximo um dia para trás). Quem já usava o Vitral antes de existir a importação não tem registro:
-  para ele a vigia começa de agora, e o histórico inteiro só vem pelo **Importar do Claude Code…**.
+  para ele a vigia começa de agora, e o histórico inteiro só vem pelo **Importar conversa…**.
   É o que deixa quem usa o VS Code passar para o Vitral sem importar à mão. Cada uma vira um chat
   direto na pasta dela, como lá (o Claude Code só retoma uma sessão a partir da pasta dela). O
   título é o que você deu (`/rename`), o resumo do Claude Code ou o começo da primeira mensagem; as
@@ -787,7 +786,7 @@ componentes do GPUI Kit.
   linha "Trazida do Claude Code (VS Code) em 01/11" antes do que vem no Vitral. A primeira mensagem
   continua numa cópia da conversa (`--resume <id> --fork-session`): a original fica como está e pode
   seguir no VS Code; as seguintes retomam a cópia. A conversa que estava aberta no Claude Code quando
-  foi trazida ganha o aviso disso. **Importar do Claude Code…** (menu do Vitral) olha tudo de novo,
+  foi trazida ganha o aviso disso. **Importar conversa…** (menu do logo) olha tudo de novo,
   não só o que mudou, e sempre responde; nem ele nem a vigia repetem o que já veio (nem as conversas
   de chats apagados depois).
 - **Um chat abre outro** (`abrir_chat`, do servidor MCP do Vitral): quando você pede ("abre um
@@ -897,7 +896,7 @@ componentes do GPUI Kit.
   conta, e a volta só vai para uma versão que leia as conversas do disco.
 
 - **Pedido parado.** Se o Vitral fecha, o PC cai ou você aperta Parar, o pedido do chat aparece
-  como **parada** em âmbar, com ícone de pausa, sobe para "Esperando você" (menos quando foi você
+  como **parada** em azul-claro, com ícone de pausa, sobe para "Esperando você" (menos quando foi você
   que parou) e ganha **Retomar** no cartão da lista, na direita e no fim da conversa. Um chat
   cortado no meio do turno também. O aviso ao reabrir sai uma vez só.
 - **Chat que cai** (processo que morre ou não abre, erro da API): o turno termina com erro, a faixa
@@ -1008,7 +1007,7 @@ componentes do GPUI Kit.
   - os arquivos editados recuados embaixo do "Trabalhou…", com o fio da trilha e o nome tênue, e o
     resumo dizendo só "editou N arquivos" (os nomes estão logo embaixo);
   - o texto que chega na cor da resposta pronta, sem a marcação aberta no fim
-    (`sem_marcacao_aberta`), e "Escrevendo…" na linha de estado enquanto ele chega;
+    (`sem_marcacao_aberta`), e "Escrevendo…" na dica do relógio enquanto ele chega;
   - 16 de esmaecido logo abaixo da mensagem presa (`tema::gradiente_sob_a_presa`, na cor do
     cartão com a transparência dele), e os anéis da conversa recortados embaixo dela
     (`Painel::recorte_da_presa`, mais 10): a bolinha de uma chamada rodando atravessava a faixa
@@ -1056,7 +1055,7 @@ componentes do GPUI Kit.
   160 ms, uma vez, com 6 a 8 px de deslize ou só o fade, nunca de escala (o GPUI não tem escala em
   div): a conversa que troca no painel (aba, lista, histórico);
   cada pedido de permissão, pergunta e plano acima da caixa (de baixo); a fila aberta (de baixo);
-  a faixa do turno quando aparece e quando troca de estado (Parada, Falhou, Fila, Você parou); cada
+  a faixa do turno quando aparece e quando troca de estado (Interrompida, Falhou, Fila, Você parou); cada
   pílula que aparece com a linha já à vista (de baixo); a linha de estado da caixa quando o turno
   começa (só o fade: ela abre o lugar dela e a caixa cresce); a chamada que chega numa trilha já à
   vista (de baixo) e o cabeçalho do grupo, que nasce com a segunda; o que um clique abre na
@@ -1065,7 +1064,7 @@ componentes do GPUI Kit.
   chevron girando 90° em 120 ms; a mensagem presa quando aparece (a troca de texto ao rolar
   segue a rolagem, sem fade); a parte das Configurações, deslizando do lado para onde se foi na
   coluna (como o passo das boas-vindas); Conversas ↔ Arquivos na lista; a direita encaixada ao
-  abrir (Ctrl+J) e ao trocar entre o arquivo e Este chat; o "Comece um chat" do painel vazio; os
+  abrir (Ctrl+J) e ao trocar entre o arquivo e os Detalhes; o "Comece uma conversa" do painel vazio; os
   avisos do canto; a faixa de quando a gravação falha; e a ilha do anexo. Sair é seco (o kit
   desmonta no quadro em que o estado muda), recolher também (altura automática não anima), e nada
   disso repete ao rolar, ao trocar de painel ou com outro painel abrindo ao lado. Ficam sem
@@ -1078,10 +1077,11 @@ componentes do GPUI Kit.
 A caixa de mensagem é uma moldura dupla (`caixa_mensagem`, em `src/ui/composer.rs`): por fora, uma
 moldura preta de canto 20 (14 na Estreita); dentro dela, com 2 de folga (eram 4; dono, 16/11/2026:
 "diminui as bordas"), o campo opaco, com o texto
-e os chips; embaixo do campo, ainda na moldura, a **linha de estado**, em mono 11. Com o foco, um
+e os chips; embaixo do campo, ainda na moldura e só quando há o que parar ou avisar, a **linha de
+estado** (ver **Pílulas da caixa**). Com o foco, um
 aro de metal de 2 px acende em volta da moldura (180 ms; apaga em 120), sem azul nem halo; ele
-recorta o miolo do campo (`Encaixe::Miolo`, com o grão leve), para a fita ser contínua nos quatro
-lados, e não azul em cima e cinza nos lados (o mesmo na busca, na aba sob o ponteiro e na moldura
+recorta o miolo do campo (`Encaixe::Miolo`), liso, sem o grão da malha (em 2 px o grão lia como
+sujeira), para a fita ser contínua nos quatro lados, e não azul em cima e cinza nos lados (o mesmo na busca, na aba sob o ponteiro e na moldura
 do pedido que espera você). Nos painéis de fundo, a caixa recua: o modelo, o esforço, o clipe, o
 **…** e o modo (menos o "Sem perguntar", que é aviso) ficam a 0,55 (`opacidade::EM_REPOUSO`) e
 acendem com o ponteiro na caixa e ao ativar o painel; o campo, a moldura, o anel com a
@@ -1100,9 +1100,9 @@ girando de "rodando"; o clique abre o uso da conversa: em cima o
 contexto e o custo, "Contexto 31% · US$ 1,84", embaixo o modelo, a conta e os tokens, e no rodapé
 **Compactar a conversa**, que prepara o `/compact`), o clipe de anexar (arquivo ou imagem, arquivo
 da pasta, conversa anterior e comandos
-de barra), o **…** e o enviar, uma tecla de
-metal (`VarianteRedonda::Metal`, o par do "+" da lista), apagado com a caixa vazia, que acende
-quando ela ganha texto e dá um pulso claro a cada envio (o pulso fica no botão também quando ele já
+de barra), o **…** e o enviar, na cor dos botões principais (`Cores::primario`, a do escolhido e do
+seu balão: havia três na mesma tela, o azul vivo do Aprovar, o branco do Permitir e o marinho do
+enviar), apagado com a caixa vazia, que acende quando ela ganha texto e dá um pulso claro a cada envio (o pulso fica no botão também quando ele já
 virou o parar). O **…** tem no máximo três grupos, com uma divisória entre eles (`grupos_do_mais`,
 dono, 24/11/2026: eram 11 itens e 5 divisórias): na caixa estreita, **anexar** primeiro (**Arquivo
 ou imagem…**, **Arquivo da pasta…** e **Conversa anterior como contexto…**, que saem do clipe);
@@ -1114,13 +1114,13 @@ nova** com o chat parado, **Fixar**). O que não se aplica agora sai, em vez de 
 caixa média, o **…** não aparece, como antes. Clicar em qualquer ponto vazio da caixa (o vão entre o texto e os chips, a margem,
 o espaço entre os chips, a linha de estado) mantém o cursor nela. Com a conversa rodando, ele vira
 o parar (o quadrado, com um anel girando em volta); com texto escrito, ficam os dois, e o enviar
-entra na fila. A linha de estado, com o chat parado, mostra as teclas: à esquerda "/" comandos e,
-com a caixa vazia, "↑" última; à direita "Enter" envia e, com
-texto escrito, "Shift Enter" quebra a linha (na caixa estreita, só a direita). Com o chat
-trabalhando, ela diz o que ele faz (ver **Faixa do turno**, abaixo). As mensagens, a fila, a faixa
+entra na fila. Com o chat trabalhando, o relógio, os passos e o que mudou ficam na mesma fileira, à
+esquerda do **…** (ver **Faixa do turno**, abaixo). As mensagens, a fila, a faixa
 do turno e a caixa vão até a mesma borda em todos os painéis: os anéis de uso flutuam no canto,
-num disco opaco, e nada guarda folga para eles. Vazia, a caixa diz "Mensagem para este chat…" no chat
-com pasta e "Mensagem…" no Sem pasta. **Shift+Tab** troca o modo, também no turno que está
+num disco opaco, e nada guarda folga para eles. Vazia, a caixa diz "Mensagem"; com um pedido
+aberto na conversa, diz o que escrever ali faz com ele (`composer::pede_na_caixa`): "Negar e dizer
+o que fazer" ("Negar os 3 e dizer o que fazer" com vários: a mensagem só chega ao agente depois de
+todos terem resposta), "O que mudar no plano?" ou "Escrever outra resposta". **Shift+Tab** troca o modo, também no turno que está
 rodando (ver **Modo, modelo e esforço no turno que roda**). Na caixa estreita, em que os
 chips são só ícones, trocar o modo pelo Shift+Tab ou escolher um modelo mostra um aviso curto
 ("Modo: Manual", "Modelo: Claude Fable 5.2", `avisar_na_estreita`). O menu do modo lista o que foi permitido nesta conversa: o clique numa regra tira só ela, e
@@ -1152,7 +1152,8 @@ Ultracode, com o motivo na conversa. Cada aviso desses é uma linha curta em âm
 dica do (i). Quando a conta chega ao limite e o turno
 continua na próxima, a repetição vai sem ele; só o **Tentar de novo** o repete. Fora do Ultracode, a ferramenta
 Workflow fica bloqueada: nem um chat nem um "Continue de onde parou" relançam um fluxo sozinhos. O
-**modelo** abre um seletor com busca: Padrão (o das Configurações) e as famílias do Claude,
+**modelo** abre um seletor com busca: Padrão (o das Configurações; o modelo que ele resolve leva o
+selo "padrão") e as famílias do Claude,
 com a versão num selo à direita (a que está rodando, quando a conversa segue a família, ou a que o
 apelido pega hoje no Claude Code instalado); o logo do Claude fica só no rótulo do grupo e
 o check do escolhido à direita. Seguindo o Padrão, é ele que diz qual está em uso ("Padrão · Opus
@@ -1181,10 +1182,10 @@ que é só a reserva. Uma versão que a conversa tinha escolhido e que o Claude 
 oferecer continua à vista, como "escolhido antes". Num Claude Code anterior ao 2.1.280 (`VERSAO_MODELOS_EXATOS`), as versões
 exatas não aparecem e uma linha diz por quê. Nenhum menu nem lista com busca termina num rodapé de
 teclas (saíram em 17/12/2026, por regra do dono), mas elas valem: no esforço, **← →** muda o nível,
-**U** liga o Ultracode e **Enter** fecha; nas listas, **↑ ↓** e **Enter**. Com a caixa média, as setas e o "Claude " do modelo saem, e a conta fica só com o
-ícone. Com a caixa estreita, os chips ficam só com o ícone (o nome vai na dica), e o anexar e a
-conta vão para o **…**. Nenhum texto é cortado no meio: o que não cabe some inteiro, a conta
-primeiro. Anexar outra conversa como contexto e mencionar arquivo da pasta pelo clipe
+**U** liga o Ultracode e **Enter** fecha; nas listas, **↑ ↓** e **Enter**. Na caixa, em qualquer
+largura, o modo e o esforço são só o ícone e o modelo é a marca com o nome da família (o resto vai na
+dica); o nome sai quando não cabe (`fileira::Pecas`), e nenhum texto é cortado no meio. O anexar e a
+conta moram no **…** e no seletor do modelo. Anexar outra conversa como contexto e mencionar arquivo da pasta pelo clipe
 (**Arquivo da pasta…**). Digitar `@` no começo da mensagem ou depois de um espaço abre o **menu
 "@"** na própria caixa, o mesmo desenho do `/`, filtrando enquanto se digita (até 8 linhas): com
 a dupla ligada e no começo da mensagem, **@claude** e **@codex** primeiro (o "@" de um e-mail,
@@ -1237,8 +1238,9 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   cada coisa aconteceu. As
   conversas de antes da 0.4.0 não guardaram a hora e não mostram nada. O **Copiar** vale em
   qualquer mensagem, não só na última resposta de cada turno. **Ctrl+F** busca dentro da conversa
-  aberta (`src/ui/busca_conversa.rs`): a barra flutua no alto do painel, com o contador ("3 de
-  12"), **F3** e **Shift+F3** para andar e realce em âmbar; a busca não liga para maiúscula nem
+  aberta (`src/ui/busca_conversa.rs`): a barra é uma fileira do painel, em cima da conversa e na
+  coluna da caixa (flutuando, ela tapava as duas primeiras linhas), com o contador dentro do campo
+  ("3 de 12"), **F3** e **Shift+F3** para andar e realce em âmbar; a busca não liga para maiúscula nem
   para acento ("codigo" acha "código"), conta também o que está dentro de um bloco fechado (a saída
   de uma ferramenta, também a de um comando, que então aparece inteira e rola até o achado), que
   abre ao chegar a vez dele (também na trilha com raciocínio no meio: a
@@ -1254,9 +1256,8 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   de novo, inclusive depois de uma queda (`src/ui/rascunhos.rs`). O rascunho é inteiro: o texto,
   os anexos (os prints colados) e a citação; um rascunho só com um anexo também vai, e o formato
   antigo (só o texto) continua abrindo. O Ultrathink e o Ultracode continuam começando desligados.
-  Na lista e nas abas de fundo, o chat com rascunho ganha o lápis pequeno e, no cartão da lista, a
-  segunda linha "Rascunho: começo do texto" (ou "Rascunho: 2 anexos") no lugar da hora; na aba, o
-  começo vai na dica do lápis. O painel em que o chat está aberto não leva a marca (rodada de uso,
+  Na lista e nas abas de fundo, o chat com rascunho ganha o lápis pequeno, com "Rascunho: começo do
+  texto" (ou "Rascunho: 2 anexos") na dica. O painel em que o chat está aberto não leva a marca (rodada de uso,
   item 1.4). O texto que o Vitral põe na caixa
   (a correção, um comando completado, a menção de um arquivo) entra por `composer::por_texto`, que
   guarda o desfazer (o Ctrl+Z traz de volta o que estava escrito), rola a caixa até o cursor, no
@@ -1327,16 +1328,17 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   caixa do painel ativo, sem enviar: com algo escrito, junta ao fim depois de uma linha em branco
   (o Ctrl+Z desfaz, como no × da fila). Mostra 60 por vez; a busca estreita o resto. Tudo em
   `src/ui/enviadas.rs`.
-- **Faixa do turno.** O turno em andamento mora na linha de estado da caixa, dentro da moldura
-  (`linha_de_estado`, em `src/ui/mensagens.rs`): à esquerda, o anel girando, o que o chat está
-  fazendo ("Lendo motor.rs…", "Rodando: cargo test…", com o brilho que corre), o relógio em mm:ss,
-  "ação N" e, quando há, o "dirigido" e a pílula da fila; à direita, a tecla **Esc** e "para parar"
-  (os comandos no fundo, os passos e os agentes estão de volta nela, em **Pílulas da caixa**).
-  Com a resposta já dada e os agentes ainda rodando, ela diz o agente e o que ele faz ("Mapear o
-  carrinho: Rodando cargo test…") ou, com mais de um, "3 agentes trabalhando em segundo plano…"
-  (a linha da caixa só diz o que o chat faz com a conversa rolada para cima; no fim, quem diz são
-  as linhas dos agentes). **Memória do chat**: a dica do relógio diz quanto o turno ocupa
-  agora, "Memória deste chat: 3,1 GB" (o agente e tudo o que ele abriu: comandos, testes,
+- **Faixa do turno.** O turno em andamento é o **relógio** na fileira dos controles da caixa, em
+  mm:ss (`turno_na_fileira`, em `src/ui/mensagens.rs`), com o que o agente faz na dica ("Lendo
+  motor.rs…", "Rodando: cargo test…") e, se a sua mensagem entrou no meio dela, "A sua mensagem
+  entrou nesta resposta, sem parar nem recomeçar". Quem diz o que ele faz é a conversa, na linha
+  viva do fim; com a conversa rolada para cima e lugar sobrando, a fileira diz também, com o brilho
+  que corre. Com a resposta já dada e os agentes ainda rodando, o texto é o do agente ("Mapear o
+  carrinho: Rodando cargo test…") ou, com mais de um, "3 agentes trabalhando em segundo plano…". A
+  revisão da memória e a do outro agente, que rodam por baixo, são um anel no mesmo lugar. O relógio
+  anda uma vez por segundo em todo painel com resposta rodando (`Janela::andar_os_relogios`).
+  **Memória do chat**: a dica do relógio diz quanto o turno ocupa
+  agora, "Memória desta conversa: 3,1 GB" (o agente e tudo o que ele abriu: comandos, testes,
   servidores). No Linux o número é o `memory.current` do cgroup do escopo do systemd em que o chat
   roda (`Escopo::memoria`, em `src/processos/unix.rs`, achado pelo `/proc/<pid>/cgroup` do processo
   e só aceito se o cgroup é o do escopo); no Windows, a soma da coluna Memória do Gerenciador de
@@ -1350,20 +1352,22 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   continua parando direto. Depois de um Esc (ou do Parar) que parou o turno, a faixa acima da caixa
   mostra "Você parou" com **Continuar**, e o fundo da caixa diz "O que fazer em vez disso? Enter
   continua": o Continuar, ou o Enter com a caixa vazia, manda a mesma frase do Retomar. Isso não
-  entra no sino e some no primeiro envio, ao trocar de chat ou depois de 10 minutos. Nas larguras menores saem o
-  "ação N", o rótulo do Esc e, na mínima, o relógio. Acima da caixa (`faixa_atividade`), alinhada
+  entra no sino e some no primeiro envio, ao trocar de chat ou depois de 10 minutos. Acima da caixa (`faixa_atividade`), alinhada
   com o texto dela e, à direita, com o enviar, que entra com um fade e 8 px de baixo, só fica o que
-  pede um botão seu: **Parada** com **Retomar** (âmbar quando foi o Vitral que parou; o motivo no
-  formato da lista e do sino, "Parada · Vitral fechou", numa linha só, com reticências quando
-  aperta, e o motivo inteiro na dica; a ação à direita nunca é cortada), o que falhou (**Limite
-  do plano · volta 15:00**, **Sem conexão**, **O último turno falhou**) com **Tentar de novo**, mensagens esperando com **Entregar agora** e a pasta do
+  pede um botão seu: **Interrompida** com **Retomar** (azul-claro quando foi o Vitral que parou; o motivo no
+  formato da lista e do sino, "Interrompida · Vitral fechou", numa linha só, com reticências quando
+  aperta, e o motivo inteiro na dica; a ação à direita nunca é cortada), o que falhou (**Limite da
+  Principal · volta 15:00**, **Sem conexão** ou a primeira linha do erro) com **Tentar de novo**, mensagens esperando com **Entregar agora** e a pasta do
   chat que sumiu do disco. Esperando você, ela some (o pedido está logo abaixo).
-- **Planejar.** O plano aparece num cartão com a faixa âmbar em cima e o modo em que a conversa
-  fica depois de aprovar ("Depois de aprovar: Aceitar edições"). **Aprovar e executar**
+- **Planejar.** O plano aparece num cartão com o título dele no cabeçalho, em até duas linhas (tirado
+  do corpo, que repetia; o de mais de 120 letras fica no corpo: `titulo_e_corpo_do_plano`) e, embaixo, o modo em que a conversa fica depois de aprovar
+  ("Depois: Aceitar edições"). **Aprovar e executar**
   sai do Planejar e volta ao modo de antes (sem modo anterior, o padrão da pasta; se também for
   Planejar, Aceitar edições); a seta ao lado aprova em outro modo (**Aprovar e aceitar edições** ou
-  **Aprovar e perguntar antes**). O campo embaixo leva o que mudar: Enter (ou
-  **Enviar mudanças**) devolve o plano com o comentário. Respondido, o plano **continua na
+  **Aprovar e perguntar antes**). O que mudar se escreve na caixa de mensagem, que pergunta "O que
+  mudar no plano?": o Enter devolve o plano com o comentário, e **Pedir mudanças** só leva o cursor
+  até ela (o que já está escrito ali pode ser um rascunho de antes do plano; o cartão tinha um campo
+  só dele, um segundo lugar para escrever). Respondido, o plano **continua na
   conversa**, no ponto em que foi proposto: um cartão recolhido com o que você respondeu
   ("Plano aprovado", com o visto verde, ou "Plano recusado") e o título do plano, que abre o
   texto inteiro em markdown, com o Copiar, e, no recusado, o "Você pediu: …" com o comentário
@@ -1381,7 +1385,11 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   conversas de antes disto, o plano recusado de uma conversa trazida) segue como linha da
   trilha, "Propôs um plano". No modo foco, que tira as ferramentas, o cartão também sai.
 - **Pedidos de permissão**, que ficam entre a conversa e a caixa: quando falta altura, quem encolhe
-  e rola é a caixa do código, e os botões continuam à vista. Num cartão de moldura dupla (`cartao_de_pedido`, em
+  e rola é a caixa do código (nunca a menos de uma linha), e os botões continuam à vista. Com vários
+  pedidos, os cartões não encolhem: é a lista deles que rola, até 400, e o recolhido mostra o comando no
+  lugar de "Rodar um comando" (`comando_do_recolhido`). Na aba de um subagente, que não
+  tem caixa, **Abrir a conversa** leva à que o chamou, para responder escrevendo
+  (`Janela::responder_na_caixa`). Num cartão de moldura dupla (`cartao_de_pedido`, em
   `src/ui/mensagens.rs`; `moldura_dupla`, em `src/ui/componentes/controles.rs`): por fora, a
   moldura de canto 20; dentro, com 4 de folga, o cartão opaco. No pedido aberto que espera você, a
   moldura de fora é metal (o aro de 4 px); no perigoso, vermelha; no recolhido, preta. O cabeçalho
@@ -1393,9 +1401,10 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   comando, o caminho) vai embaixo. A caixa do comando mostra umas 11 linhas e rola: com mais que
   isso (ou mais de 900 caracteres), o cartão avisa "Comando comprido: role a caixa para ler tudo
   antes de permitir.". Escrever na caixa de mensagem e dar Enter nega o pedido e manda o texto
-  ao Claude (ver **Responder a um pedido de permissão escrevendo**). No rodapé, a dica "Ou
-  escreva na caixa para negar explicando", **Negar e explicar…** (o ícone; o texto vai ao
-  agente), **Negar**, **Sempre: edições nesta conversa** (ou "este comando", ou o nome da
+  ao Claude (ver **Responder a um pedido de permissão escrevendo**). Quem diz isso é o texto de fundo
+  da caixa ("Negar e dizer o que fazer"): era uma dica no rodapé, que no painel estreito aparecia
+  pela metade, e um **Negar e explicar…** com campo próprio. No rodapé, **Negar**, **Sempre:
+  edições nesta conversa** (ou "este comando", ou o nome da
   ferramenta), que permite e grava a regra, já valendo no turno em andamento (`permitir_sempre`),
   e **Permitir**, só esta vez. Até 27/11/2026 o "sempre" era uma caixa de marcar ao lado do
   Permitir: dois cliques e pouco à vista. A moldura dos pedidos (`moldura_dupla`, estado
@@ -1444,11 +1453,10 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   linha, com o número da opção num selo (azul quando escolhida; o certo na que aceita várias, "Dá
   para marcar mais de uma.", o `multiSelect`), o rótulo e a descrição embaixo; por último a
   **Outra…**, com o lápis, que abre um campo de texto livre. **Uma pergunta só, de escolha
-  única: o clique na opção já responde**, sem Enviar, e o rodapé diz "Clique numa opção ou
-  escreva o número na caixa" (27/11/2026). Nos outros casos, **Não responder** e **Enviar**, que só
-  liga com todas as perguntas respondidas (o Enter no campo da "Outra…" também envia; com várias perguntas, o
-  rodapé diz "1 de 2 respondidas", e as perguntas rolam dentro do cartão quando falta altura).
-  O **Não responder** devolve a pergunta sem resposta (o modelo lê que ninguém respondeu), sem
+  única: ela é o título do cartão e o clique na opção já responde**, sem Enviar. Nos outros casos, o
+  rodapé tem o **Enviar**, que só liga com todas as perguntas respondidas (o Enter no campo da
+  "Outra…" também envia; com várias perguntas, ele diz "1 de 2 respondidas", e as perguntas rolam
+  dentro do cartão quando falta altura). O × do cabeçalho é o **Não responder**: devolve a pergunta sem resposta (o modelo lê que ninguém respondeu), sem
   marcar a chamada como falha. Escrever na caixa de mensagem e dar Enter responde sem escolher
   opção: o texto vale como a "Outra…" de cada pergunta; numa pergunta só, o número da opção ("2",
   ou "1, 3" na que aceita várias) é a opção (`motor::respostas_escritas`; a dica do
@@ -1574,7 +1582,8 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   terminou cada checagem que o turno rodou, "tsc passou · vitest falhou 2×, passou · cargo test
   passou": vale a última execução de cada uma, e as falhas de antes viram "falhou N×" (o
   "falhou" no vermelho da chamada que falhou; o resto no tom da linha; a lista inteira também
-  na dica, porque no painel estreito a parte que não cabe some inteira). Contam o `cargo test`,
+  na dica, porque no painel estreito a parte que não cabe some inteira, e a da falha é a última a
+  sumir: `quais_cabem`, em `src/ui/componentes/partes.rs`). Contam o `cargo test`,
   `check`, `clippy`, `build` e `nextest`, o `tsc`, o `vitest`, o `jest`, o `pytest`, o `go
   test`, `build` e `vet`, e os scripts `test`, `build`, `typecheck` e `lint` do npm, pnpm, yarn
   e bun (com `test:unit` e parecidos), atrás de variáveis, `cd x &&`, `timeout`, `npx` e
@@ -1654,7 +1663,7 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   seta, nunca cortada no meio da letra; o clique abre o texto inteiro. Os avisos do Vitral são
   marcos centralizados ("Sessão nova", "Turno interrompido", "O Vitral fechou no meio do turno",
   que é como aparece o aviso gravado do turno cortado, sem a instrução de usar Retomar, porque a
-  faixa logo abaixo já tem o botão; quando ele é o último item e a faixa diz "Parada · Vitral
+  faixa logo abaixo já tem o botão; quando ele é o último item e a faixa diz "Interrompida · Vitral
   fechou", ele nem aparece, para o mesmo fato não vir duas vezes, menos com a busca aberta),
   linhas tênues ("Tentando de novo.")
   ou, quando é erro, o cartão de erro (título em português, o que fazer, Copiar no canto, o texto do
@@ -1719,9 +1728,7 @@ agente do chat. O menu abre para a palavra sob o cursor, e não só para a últi
 `/`, o `@` e o `#` em qualquer palavra (no meio do texto, um caminho como `/home/x` não abre o
 menu); escolher troca a palavra inteira
 (`trocar_palavra`) e passa pelo espaço que já existia. Caminho com espaço vai entre aspas
-(`@"minha pasta/a b.rs"`, também em `mencao.rs`). Na caixa estreita (3 painéis a 150%) o chip do
-modelo mantém o nome da família ("Opus", "Fable"); modo e esforço ficam só com o ícone, e o nome
-cai para só a marca quando não cabe (`decidir_modelo`, medido como o esforço). Ao abrir, em
+(`@"minha pasta/a b.rs"`, também em `mencao.rs`). Ao abrir, em
 segundo plano, saem de `anexos/` os `colado-*` que nenhuma conversa, fila ou rascunho cita
 (`src/limpeza_anexos.rs`; parados há mais de um dia; arquivo de dados ilegível cancela tudo). Na
 bancada, `BANCADA_CATALOGO=1` faz o claude de mentira responder o catálogo.
@@ -1743,24 +1750,25 @@ O padrão é o mínimo, e o resto aparece quando faz falta:
 - **A busca e o "+" moram no pé da lista**, embaixo das Arquivadas, dos agentes rodando e do sino,
   também na altura de 40. O recolher da lista (Ctrl+B) mora no menu do logo, **Recolher a lista**.
 - **A lista é corrida**, sem título nem os das seções: o que espera você, o que roda, as fixadas
-  (com o alfinete) e todos os outros, nessa ordem. Cada chat é uma linha só de 32 (o balão neutro, o
+  e todos os outros, nessa ordem. Cada chat é uma linha só de 32 (o balão neutro, o
   título e a hora; a pasta vai na dica do balão); a linha de baixo volta na busca que achou
   no texto, com o nome da pasta na frente, e o resultado da busca usa o mesmo balão pequeno das
   outras linhas.
-- **Novo chat não pergunta nada.** O "+" e o Ctrl+N abrem um chat na hora, na pasta do chat aberto
-  (ver **Chat novo**, em **Como funciona**). Escolher a pasta fica no menu do logo, **Novo chat em
-  outra pasta…**: as pastas que já têm chat (com o caminho embaixo do nome), **Outra pasta…**, que
+- **Nova conversa não pergunta nada.** O "+" e o Ctrl+N abrem um chat na hora, na pasta do chat
+  aberto (ver **Chat novo**, em **Como funciona**). Escolher a pasta fica no menu do logo,
+  **Conversa em outra pasta…**: as pastas que já têm chat (com o caminho embaixo do nome), **Outra pasta…**, que
   escolhe uma no disco, e **Sem pasta**.
-- **Os anéis de uso** flutuam no canto de cima, à direita, da janela, logo abaixo do ×, um em cima
+- **Os anéis de uso**, no modo foco (fora dele o uso está na barra de baixo), flutuam
+  no canto de cima, à direita, da janela, logo abaixo do ×, um em cima
   do outro (`uso_no_canto`, em `src/ui/uso_plano.rs`), cada um no disco opaco da peça, com o fio de
   1 px e uma sombra curta, como um botão flutuante: a conversa vai até a borda por baixo deles, sem
   folga (dono, 16/11/2026: eles passaram pelo cabeçalho e voltaram no mesmo dia, "o de uso tem que
   ficar onde eu tinha falado, embaixo do ×"): cada um só com a conta
   daquele serviço conectada (0.10.0; `aneis_a_mostrar`): o do Claude com uma conta com o login
   guardado e não perdido (`Motor::claude_conectado`, de `busca::tem_login`, lido ao abrir e a cada
-  busca do uso), o do Codex com o `auth.json` dele e uso lido. Sem conta, o anel some, a fileira
-  do painel da direita não guarda lugar (`reserva_dos_aneis`) e o "Entrar" e o "Instalar o
-  Codex…" seguem no menu do logo. **Mostrar o uso do plano no canto da janela**, em
+  busca do uso), o do Codex com o `auth.json` dele e uso lido. Sem conta, ou fora do modo foco, a
+  fileira do painel da direita não guarda lugar (`reserva_dos_aneis`); sem conta, o anel some e o "Entrar" e o "Instalar o
+  Codex…" seguem no menu do logo. **Uso do plano**, em
   Configurações > Aparência
   (`Config.uso_no_canto`, ligada por padrão), os esconde; o uso continua em Contas do Claude.
 - **O cabeçalho da conversa tem pouca coisa:** as abas e o **+** (novo
@@ -1794,7 +1802,7 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
   #0A1533 a 0xE3: 11% do metal passa, e o escuro fica de um azul fundo que muda de lugar, mais
   claro onde passa uma bolha). A lista mora direto na base, sem cartão, fundo nem aresta próprios
   (na gaveta, a superfície é a da gaveta). Por cima flutuam os **cartões**, a conversa e os painéis
-  da direita (Este chat, o arquivo aberto), com a sombra dos flutuantes (`sombra_flutuante`)
+  da direita (Detalhes, o arquivo aberto), com a sombra dos flutuantes (`sombra_flutuante`)
   e quase opacos (5% do metal passa). Margem da janela e vão entre os cartões: 8 px de tela, os
   dois iguais e sem crescer com o zoom (o vão entre a lista e o 1º painel, entre os painéis e
   entre o último e a direita é metade de cada lado da divisória; dono, 16/11/2026: "a do meio dos
@@ -1890,7 +1898,7 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
 - **Retícula.** Uma textura só, no padrão do próprio shader, um quad por uso: a **trama** (xadrez de
   2 px numa cor, o resto transparente), o **fio de pontos** (o xadrez numa fileira só, "2 aceso, 2
   apagado", no lugar de toda linha cheia: entre as linhas dos grupos das Configurações, recuado 12,
-  em cima dos rodapés de teclas dos popovers da caixa, do Novo chat e do corpo de popover, nos
+  em cima dos rodapés de teclas dos popovers da caixa e do corpo de popover, nos
   separadores dos menus e ao lado da etiqueta de topo dos popovers de escolha) e a
   **hachura** diagonal (para o que saiu). O lado é medido em pixel do aparelho e arredondado
   (`lado_da_trama`), senão o xadrez borra em 125%. O desenho mora no kit (`trama`, `fio_de_pontos`,
@@ -1958,10 +1966,67 @@ azul-marinho de antes continua em `superficie::MARINHO`, e trocar o `ATUAL` volt
   quadros por segundo e a luz segue o ponteiro; fora disso acompanha a fase do metal da janela
   (parada em repouso).
 
+### O que a passada de 28/12/2026 firmou
+
+O dono: "quero que vc melhore todas as coisas do vitral, ainda acho que tá um app muito cru". Foi uma
+volta por todas as telas, na resolução e na paleta em que ele usa (1920x1080 a 130%, três painéis,
+lista estreita). O que vale daqui para a frente:
+
+- **Palavras.** Na tela, *conversa* (e não "chat"), *resposta* (e não "turno"), *interrompida* (e não
+  "parada") e **Detalhes** (e não "Este chat"). No código e neste manual os nomes de sempre continuam.
+  As mensagens que o motor grava na conversa e o que vai para o agente não mudaram.
+- **Um menu, uma lista.** Todo menu, popover de escolha e diálogo de lista tem o mesmo desenho: preto,
+  uma linha por item, o nome à esquerda, o que é secundário na ponta em tom tênue, as teclas na
+  mesma ponta, 10 de folga dos lados. O rótulo de um grupo tem 12 antes e 2 depois. Os menus "/" e
+  "@" da caixa e a paleta também são assim; as mensagens enviadas (Ctrl+R) são a exceção, em duas
+  linhas, porque a origem importa.
+- **Uma cor para o principal.** O botão que resolve (Permitir, Aprovar, Enviar, o "+") usa
+  `Cores::primario`, o interruptor ligado `Cores::ligado` e a pastilha do número do painel
+  `Cores::numero`: tirados do escolhido da paleta, com a letra que se lê em cima dele.
+- **Nada muda de altura sozinho.** O relógio, os passos e as mudanças moram na fileira da caixa, e a
+  linha de estado só abre quando há o que parar ou avisar.
+- **O parar e o enviar não saem do lugar.** O que cabe na fileira da caixa sai de uma conta só, pela
+  largura medida (`src/ui/fileira.rs`). Peça nova ali entra em `Pecas`, com a largura e a vez dela: por
+  níveis de largura do painel, cada uma achava que cabia e juntas empurravam os botões para fora.
+- **A lista estreita guarda o título.** Abaixo de 220 px a 100%, a hora vai para a dica
+  (`Contexto::minima`), e o rascunho vira só o lápis no lugar dela.
+- **Uma tela, um topo.** Bots, canal, fluxo e Ideias têm o mesmo cabeçalho (`topo_da_tela`,
+  `simbolo_da_tela`), e todo diálogo de lista, a mesma moldura (`dialogos::dialogo_de_lista`).
+- **Notas da conversa** (troca de conta, reserva, interrupção) numa linha, também várias seguidas; a de
+  mais de 160 letras, em duas, com o texto na dica (`nota_longa`); inteira com a busca da conversa
+  aberta. O dia e o "Novo" partem a sequência.
+- **Só o Enter envia.** Botão de cartão que pede texto (**Pedir mudanças**) leva o cursor à caixa e
+  para ali.
+- **Um comando, um nome.** A paleta usa o nome do menu de onde o comando veio (`Direto::rotulo`).
+- **Tabelas.** Coluna de número não quebra, e o **Copiar** fica na borda, fora do conteúdo.
+- **Código no meio do texto** que quebra de linha tem canto redondo só no começo e no fim
+  (`CodeBox::sliced`, em `vendor/gpui-base/src/text/inline_flow.rs`).
+- **A pílula de ir ao fim** fica no canto direito da coluna do texto: no meio, cobria a linha que se lê.
+- **A busca na conversa** abre numa fileira do painel, e não por cima das primeiras mensagens.
+- **Frase sem ponto final** onde ela é um pedaço de linha (o histórico, as linhas da lista;
+  `falas::sem_ponto_final`), e com ponto onde é uma frase inteira.
+- **Clique que não respondia:** o título de uma seção da lista recolhe mesmo com uma conversa dela
+  aberta num painel (ficam à vista só as abertas), e o arquivo que saiu do disco mostra a edição
+  guardada do agente, com "O arquivo não está mais no disco".
+- **Um convite só.** Lista e painel vazios não repetem a mesma chamada, a lista sem resultado diz uma
+  frase, e a paleta sem conversa aberta não oferece o que é da conversa (nem "Mostrar a lista" com
+  ela à vista; tudo isso ainda se acha digitando, apagado e com o motivo).
+- **Esforço automático sem nível conhecido** é o mostrador (`Gauge`), e não cinco traços: ao lado do
+  modelo, eles liam como reticências (`BarrinhasDeSinal::desconhecido`).
+- **Boas-vindas pelo teclado:** o Enter é o Continuar. O cartão tem uma margem só dos lados
+  (`inicio::LADO`), a do logo, a do passo e a dos botões.
+- **O que vem depois do `/clear` é da conversa nova:** escrita com a resposta ainda parando, a mensagem
+  só entra depois da limpeza (`Motor::parou_a_pedido`). E um anexo com o nome fora do UTF-8 fica de
+  fora, com aviso: ele não vira JSON, e antes segurava as mensagens de todas as conversas.
+- **Gravar sem travar.** A conversa em andamento vai para o disco fora da janela e, quanto mais demora,
+  mais espaçada (até 30 s): uma de 39 MB parava tudo por 70 a 130 ms a cada 5 s. O começo e o fim do
+  turno gravam na hora. Ao abrir o app, as conversas são lidas em até 8 threads, porque a janela só
+  aparece depois delas.
+
 ## Painel da direita (Ctrl+J)
 
 Começa fechado, para a conversa ficar com a largura toda. Abre e fecha pelo Ctrl+J ou pelo item do
-**⋯** do último painel (**Mostrar Este chat** ou **Mostrar o arquivo aberto**, marcado quando ele
+**⋯** do último painel (**Detalhes** ou **Arquivo aberto**, marcado quando ele
 está aberto); aberto ao lado, o
 cabeçalho dele tem o próprio botão de fechar (o ícone de recolher). O que você escolheu fica
 lembrado (`painel` no `interface.json`). Ele também abre sozinho quando você clica num arquivo
@@ -2018,7 +2083,7 @@ clique põe o comando na caixa do painel em que a conversa está, com o rascunho
 argumento, e quem envia é você. No texto da resposta o kit não tem como mostrar uma dica ao parar o ponteiro num link: a
 dica com o caminho inteiro só existe na saída de comando.
 
-**Este chat** (`src/ui/este_chat.rs`) abre com a seção **Mudanças**: os arquivos que o chat editou
+**Detalhes** (`src/ui/este_chat.rs`; chamava-se "Este chat") abre com a seção **Mudanças**: os arquivos que o chat editou
 ou criou, separados em **Neste turno** (desde a sua última mensagem) e **Antes**, cada um com o
 ícone do tipo, o nome, a pasta em tom tênue, o +N −M e o selo **novo** (o Write que criou o
 arquivo). O clique abre o arquivo aqui, já na edição (todas as chamadas que mudaram o arquivo,
@@ -2054,7 +2119,7 @@ worktree"), lido quando a dica aparece.
   sobrou nada, "Só mudou espaço em branco". Começa
   desligado e vale até fechar o Vitral (`Janela::diff_sem_espaco`).
 
-**Nesta conversa** (`src/ui/sumario.rs`). O Este chat abre com o sumário da conversa (com duas
+**Nesta conversa** (`src/ui/sumario.rs`). Os Detalhes abrem com o sumário da conversa (com duas
 mensagens suas ou mais): uma linha por mensagem sua, com a hora e o começo do texto em até duas
 linhas, e embaixo o que o turno dela fez ("3 editados · 12 comandos", a conta de
 `falas::o_que_o_turno_fez`). Numa conversa de vários dias, o dia entra como um título pequeno
@@ -2085,7 +2150,7 @@ sem login não se escolhe por ali: ele diz isso e aponta onde entrar.
 Claude Code, ligada de fábrica), a escolha do chat não muda: no limite, ou sem login, os turnos vão
 para a conta com mais folga, a que bateu repete o turno nela, e tudo volta à conta escolhida quando
 o limite renova. A conversa ganha uma linha quando o desvio começa e outra quando acaba, e o canto,
-o seletor e **Este chat** dizem a conta que roda de fato ("no lugar da Principal"). Desligada, só a
+o seletor e os **Detalhes** dizem a conta que roda de fato ("no lugar da Principal"). Desligada, só a
 Automática troca; nas outras aparece o **Continuar na…**. O que a conta tem de limite vem de três
 lugares, e vale o mais novo: o aviso do Claude Code durante o turno, a frase do erro
 (`src/contas/limite.rs` lê "resets 3pm", "resets Dec 19, 9am" e o número depois do "|", sem
@@ -2135,7 +2200,7 @@ também com uso lido). Cada um é o disco da marca com **um** anel em volta (com
 embaixo), que mostra a janela mais apertada das duas (5 h ou semana), na cor do serviço até 69%,
 âmbar de 70 a 89% e vermelho daí para cima; no limite, o anel fica cheio em vermelho. As duas
 porcentagens ficam na dica e no popover. Com mais de uma conta, o do Claude leva a inicial da
-conta em uso. **Uso do plano no canto da janela**, em Configurações > Aparência
+conta em uso. **Uso do plano**, em Configurações > Aparência
 (`Config.uso_no_canto`, ligada por padrão), esconde os anéis; o uso continua em **Contas do
 Claude**. Sem o Codex instalado, o anel dele não aparece: o **Instalar…** dele, em Configurações >
 Agentes, abre o terminal com o instalador oficial e o login. O clique num anel abre o popover de detalhes,
@@ -2225,36 +2290,31 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
 
 ## Organização
 
-- **O alto da lista** (a área vazia arrasta a janela, o clique duplo maximiza e o clique direito
-  abre o menu da janela): o logo, no quadrado de metal (clique ou F10 para o **menu do Vitral**, que
-  abre à direita, também no modo recolhido, a 12 da margem de cima: no topo, a placa de metal com
-  o logo, "Vitral" e, embaixo, a versão, o commit curto (ou o canal no compilado no PC) e quantos
-  chats há, "0.7.0 · a1b2c3d · 16 chats", com a origem e a pasta de dados na dica; com uma versão
-  nova pronta, logo abaixo, a linha de destaque **Versão nova pronta · Reiniciar** (a versão na
-  dica); depois três grupos por assunto, com uma divisória entre eles (`grupos_do_menu`): **Recolher
-  a lista** (Ctrl+B; no recolhido, **Mostrar a lista** e **O que precisa de você**, com o selo do
-  sino), **Novo chat**, **Novo chat em outra pasta…** e **Importar do Claude Code…**; **Quadro de
-  ideias**, **Resumo de hoje** e **Arranjos ▸**; **Contas do Claude**, **Instalar o Codex…** e
-  **Instalar o Gemini…** quando faltam, **Configurações**, **Paleta de comandos** e **Atalhos do
-  teclado**; com os atalhos de cada um em teclas. Cabe sem rolagem a 150% numa janela de 880 de
-  altura, também recolhido e com a versão pronta. Até 24/11/2026 ele também tinha Servidores MCP,
-  Memória da equipe, a pasta de trabalho e Abrir a pasta de dados: eles moram nas Configurações
-  (Claude Code, Memória, Chats e Atualizações) e na paleta. Com uma versão nova pronta, um ponto
+- **O alto da lista:** a busca e o "+" e, embaixo, Conversas, Ideias e Bots. A área vazia arrasta a
+  janela, o clique duplo maximiza e o clique direito abre o menu da janela.
+- **O logo** (na barra de baixo; com a lista recolhida, no cabeçalho do primeiro painel) abre, no
+  clique ou no F10, o **menu do Vitral**: no topo, o logo, "Vitral" e, embaixo, a versão, o commit
+  curto (ou o canal no compilado no PC) e quantas conversas há, "0.7.0 · a1b2c3d · 16 conversas",
+  com a origem e a pasta de dados na dica; com uma versão nova pronta, a linha de destaque **Versão
+  nova pronta · Reiniciar** (a versão na dica); depois (`grupos_do_menu`) **Conversa em outra
+  pasta…**, **Importar conversa…** (só com o Claude Code instalado) e **Resumo de hoje**, e as
+  **Configurações**. No recolhido vêm antes **Mostrar a lista** e **O que precisa de você**, com o
+  número do sino. O resto (Contas do Claude, Servidores MCP, Memória da equipe, a pasta de dados, os
+  arranjos) mora nas Configurações e na paleta. Com uma versão nova pronta, um ponto
   azul de 8 no canto do logo, com a versão na dica. A versão pronta é relida no link `atual` ao
   abrir o menu e ao voltar à janela (`Atualizacoes::versao_pronta`): o "Reiniciar para a 0.10.0-dev
   .766bc7804b" do print de 24/11/2026 era a pronta guardada ao abrir o app, com outra mais nova já
-  instalada por outra abertura, e o Reiniciar já ia para a nova. Ao lado do logo, as abas
-  **Conversas | Arquivos** (ver **O que fica à vista**).
+  instalada por outra abertura, e o Reiniciar já ia para a nova.
 - **O pé da lista:** as **Arquivadas**, os agentes rodando e o sino do que precisa de você e,
   embaixo deles, a busca e o "+" (os anéis de uso ficam no canto da janela; ver **Contas e uso dos
   planos**). O número do sino é o mesmo de "Esperando você" (pedidos, erros, paradas que pedem
   Retomar e os pares de chats parados no freio de ciclo), em vermelho se
-  algo falhou e âmbar nos outros casos; só com respostas novas, um ponto azul. Quando o número aumenta
-  (um pedido, uma parada ou um erro novo), o sino pulsa uma vez com um anel âmbar (vermelho se algo
+  algo falhou e azul-claro nos outros casos; só com respostas novas, um ponto azul, encostado no canto do sino. Quando o número aumenta
+  (um pedido, uma parada ou um erro novo), o sino pulsa uma vez com um anel azul-claro (vermelho se algo
   falhou); abrir o app, o número cair ou marcar como lido não pulsam, e com as animações desligadas
   nada pulsa. O clique abre **O que precisa de você**: cada linha com o balão do chat e, embaixo, a
   mesma frase e o mesmo sinal da prévia da lista (o ponto na cor e o rótulo: "Permissão · Bash · npm
-  test", "Plano para aprovar", "Parada · Vitral fechou", "Erro · …"): os pedidos (com Negar e
+  test", "Plano para aprovar", "Interrompida · Vitral fechou", "Erro · …"): os pedidos (com Negar e
   Permitir; o comando com um trecho arriscado, ou comprido demais para a caixinha daqui, mais de 2
   linhas ou 160 caracteres, não se aprova pelo sino: o botão é **Ver o comando perigoso** ou **Ver o
   comando inteiro** e leva à conversa, onde o cartão mostra tudo e o perigoso pede o segurar; um
@@ -2265,9 +2325,9 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   rodapé ficam na mesma guia, a 16 da borda. Ctrl+G vai à pendência seguinte à do chat
   aberto, achada pelo chat (e não pela posição), e dá a volta depois da última; Ctrl+Shift+G anda
   para trás. Ao chegar, o foco vai para o lugar útil: o **Retomar** da faixa no chat parado, o
-  **Tentar de novo** (ou a saída da falha) no erro, o comentário do plano no plano, a caixa nos
-  outros casos. A pílula diz onde está ("2 de 3 · Parada · WMS"), ou "Nada esperando você". O
-  cabeçalho **Paradas** do sino ganha **Retomar tudo** com duas ou mais (rodada de uso, item 3.4).
+  **Tentar de novo** (ou a saída da falha) no erro, a caixa nos
+  outros casos. A pílula diz onde está ("2 de 3 · Interrompida · WMS"), ou "Nada esperando você". O
+  cabeçalho **Interrompidas** do sino ganha **Retomar tudo** com duas ou mais (rodada de uso, item 3.4).
 - **Ctrl+B recolhido** (ou **Recolher a lista**, no menu do logo). A lista some e a conversa vai
   até a borda. No lugar dela fica o logo, no começo das abas do 1º painel, com o selo do sino (o
   número ou o ponto, que pulsa como o sino); os anéis de uso continuam no canto da janela. O menu
@@ -2289,7 +2349,9 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   nos chats normal"; antes as três tinham a mesma cor e não se via qual estava aberta);
   as outras são compactas (até 180), com o título e o caminho na dica, e encolhem antes dela. A de
   fundo que não teria lugar para 4 letras e as reticências fica só com o ícone, num quadrado de
-  32 (`Aba::quadrada`); se nem assim a aba à vista tiver o começo do título, as de fundo saem da
+  32 (`Aba::quadrada`). A aba à vista fica com o mínimo dela e as de fundo repartem o resto
+  (`tetos_das_abas`): antes uma de fundo virava bolinha para ela crescer, com lugar para o nome das
+  duas. Se nem assim a aba à vista tiver o começo do título, as de fundo saem da
   faixa, a mais antiga primeiro, e um **+N** no fim da faixa abre a lista delas (a do histórico,
   só com elas; `jeito_das_abas`, em `src/ui/conversa.rs`, com a largura da faixa medida no quadro
   anterior e a natural de cada aba, conta o lugar do +N). A faixa nunca passa por cima do **+** e
@@ -2299,7 +2361,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   em `src/ui/componentes/paineis.rs`): um fio de 2 px na cor do estado por cima do preto, com um
   véu de 6% da mesma cor no miolo, sem halo. Trabalhando, azul, respirando devagar (de 0,5 a 1 em
   2,4 s, numa vista própria: a batida redesenha só o fio); terminou e você não leu, verde; esperando
-  você, âmbar; erro, vermelho; parado e lido, o fio preto de sempre. O dono pediu discreto, mas o
+  você, azul-claro; erro, vermelho; parado e lido, o fio preto de sempre. O dono pediu discreto, mas o
   fio de 1 px apagado não se via ("dá pra ver nada", 18/11/2026). Só a aba de fundo que virou um
   quadrado (sem lugar para o título) continua com o ícone do estado. Na largura mínima, só a aba à
   vista. As abas não são lembradas ao fechar o app.
@@ -2332,7 +2394,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   o selecionado é marcado pela **luz de baixo** (a doca de metal no pé do cartão, ver
   **Acabamento**), que acende suave (180 ms; apaga em 120); clicar na aba (ou em qualquer parte do
   painel) ativa o painel e põe o cursor na caixa dele. O estado do chat vai no contorno da aba (azul
-  respirando rodando, âmbar pedido ou parada, vermelho erro, verde novidade). O × aparece por cima
+  respirando rodando, azul-claro pedido ou parada, vermelho erro, verde novidade). O × aparece por cima
   do fim da aba, sem guardar lugar, no hover e no foco (segurar a aba já dá o foco); a aba só com o
   símbolo não o mostra (o clique nela trocaria de aba fechando), e fecha pelo clique do meio. Fechar
   pelo × ou pelo clique do meio põe o cursor na caixa do painel que fica, como o Ctrl+W. A seleção
@@ -2347,8 +2409,8 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
 - **Cabeçalho do painel.** Uma linha só (44): as abas e o **+** (dono,
   16/11/2026: "faz esse botão ser o de + de criar mais uma conversa e ter o histórico também, e
   tira o de 3 pontinhos e deixa só no botão direito"). O **+** (`botao_historico`, em
-  `src/ui/conversa.rs`, dica "Novo chat ou histórico") abre uma lista com busca ("Buscar chat…",
-  ↑/↓ e Enter): a primeira linha, já marcada, é **Novo chat neste painel** (o Enter cria o chat
+  `src/ui/conversa.rs`, dica "Nova conversa ou recentes") abre uma lista com busca ("Buscar conversa",
+  ↑/↓ e Enter): a primeira linha, já marcada, é **Nova conversa** (o Enter cria o chat
   novo aqui, como aba, na mesma pasta que o "+" da lista escolheria); embaixo, todos os chats, do
   mexido por último ao mais antigo, cada um com o ícone do estado, a hora e a pasta, e os
   arquivados num grupo no fim. Digitar filtra a lista (sem acento e por palavras soltas, como a
@@ -2359,15 +2421,16 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   está, e na aba de fundo o mesmo menu, com as ações da conversa valendo para aquele chat;
   **Shift+F10** e a tecla **Menu** abrem o mesmo menu do painel ativo, ancorado onde ficava o
   **⋯** (`menu_pelo_teclado`). O menu tem **Modo foco**, no último painel o item da direita
-  (**Mostrar Este chat** ou **Mostrar o arquivo aberto**, marcado quando ela está aberta, com o
+  (**Detalhes** ou **Arquivo aberto**, marcado quando ela está aberta, com o
   Ctrl+J), **Nova conversa ao lado** e o menu da conversa (renomear, fixar, arquivar). Na aba, o
   balão do chat, com a pasta na dica ("Direto em ~/Projetos/loja", "Sem pasta: um chat numa pasta
   vazia só dele"). O custo ("US$ 0,42") está no uso da conversa, que a pílula "Contexto" da barra de baixo abre (ou o anel da caixa, sem a barra). Não há linha entre o
   cabeçalho e as mensagens, nem com a conversa rolada. Em painel estreito o modo foco vai para o
   menu do painel; no mais estreito, com vários painéis, o número toma o lugar do símbolo da aba.
   Nenhum texto é cortado no meio.
-- **Painel sem conversa:** "Comece um chat" com **Novo chat** (na última pasta usada) e **Em outra
-  pasta…**; dá para soltar ali uma conversa arrastada da lista.
+- **Painel sem conversa:** "Comece uma conversa" com **Nova conversa** (na última pasta usada) e **Em
+  outra pasta…**, sem mais texto; dá para soltar ali uma conversa arrastada da lista. Com a lista
+  também vazia, ela só diz "Nenhuma conversa ainda": o convite é um só.
 - **Zoom:** Ctrl + roda do mouse (ou do touchpad), Ctrl+= / Ctrl+- e Ctrl+0 (volta a 100%)
   aumentam e diminuem a interface inteira de 10 em 10%, de 70% a 200%, como num navegador; a
   porcentagem aparece no alto da janela por um instante. Tudo cresce junto, inclusive as larguras
@@ -2400,7 +2463,9 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   uso e de contexto deslizam até o valor novo; o sino pulsa quando chega algo que precisa de você;
   e o ponto de "rodando" respira enquanto o compasso dos spinners e do texto com brilho (o da
   linha de estado) bate. Listas, menus e cartões continuam com o
-  hover seco. O âmbar é só do que precisa de você. Com o ponteiro fora da janela, nada fica em
+  hover seco. O que precisa de você é azul-claro (`Cores::espera`, dono, 13/11/2026: "por que tem
+  umas coisas amarelas? tem que ser azul"); o âmbar fica para aviso de verdade (uso alto, Sem
+  perguntar, risco). Com o ponteiro fora da janela, nada fica em
   hover nem com a dica aberta.
 - **Janela estreita:** quando falta largura, o painel da direita e depois a lista saem do lado e
   abrem por cima, como gaveta (Ctrl+J, Ctrl+B, Ctrl+K e os botões de sempre); Esc ou um clique
@@ -2410,7 +2475,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   vista** (o que espera você, o que roda, as fixadas e todos os outros, uma linha por chat). A busca
   (Ctrl+K; acha no título, no texto das mensagens e no nome da pasta, e o resultado que casou só
   numa mensagem já abre nela, com o termo marcado; também nas conversas
-  arquivadas) e o **+** ficam no pé da lista. Um ponto âmbar em Conversas avisa, de dentro de
+  arquivadas) e o **+** ficam no pé da lista. Um ponto azul-claro em Conversas avisa, de dentro de
   Arquivos, que algo espera você. Tudo na lista começa a 16 px da borda da peça (o balão, a lupa da
   busca e o primeiro ícone do rodapé). A busca diz só "Buscar"; o que ela acha e o Ctrl+K ficam na
   dica do campo (que não aparece enquanto se digita nele). Na busca, quando o termo não está no
@@ -2429,8 +2494,8 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
 - **Esperando você** (o número é o mesmo do sino: pedidos, erros e paradas; respostas novas não
   contam, viram ponto) começa pelos pares de chats parados no freio de ciclo, cada um com **Ver**;
   pedidos, paradas e erros vêm antes das respostas novas, e com duas paradas ou mais aparece
-  **Retomar tudo**. Os cartões são neutros como os outros (selecionado em azul); o âmbar fica no
-  ponto do balão e no da prévia. O **Arquivar** do menu do chat mostra "Conversa arquivada" com
+  **Retomar tudo**. Os cartões são neutros como os outros (selecionado em azul); o azul-claro fica
+  no ponto do balão e no da prévia. O **Arquivar** do menu do chat mostra "Conversa arquivada" com
   **Desfazer** (um chat que nunca rodou sai do Vitral: "Chat vazio apagado"); desarquivar não avisa.
   **Apagar…**, no fim do menu, tira o chat do Vitral de vez, com a fila e as imagens, depois de
   confirmar (`Motor::apagar_chat`; dono, 27/11/2026: "algo que dê pra apagar o chat mesmo pra
@@ -2449,14 +2514,14 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   delegar o que cabe em uma ou duas chamadas. A escolha fica no chat (`Chat.economia`) e vale para
   os chats novos (`Config.economia_nos_novos`); muda a partir do próximo turno.
 - **Cartão de conversa**: uma linha só de 32 (o balão de 20 com o ponto do estado no canto, o
-  título, em 400, a hora, o alfinete da fixada, o ponto de não lido e o número do painel; a pasta
+  título, em 400, a hora, o ponto de não lido e o número do painel; a pasta
   na dica do balão; o não lido sai em 600, dois degraus acima); a linha de baixo, com a prévia, volta só na busca que achou no texto. A hora sai em
   metadado tênue de dígitos iguais ("3 min", "5 d", com espaço fino que não quebra), clara na linha
   selecionada. Chat aberto num painel mostra só o número do painel, sempre na mesma coluna, e a hora
   vai para a dica do balão, junto da pasta: com três painéis a lista fica estreita e o título precisa
   do lugar. O número é uma tecla no recuo com borda; a do painel ativo tem a borda e o algarismo em
   azul (o disco azul cheio é só dos avisos, no sino e no logo). O ponto:
-  vermelho erro, âmbar pedido ou parada, azul resposta nova, aro azul rodando. No hover, o horário
+  vermelho erro, azul-claro pedido ou parada, azul resposta nova, aro azul rodando. No hover, o horário
   dá lugar a duas ações: **Abrir ao lado** (ou Retomar) e **…**; fora do hover, o título usa o lugar
   delas, e só o cartão sob o ponteiro (ou realçado pelo teclado) corta o título para mostrá-las. O
   clique direito ou o **…** abrem o menu do chat: abrir ao lado, renomear, fixar e arquivar. O
@@ -2623,51 +2688,62 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   o git acompanha. Vale até fechar o Vitral.
 - **Configurações** (Ctrl+,), gravando na hora, valem para todos os chats (o caminho do
   `config.json` fica na dica do subtítulo). Desde 23/11/2026 são um diálogo largo
-  (`LARGURA_DAS_CONFIGURACOES`) com uma coluna à esquerda das partes (`Parte`: Chats, Agentes,
+  (`LARGURA_DAS_CONFIGURACOES`) com uma coluna à esquerda das partes (`Parte`: Conversas, Agentes,
   Revisão, Notificações, Memória, Aparência, Atalhos e Atualizações; no diálogo estreito, só os
   ícones). Desde 26/11/2026, **Agentes** junta todas as IAs no alto (dono: "uma
   aba que junte todas"), desde 18/12/2026 em dois grupos, **Neste computador** e **Para
   instalar** (o painel de providers do T3 Code): cada uma com a marca e o estado numa linha,
-  "Versão 2.1.328 · com login · nova 2.1.330" ("sem login" em âmbar; a versão dos ACP sai do
+  "Versão 2.1.328 · com login · nova 2.1.330" ("sem login" em azul-claro; a versão dos ACP sai do
   `--version` deles, lido ao abrir a parte, `Motor::versoes_acp`), ou "Não instalado", o
   **Instalar…** quando falta (o instalador oficial no terminal; o do Claude Code entrou junto) e a
   seta que abre a parte dela (Claude Code, com as contas do Claude; Codex; Gemini), com a seta de
   voltar no cabeçalho. Os "Instalar…" saíram do menu do logo. À
   direita, as opções da parte escolhida, que rolam sozinhas numa altura que nunca passa da da
   janela (`altura_do_corpo`: 520 a 100%, ou a janela menos a folga do cabeçalho; a navegação e o
-  cabeçalho ficam parados e só a coluna rola). O que mora em cada
-  parte (`src/ui/configuracoes.rs`):
-  - **Chats:** **Pasta dos chats novos** (a pasta de trabalho, com **Trocar…**, que abre o seletor
-    do sistema; `trocar_pasta_de_trabalho`), **Avisar dentro do app**, **Notificação do
-    sistema**, com o **Testar**, que manda uma notificação na hora (sem o `notify-send`, a linha diz
-    o que falta), **Arquivar chats parados depois de** (nunca, 3, 7 ou 30 dias; só os chats já
-    lidos, não fixados e sem fila), **Sugerir a próxima mensagem** e **Título gerado** (ligado;
-    desligado, o título fica o das primeiras palavras e nem o pedido do título sai), com **Quem dá
-    o título** e, com um agente fixo, o **Modelo do título** (`motor::caminho_do_titulo`). Mais três grupos, todos gravando na hora em `Config`:
-    **Abas** (**Chat chamado por outro abre numa aba**, ligada, e **Fechar a aba para o chat**,
-    ligada), **Caixa de mensagem** (**Seta ↑ na caixa vazia**: Corrigir a última, como era, ou
-    Percorrer as enviadas; **Enter com o turno rodando**: Entra no turno, como era, ou Vai para a
-    fila) e **Arquivos** (**Lembrar o que a aba Arquivos mostra**, desligada). O padrão de cada
-    opção é o de antes dela, menos as duas das abas.
-  - **Agentes:** o **Modo de permissão padrão**, **Quem responde nos chats novos**, o **Modelo
-    dos chats do Claude** e a **Revisão automática pelo outro agente** (ligada; ver **A revisão do
-    turno pelo outro agente**); as **Instruções para todos os chats** (um texto seu, de até 4.000
-    caracteres, que entra no fim do prompt de sistema de cada chat, do Claude e do Codex, depois do
-    que o Vitral manda; vale a partir da próxima mensagem; `prompts::com_instrucoes`); e **Versão nova** (**Consultar a
-    versão nova dos agentes**: Sozinho, como era, ou Só pelo botão, que traz o **Consultar agora**).
-  - **Memória:** **Memória da equipe** e **Rever a memória ao terminar**.
-  - **Aparência:** **Zoom da interface** (o mesmo do Ctrl+roda), **Letra da conversa** (de 80% a
-    150% do resto: só as mensagens crescem, com o texto, o código e os cartões delas; a lista, a
-    caixa e os menus seguem o zoom; **Letra da conversa também na caixa**, desligada, põe a caixa
-    de mensagem na mesma letra), **Mostrar o uso do plano no canto da janela**, ligada por
-    padrão, com um interruptor por anel (**Anel do Claude, do Codex e do Gemini**, todos ligados;
-    cada um ainda depende da conta conectada, `opcoes::aneis_escolhidos`), **Números nas abas e na
-    lista** (Sempre, como era, ou Só segurando Ctrl: o selo aparece depois de 150 ms com o Ctrl
-    apertado e some ao soltar, guardando o lugar para a aba não mudar de largura; `Janela.ctrl_desde`, que
-    zera a cada desenho com o Ctrl de fato solto: o `Ctrl+,` que abre as Configurações soltava o Ctrl
-    com o foco no diálogo, e o número ficava à vista),
-    **Animações** (Seguir o GNOME ou Desligadas; vale para o app todo e muda na hora;
-    seguindo um GNOME sem animações, a linha diz isso) e **Transparência dos fundos**.
+  cabeçalho ficam parados e só a coluna rola). Tudo começa na mesma margem (o título da parte, o nome
+  do grupo e o nome da opção), e todo grupo tem nome. Os menus de escolha abrem no preto dos
+  flutuantes com o nome à esquerda (`menu_escolha`; `menu_escolha_campo`, do tamanho do que mostra),
+  e o controle que não cabe ao lado do texto desce para baixo dele (`LinhaDeOpcao`). O que mora em
+  cada parte (`src/ui/configuracoes.rs`):
+  - **Conversas:** **Pasta das novas conversas** (com **Trocar…**, que abre o seletor do sistema;
+    `trocar_pasta_de_trabalho`), **Arquivar inativas** (nunca, 3, 7 ou 30 dias; só as já lidas, não
+    fixadas e sem fila), **Sugerir mensagem** e **Título automático** (desligado, o título fica o das
+    primeiras palavras e nem o pedido do título sai), com a **IA do título** e, com um agente fixo, o
+    **Modelo do título** (`motor::caminho_do_titulo`). Mais quatro grupos, todos gravando na hora em
+    `Config`: **Abas** (**Conversa chamada em aba**, ligada, e **Parar ao fechar**, ligada), **Caixa
+    de mensagem** (**Seta ↑**: Corrigir a última, como era, ou Histórico, que percorre as enviadas;
+    **Enter durante resposta**: Enviar já, como era, ou Na fila), **Voz** (o **Microfone**) e
+    **Arquivos** (**Lembrar filtros**, desligada). O padrão de cada opção é o de antes dela, menos as
+    duas das abas.
+  - **Notificações:** **No app** (o aviso do canto) e **No sistema**, com o **Testar**, que manda uma
+    notificação na hora (sem o `notify-send`, a linha diz o que falta).
+  - **Agentes:** as IAs (acima) e **Novas conversas** (o **Modo** de permissão, o **Agente**, o
+    **Modelo** do Claude e as **Páginas pelo navegador**); as **Instruções** para todas as conversas
+    (um texto seu, de até 4.000 caracteres, que entra no fim do prompt de sistema de cada chat, do
+    Claude e do Codex, depois do que o Vitral manda; vale a partir da próxima mensagem;
+    `prompts::com_instrucoes`); e **Versões** (**Buscar versão nova**: Automático, como era, ou
+    Manual, que traz o **Consultar agora**).
+  - **Revisão:** **Revisão automática** (ver **A revisão do turno pelo outro agente**), com **Quando**
+    (Com edições, Toda resposta ou Manual), o **Mínimo de linhas** e **Pular modo Planejar**; o
+    **Revisor** (a IA, o modelo, o foco e as instruções) e o **Resultado** (**Enviar achados direto**
+    e **Avisar sem achados**). Desligada, só fica o interruptor: as opções que não valem somem, em vez
+    de ficarem cinza.
+  - **Memória:** a **Conexão** da memória da equipe e **Guardar aprendizados** (a revisão da memória
+    ao terminar).
+  - **Aparência:** as **Cores** (o tema, o destaque, o fundo, o contraste, **Colorir a lista**, o
+    **Fundo animado**, as **Bordas finas** e **Compartilhar**, com **Importar…** e **Copiar**); a
+    **Interface**: **Uso do plano** no canto da janela, ligado por padrão, com um interruptor por anel
+    (Claude, Codex e Gemini, todos ligados; cada um ainda depende da conta conectada,
+    `opcoes::aneis_escolhidos`), as **Animações** (seguir o sistema ou desligadas; vale para o app
+    todo e muda na hora; seguindo um GNOME sem animações, a linha diz isso), a **Transparência** e os
+    **Números** nas abas e na lista (sempre, como era, ou Com Ctrl: o selo aparece depois de 150 ms
+    com o Ctrl apertado e some ao soltar, guardando o lugar para a aba não mudar de largura;
+    `Janela.ctrl_desde`, que zera a cada desenho com o Ctrl de fato solto: o `Ctrl+,` que abre as
+    Configurações soltava o Ctrl com o foco no diálogo, e o número ficava à vista); e o **Tamanho**: o
+    **Zoom** (o mesmo do Ctrl+roda), a **Letra** da conversa (de 80% a 150% do resto: só as mensagens
+    crescem, com o texto, o código e os cartões delas; a lista, a caixa e os menus seguem o zoom) e
+    **Também na caixa**, desligada.
+  - **Atalhos:** cada combinação em cápsulas, uma por tecla, como no diálogo dos atalhos.
   - **Claude Code:** a versão instalada, a que os turnos abrem, e **Atualizar**, que roda `claude
     update` fora de qualquer turno, espera os chats que estão trabalhando ou com mensagem na fila
     e mostra o que ele respondeu, em âmbar se falhar (a versão nova vale no turno seguinte, sem
@@ -2697,9 +2773,9 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
     diz ("Há a 2.1.330. O Atualizar instala."); em dia, não diz nada. A
     consulta são as etiquetas do pacote de cada um no npm (a `stable` para quem escolheu esse
     canal no Claude Code), sem nenhum dado seu, feita só quando a parte Agentes, a do Claude
-    Code ou a do Codex abre (ou pelo botão, com **Só pelo botão**) e guardada por uma hora (`src/versoes_agentes.rs`).
-  - **Atualizações:** as atualizações do Vitral, a **Pasta de dados** (com **Abrir**) e o
-    **Diagnóstico para pedir ajuda**: o **Copiar**
+    Code ou a do Codex abre (ou pelo botão, com **Manual**) e guardada por uma hora (`src/versoes_agentes.rs`).
+  - **Atualizações:** as atualizações do Vitral, a **Pasta de dados** (com **Abrir**) e, em **Ajuda**,
+    o **Diagnóstico**: o **Copiar**
     põe na área de transferência um texto com as versões (Vitral, Claude Code, Codex, Gemini), o sistema,
     as pastas dos dados, as opções ligadas e as últimas 40 linhas do `queda.log`. O que tem cara de
     chave ou token é coberto, a pasta pessoal vira `~`, as suas instruções entram só pelo tamanho,
@@ -2708,7 +2784,8 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   A organização é a das partes da 0.9.6. O ramo que desenhou as Configurações em seis seções
   (Chats, Agentes, Perfis, Aparência, Avisos e Vitral, com a lista em `Secao::grupos`) trouxe as
   opções novas, que entraram dentro das partes; as seções dele não ficaram.
-- **Chat chamado por outro numa aba, e fechar a aba para o chat** (Configurações > Chats > Abas).
+- **Conversa chamada por outra numa aba, e fechar a aba para a resposta** (Configurações >
+  Conversas > Abas).
   Quando `mensagem_para_chat` entrega a mensagem (não quando o freio de ciclo a guarda como nota)
   ou `abrir_chat` abre um chat, o motor põe o id em `Motor.chats_trazidos`; a Janela consome a fila
   no mesmo observador do `pedido_de_abrir` e chama `trazer_aba`, que segue `onde_entra_a_aba`: o
@@ -2727,8 +2804,8 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   lápis do balão e no Ctrl+↑.
 - **Perfis de agente.** Saíram na 0.11.0 (sem a parte nas Configurações e sem o grupo no seletor
   de modelo). Os que existiam continuam no `config.json` (`Config.perfis`, `src/perfis.rs`).
-  **Atualizações** também vale para o app todo: o modo (**Automáticas**, o padrão, **Só avisar** ou
-  **Desligadas**), a **Versão** ("0.3.0 · procurada hoje às 14:02", "Procurando…", "Baixando 0.3.1 ·
+  **Atualizações** também vale para o app todo: o **Modo** (**Automáticas**, o padrão, **Só avisar** ou
+  **Desligadas**; a cópia que não se instala sozinha mostra **Só avisar** no lugar de Automáticas), a **Versão** ("0.3.0 · procurada hoje às 14:02", "Procurando…", "Baixando 0.3.1 ·
   12 de 21 MB", "é a mais nova", "A 0.3.1 está pronta; vale quando reiniciar") com o botão do
   momento (**Procurar agora**, **Instalar**, **Novidades** e **Reiniciar**), o erro numa linha (âmbar
   sem conexão, com a hora da próxima tentativa; vermelho quando a assinatura ou o arquivo não
@@ -2736,14 +2813,13 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   recusa a versão de agora e reinicia na anterior; se a anterior não lê o formato das conversas (como
   a 0.2.0 depois da migração), a linha fica apagada e diz isso. No compilado no PC: "Compilado no PC ·
   sem atualização automática", com **Instalar a 0.3.1 como app**. Os menus mostram o ícone e a cor do
-  modo, ou a marca do Claude e uma linha sobre cada modelo; os prazos são escolhas lado a lado; o (i)
-  explica o resto. Com o diálogo estreito (zoom alto ou janela pequena), os controles descem para
-  baixo do texto. Cada linha tem uma descrição de uma frase; o detalhe mora no (i).
+  modo, ou a marca do Claude e uma linha sobre cada modelo; os prazos são escolhas lado a lado. O nome
+  da opção tem de uma a três palavras, a descrição só existe quando muda a decisão, e o resto mora no
+  (i).
 - **Diálogos** opacos, com cantos de 20, o título grande e o × com a dica; o rodapé fica sempre à
   vista e só o meio rola. **Mencionar arquivo** e **Conversa como contexto** são listas com busca
-  e teclado (os arquivos são lidos em segundo plano, com o ícone do tipo e a pasta embaixo; as
-  conversas, da mais recente para a mais antiga, com quando falaram, quantas mensagens têm e a
-  pasta). **Renomear** já abre com o
+  e teclado, uma linha por item (os arquivos são lidos em segundo plano, com o ícone do tipo e a
+  pasta na ponta; as conversas, da mais recente para a mais antiga, com a pasta e quando falaram). **Renomear** já abre com o
   título selecionado e não salva vazio.
 - Notificação do sistema, só com a janela em segundo plano, quando um chat termina, quando um chat
   pede permissão ou quando um chat cai: com o ícone do Vitral, o título do chat e uma linha só
@@ -2765,7 +2841,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   sozinho quando é respondido em outro lugar; o × o dispensa. Ele nunca pega o foco, e o Enter da
   caixa nunca cai num botão dele. Três ou mais de uma vez viram um aviso só, "3 chats precisam de
   você · Ver", que abre o sino. O turno começado por outro chat nunca avisa, e o "Terminou" fica
-  no sino. Desliga em Configurações, **Avisar dentro do app**.
+  no sino. Desliga em Configurações > Notificações, **No app**.
 
 Atalhos: `Ctrl+N` novo chat (na hora, na pasta do chat aberto), `Ctrl+K` buscar (`↓` entra na
 lista; nela, `Enter` abre, `Ctrl+Enter` abre ao lado e `F2` renomeia), `Ctrl+J` painel da direita,
@@ -2777,8 +2853,10 @@ busca na conversa (`F3`/`Shift+F3` andam), `Shift+Tab` troca o modo, `Esc` para 
 também com o foco fora da caixa, depois de um clique na conversa (ou fecha a gaveta), `Enter` envia, `Shift+Enter` quebra a linha, `Ctrl+roda`, `Ctrl+=` e `Ctrl+-` zoom,
 `Ctrl+0` zoom normal. `Ctrl+Shift+M` (modelo) e `Ctrl+E` (esforço) abrem e fecham os popovers da
 caixa do painel ativo (no do esforço, ←/→, Home e End mudam o nível, Espaço liga o Ultrathink, U
-liga o Ultracode e Enter fecha (as teclas estão no rodapé do popover); Esc fecha sem parar a
-conversa). `?` abre os **Atalhos do teclado**. Fica um flutuante aberto por vez: abrir o menu do
+liga o Ultracode e Enter fecha; Esc fecha sem parar a conversa). Com as Ideias, os Bots ou o
+navegador na frente, as teclas da conversa não mexem na que ficou escondida atrás: o Esc e o Ctrl+W
+fecham a tela. `?` abre os **Atalhos do teclado**, com os grupos em duas colunas de alturas parecidas
+(`atalhos::colunas`). Fica um flutuante aberto por vez: abrir o menu do
 logo, o sino, um popover da caixa, o menu ou o **+** de um painel, pelo mouse ou pelo atalho,
 fecha o que estava aberto (`Janela::so_um_flutuante`).
 
@@ -2814,7 +2892,7 @@ O quadro das ideias que você anota para não esquecer (`src/ideias.rs`, `src/mo
 também todos os chats, em raias pelo estado deles, no jeito do Better Paseo; o dono achou que
 assim não servia ("faz o tarefas ser só de ideias de novo, tava meio inútil antes") e os chats
 saíram. Abre pelo Ctrl+I (de novo, volta às conversas), pelo item **Ideias** da lista, embaixo de
-Conversas, e por **Ideias deste chat** no menu de uma conversa (o botão direito na lista ou no
+Conversas, e por **Guardar ideia…** (ou **Ideias (3)**, com alguma) no menu de uma conversa (o botão direito na lista ou no
 cabeçalho, ou Shift+F10), que mostra só as ideias dela.
 
 O quadro ocupa o lugar das conversas e da direita, num cartão só; a lista fica. O ×, o Esc (o
@@ -2822,8 +2900,9 @@ primeiro limpa a busca), o item **Conversas** e abrir qualquer conversa voltam a
 nome, como está o Linear (com o ⟳ e a tomada) e o fechar; embaixo, os filtros: a pasta, a origem
 das ideias (com o Linear ligado) e a busca, que procura no título, no pedido e no porquê.
 
-São quatro colunas, que dividem a largura e rolam de lado abaixo de 200 cada: **Ideias**,
-**Próximas**, **Fazendo** e **Feitas**. Só você anota: nenhum chat põe ideia no quadro sozinho
+São quatro colunas, que dividem a largura e rolam de lado abaixo de 200 cada: **Guardadas** (a
+`Coluna::Ideias`; com o nome do quadro, "Ideias" aparecia três vezes na tela), **Próximas**,
+**Fazendo** e **Feitas**. Só você anota: nenhum chat põe ideia no quadro sozinho
 (dono, 18/11/2026: "essas ideias é pra ser coisas do futuro que vou colocando pra não esquecer").
 O campo do alto da primeira coluna anota com o Enter; a ideia entra na pasta do filtro, na do chat
 à vista (sem chat, na pasta de trabalho), ou, no quadro de um chat, já dele. O cartão se arrasta
@@ -2895,10 +2974,9 @@ escolher, o nome, o papel, o que ele faz, a IA e, embaixo, cinco **modelos pront
 (Pesquisador, Revisor, Programador, Redator, Organizador) que preenchem a ficha; **Criar bot**
 abre a conversa com ele. Os chats dos bots não aparecem na lista de conversas. Os campos de cada
 bot ficam em **Configurações > Bots** (o lápis da aba), no jeito das configurações de agente do
-OpenBot: o rosto no alto com as cores, o nome, o papel e as instruções (com o rótulo pequeno dos
-grupos, na mesma coluna do Cérebro), e os grupos **Cérebro**
-(a IA e as reservas), **Sabe** (a memória e a pasta) e **Faz** (a permissão, os canais e os
-fluxos de que ele participa). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
+OpenBot: o rosto no alto com as cores, o nome, o papel e as instruções, e os grupos **IA e
+modelo** (a IA e as reservas), **Contexto** (a memória e a pasta) e **Atuação** (a permissão, os
+canais e os fluxos de que ele participa). A **IA** é um menu só (dono, 30/11/2026: "melhora essa seleção da
 IA"): os agentes instalados em grupos, cada um com o padrão dele e os modelos que oferece (as
 famílias do Claude, o catálogo do Codex e o dos ACP), com a marca; o chip mostra "Codex · Padrão".
 Cada reserva usa o mesmo menu. Era um menu de agente e um campo para escrever o nome do modelo. Fica em `time.json`, na pasta de dados (os campos que esta versão não
@@ -2913,15 +2991,17 @@ ele ter montado.
   vão no prompt de sistema desse chat, junto de quem são os outros bots (os outros chats só
   recebem os nomes). Os campos da tela gravam a cada tecla, mas só o bot muda: o agente e o modelo
   passam para o chat quando o próximo turno dele começa, e mudar a pasta dá a ele um chat novo.
-  Apagar o bot deixa o chat na lista, como um chat comum.
+  Apagar o bot deixa o chat na lista, como um chat comum. Apagar bot, canal e fluxo pede a
+  confirmação, que diz o que vai junto. O botão direito de cada linha da aba tem o menu dela (abrir
+  ao lado, configurar, ajustes, rodar, parar, apagar), e o canal e o fluxo novos nascem pelo **+**.
 - **Rosto:** cada bot tem o dele (`src/ui/componentes/rosto.rs`; dono, 30/11/2026: "um rostinho,
   tipo algo bem simples como uns olhos e shaders diferentes e o formato do logo"): o quadrado de
   cantos redondos do botão do logo, com a malha dele numa cor e num desenho que saem do id do bot,
   e dois olhos. Olha para baixo e aperta os olhos quando trabalha; olha para você quando espera;
   fecha os olhos num traço quando o último turno deu erro. A cor pode ser escolhida
   (`Bot.cor`, o giro do matiz); o nome do bot no canal sai na cor do rosto.
-- **Permissão:** **Roda sem perguntar** solta o bot (o modo sem perguntas do agente). **Pede
-  permissão** pede mesmo com o Vitral inteiro em "Sem perguntar", que é como ele vem de fábrica:
+- **Permissão:** **Sem perguntar** solta o bot (o modo sem perguntas do agente). **Perguntar**
+  pede mesmo com o Vitral inteiro em "Sem perguntar", que é como ele vem de fábrica:
   aí o chat do bot fica em "Aceitar edições" (as edições na pasta passam, o resto pergunta). O
   modo escolhido à mão no chat dele vale por cima. Acordar um bot solto a mando de um chat que
   pergunta (`pedir_ao_bot`, ou citá-lo no canal) pede a sua licença antes (`motor/licenca.rs`).
@@ -2963,23 +3043,25 @@ ele ter montado.
   as 120 mais novas; fala nova desce a conversa até ela.
 - **Fluxo:** etapas em sequência, cada uma de um bot, que recebe o pedido da etapa e o que a
   anterior devolveu. No pedido, `{{1}}` (ou `{{etapa 1}}`) vira o resultado da etapa 1, para citar
-  qualquer etapa de antes e não só a anterior. **Espera você** segura a etapa até o **Aprovar** (o item Bots da lista ganha
-  o ponto âmbar, e o aviso do sistema sai com a janela em segundo plano). **Rodar agora** começa
+  qualquer etapa de antes e não só a anterior. **Pedir aprovação** segura a etapa até o **Aprovar** (o item Bots da lista ganha
+  o ponto azul-claro, e o aviso do sistema sai com a janela em segundo plano). **Rodar agora** começa
   uma passada; **Parar** a encerra (interrompe o bot se ele está na etapa; se a etapa ainda
   esperava na fila dele, só a tira da fila). Com a passada andando, o bot de cada etapa não troca.
-  A **hora marcada** roda uma vez por dia, todo dia ou só nos dias úteis, na hora do computador;
-  marcada para um momento que hoje já passou, começa no dia seguinte, e a tela diz quando roda.
+  A **Hora marcada** roda uma vez por dia, nos dias da semana ligados ao lado dela (os sete, de
+  saída), na hora do computador; marcada para um momento que hoje já passou, começa no próximo dia
+  dela, e a tela diz quando roda. O último dia ligado não desliga. A lista escreve o mesmo em
+  poucas letras ("seg. a sex. às 08:00", "seg., qua. às 08:00").
   Com o Vitral fechado na hora, roda ao abrir no mesmo dia. A passada que falhou ou foi parada
   ganha o **Continuar da etapa N**: repete só aquela etapa, com o pedido como está agora, e as
-  de antes ficam com o que já devolveram. A tela guarda as últimas 20 **passadas** (quando, como
+  de antes ficam com o que já devolveram. A tela guarda as últimas 20 **execuções** (quando, como
   acabou, quanto durou e o começo do resultado) e mostra as 8 mais novas.
 - **Etapas juntas, condição e campos** (30/11/2026, o que ficou de fora do estudo do OpenBot):
-  **Junto com a anterior** põe a etapa para rodar ao mesmo tempo que a de antes; as seguidas
+  **Rodar em paralelo** põe a etapa para rodar ao mesmo tempo que a de antes; as seguidas
   assim formam um grupo, a etapa depois dele espera todas e recebe o que cada uma devolveu. A
-  aprovação de um grupo é a da primeira etapa dele. **Campos** ("urgente: sim/não, total:
+  aprovação de um grupo é a da primeira etapa dele. **Devolve**, os campos ("urgente: sim/não, total:
   número, tipo: troca|defeito, obs") são o que a resposta da etapa tem de trazer além do texto:
   o pedido diz quais, o bot os entrega por `responder_etapa`, o Vitral confere na hora (o tipo
-  errado volta para ele consertar) e a etapa que termina sem eles faz o fluxo falhar. **Só se**
+  errado volta para ele consertar) e a etapa que termina sem eles faz o fluxo falhar. **Rodar se**
   ("urgente = sim", "2.total > 100", "1 contém urgente"; =, !=, >, <, >=, <=, contém, não
   contém) é conferido pelo Vitral, sem modelo, antes de a etapa começar: a que não vale é
   pulada. No pedido, `{{2.total}}` e `{{total}}` viram o campo, e `{{entrada}}` o que o gatilho
@@ -2988,14 +3070,15 @@ ele ter montado.
 - **A tela do fluxo é um quadro** (dono, 30/11/2026: "esse fluxo tem que melhorar bastante";
   desenho tirado do canvas de fluxos do OpenBot): em cima, o símbolo, o nome (escrito ali mesmo),
   como está a passada e as ações (Aprovar, Parar, Continuar, Rodar agora, apagar e o ×); embaixo,
-  num fundo pontilhado, os nós de cima para baixo ligados por um tracejado. O **Gatilho** tem a
-  hora marcada, quando roda de novo e a linha de comando; antes da etapa que espera você vem um
-  nó de **Aprovação** (com o Aprovar quando é a vez dela); cada **Etapa** tem o rosto e o bot, o
-  pedido, o Só se e os Campos, as chaves **Espera você antes** e **Junto com a anterior**, e a
-  última resposta; as que rodam juntas ficam lado a lado, sob "Rodam juntas"; a que trabalha
-  acende a borda. No fim, o **Adicionar etapa** tracejado, a dica do `{{1}}` e as **Passadas**.
-  Os nós não se arrastam: a ordem é a da lista.
-- **Mais gatilhos:** **A cada** roda o fluxo de tanto em tanto tempo (de 5 min a uma semana); a
+  num fundo pontilhado, os nós de cima para baixo ligados por um tracejado. **Quando roda** (o
+  gatilho) tem a hora com os dias dela, quando roda de novo e a linha de comando; antes da etapa
+  que espera você vem um nó de **Aprovação** (com o Aprovar quando é a vez dela); cada **Etapa**
+  tem o rosto e o bot, o pedido, o **Rodar se** e o **Devolve**, os interruptores **Pedir
+  aprovação** e **Rodar em paralelo**, e a última resposta; as que rodam juntas ficam lado a lado,
+  sob "Em paralelo"; a que trabalha acende a borda, e a que falhou diz isso em vermelho (como o topo
+  da tela, a linha da lista e as execuções). No fim, o **Adicionar etapa** tracejado, a dica
+  do `{{1}}` e as **Execuções**. Os nós não se arrastam: a ordem é a da lista.
+- **Mais gatilhos:** o **Intervalo** roda o fluxo de tanto em tanto tempo (de 5 min a uma semana); a
   primeira passada é um intervalo depois de ligar. A hora de um dia anterior que passou em branco
   com o Vitral fechado vira UMA passada ao abrir, por mais dias que tenham sido (a de hoje
   continua valendo). E `vitral --fluxo <nome> [entrada]` roda o fluxo no app aberto, de um
@@ -3229,9 +3312,9 @@ o que está fazendo"):
 - **Nos Bots.** A tela do time (canal, fluxo, bot) tem em cima a faixa **Navegando agora**
   (`navegador::faixa_dos_bots_navegando`): a página de cada bot ao vivo, com o rosto e o que ele
   faz nela; o clique abre a página na tela cheia, com a caixa de pedir ao bot. A lista dos bots
-  diz o que o bot faz na página enquanto ele age ("clicando em…"). A bússola dos Bots (e o
-  Ctrl+Shift+B com o time à vista) abre a aba do bot que mexeu numa página por último, e não mais
-  a sua (`chat_ao_lado_do_navegador`). Na bancada, `VITRAL_TELA=bots:navegando:<endereço>`; o
+  diz o que o bot faz na página enquanto ele age ("clicando em…"). O Ctrl+Shift+B com o time à
+  vista (e o Navegador da paleta) abre a aba do bot que mexeu numa página por último, e não a sua
+  (`chat_ao_lado_do_navegador`); a bússola que ficava no alto da lista dos Bots saiu em 28/12/2026. Na bancada, `VITRAL_TELA=bots:navegando:<endereço>`; o
   aceite fotografa a tela do time com `FOTO_DOS_BOTS=<arquivo.png>`.
 
 **Duas vistas, como no OpenBot** (dono, 30/11/2026: "melhora o jeito que mostra o navegador, tem
@@ -3243,7 +3326,7 @@ que ser igual no openbot"; era a página encolhida na largura do painel, com um 
   Sem página nenhuma, a aba diz isso e oferece abrir o navegador. Em cima, abrir na janela
   inteira e fechar a aba.
 - **O navegador, na janela inteira** (`Janela::navegador_por_cima`, por cima de tudo): as abas
-  em cima (uma por chat com página, com o rosto e o título) e o **Voltar ao chat**; voltar,
+  em cima (uma por chat com página, com o rosto e o título) e o **Voltar à conversa**; voltar,
   avançar, recarregar e o endereço; e a página no espaço todo, em tamanho real: a aba passa a ter
   o tamanho do lugar (`Pedido::Tamanho`, que ajusta o `Emulation.setDeviceMetricsOverride`, uma
   vez por tamanho novo; os de uma janela sendo arrastada viram o último). No alto da página
@@ -3251,7 +3334,7 @@ que ser igual no openbot"; era a página encolhida na largura do painel, com um 
   manda para o chat dono da aba.
 
 O Ctrl+Shift+B sobe um degrau por vez: mostra as páginas no painel; com elas à vista, abre a do
-chat na janela inteira; com o navegador na janela inteira, volta ao chat. A bússola dos Bots, a
+chat na janela inteira; com o navegador na janela inteira, volta ao chat. A
 miniatura, o **Ver** da faixa da conversa e o chat que pede para você assumir a página abrem
 direto na janela inteira, com a conversa dele selecionada embaixo.
 
@@ -3361,7 +3444,7 @@ de voz não pegou direito"; não se sabe qual foi a causa lá, estes são os def
 - **Todo formato de amostra** que o `cpal` entrega é lido, e o microfone abre no fundo, com prazo de
   12 s, sem travar a janela.
 - **Sem som.** Se nada chega em 2,5 s, a tela diz na hora, em vez de só no fim.
-- **Escolher o microfone** em Configurações > Chats > Voz, fora do Linux (nele, quem escolhe é o
+- **Escolher o microfone** em Configurações > Conversas > Voz, fora do Linux (nele, quem escolhe é o
   sistema). O escolhido que sumiu cai no do sistema.
 - **Computador lento.** Se transcrever passa de 45% do tempo da fala (`RITMO_LENTO`), o texto só
   aparece a cada frase fechada; as threads vão de 1 a 4, conforme o processador.
@@ -3540,7 +3623,7 @@ janela estreita e as gavetas, e `4c-zoom-lista-estreita.txt` estreita a lista). 
 menus, popovers e diálogos de uma vez: `ferramentas/galeria-de-menus.sh <pasta> [binário]` roda o
 roteiro `galeria-menus.txt` (zoom 1,6; o menu do logo, o sino, o uso, o menu do chat, os chips da
 caixa, Nova conversa, as partes das Configurações, Atalhos, Paleta, Contas, Memória da equipe,
-Quadro de ideias, Novo chat e Importar), grava um print inteiro de cada e monta a `folha.png` com
+Quadro de ideias, Nova conversa e Importar), grava um print inteiro de cada e monta a `folha.png` com
 todos em miniatura, com o nome; serve para as revisões de design (dono, 23/11/2026: "faz algo pra
 conseguir ver todos e analisar o que dá pra melhorar"). Os cliques são posições fixas: mudou o
 layout, confira a folha antes de confiar nela. No meio de um
@@ -3844,7 +3927,7 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/modelo.rs` | Os tipos do que vai para o disco (chats, ocorrências, filas e a configuração global, com os nomes antigos como alias), os tipos só lidos das versões com projetos (`ProjetoAntigo`, `TarefaAntiga`, `PapelAntigo`) e o `FORMATO_DADOS` e o `VERSAO_ESTADO` |
 | `src/atualizacao/` | Versão embutida e os comandos sem janela (`--versao [--json]`, `--instalar`), o estado da atualização para a interface (`mod.rs`), a thread e o ciclo (`procura.rs`), o manifesto (`manifesto.rs`), a assinatura (`assinatura.rs`), o download (`rede.rs`), o pacote e a conferência do binário novo (`pacote.rs`), a instalação por versão e o menu no Linux (`linux.rs`), a instalação por versão, o `versoes.txt` e o lançador no Windows (`windows.rs`), o `atualizacoes.json` (`config.rs`) e a saúde da versão nova com a volta para a anterior (`saude.rs`); as fixtures ficam em `teste/` (`teste/ponta/` é o release falso dos testes de ponta a ponta, assinado com outra chave de teste) |
 | `src/tema.rs` | Tokens da linguagem visual (cores do vidro e das partes pretas, medidas em rem com `r()` e `tam()`, tipografia, sombras e gradientes), tema do GPUI Kit, cores de sintaxe e ícones extras do Lucide |
-| `src/ui/` | O alto da lista (`trilho.rs`: o logo, o menu do Vitral e o sino), a lista (`lateral.rs`), os painéis (`conversa.rs` é a casca: as abas, o cabeçalho, o menu do painel, a doca e o popover de uso da conversa; `mensagens.rs` o que vai dentro, com o cartão de pedido de permissão, o do plano que ficou na conversa e a linha de estado da caixa, `pergunta.rs` o cartão da pergunta com opções (AskUserQuestion) e as respostas dele, e `mensagens/historico.rs` o histórico das conversas trazidas do Claude Code, lido em segundo plano, com paginação automática ao subir, e `mensagens/a_vista.rs` a conta de quais blocos da conversa são montados e as alturas guardadas dos outros, e `mensagens/no_fundo.rs` as linhas dos agentes em segundo plano e a do fim de cada um; `vista_mensagens.rs` as mensagens de cada painel e a lista como vistas com cache; `pilulas.rs` as pílulas da linha de estado da caixa; `checagens.rs` as checagens (teste, typecheck, lint, build) que o turno rodou, para a linha "Trabalhou…"; `paineis.rs` os painéis lado a lado, as abas de cada um e a soltura; `arranjo.rs` como a janela estava ao fechar), `links_arquivo.rs` (os caminhos de arquivo na resposta que viram links e abrem no painel da direita, na linha citada), `composer.rs` (a caixa de mensagem) e `composer_seletores.rs` (os chips, menus e popovers dela), `menus.rs` (o menu da conversa, igual em todo lugar), `dialogos.rs` (Novo chat e a paleta das pastas, renomear, contas, configurações, mencionar arquivo e conversa como contexto), `este_chat.rs` (a direita: onde o chat trabalha), `abas_direita.rs` (as abas da direita), `painel_arquivo.rs` (o arquivo aberto à direita, com a edição, a escolha de linhas e o Ctrl+F dentro do arquivo), `editor_arquivo.rs` (o editor do arquivo aberto: a conta com o disco, a gravação sozinha e o conflito quando o agente grava o mesmo arquivo), `previa_markdown.rs` (o frontmatter e os links da prévia de um .md), `edicao.rs` (a edição de uma chamada posta sobre o arquivo de agora: os dois formatos de diff, os trechos achados e as fileiras), `mencao.rs` (as menções de arquivo como texto e como pílula, no balão e na caixa), `caixa_entrada.rs` (o popover do sino e o Ctrl+G), `resumo.rs` (o freio de ciclo em Esperando você), `abertura.rs` (o que fazer com a pasta e o `--nova` de uma abertura, ao abrir e pelo socket), `recuperacao.rs` (a tela de quando os dados abrem só para leitura, com Começar do zero e Tentar de novo), `uso_plano.rs` (os anéis de uso no canto da janela e o popover deles), `atualizacao.rs` (a atualização: avisos, Novidades, o grupo das Configurações e os textos de cada estado), `fechar.rs` (a pergunta antes de fechar ou reiniciar), `busca_conversa.rs` (o Ctrl+F dentro da conversa: a barra, o índice das ocorrências e o realce), `fila.rs` (a lista das mensagens que esperam o turno, com o Entregar agora), `reenvio.rs` (corrigir e mandar de novo a última mensagem), `rascunhos.rs` (o que você escreveu e não enviou, guardado por conversa no `interface.json`), `imagens.rs` e `visor_imagem.rs` (as imagens do chat e o visor), `seletor_arquivos.rs` (os arquivos da pasta para mencionar com `@` e os ignorados da aba Arquivos), `atalhos.rs` (a tabela única das teclas, que vira os `KeyBinding` e o diálogo "Atalhos do teclado" do `?`), `zoom.rs`, `movimento.rs` (a única porta de animação: durações, curvas, teto de 60 quadros por segundo, entradas e transições, o laço do metal e o `Segurar` do pedido perigoso) |
+| `src/ui/` | O alto da lista (`trilho.rs`: o logo, o menu do Vitral e o sino), a lista (`lateral.rs`), os painéis (`conversa.rs` é a casca: as abas, o cabeçalho, o menu do painel, a doca e o popover de uso da conversa; `mensagens.rs` o que vai dentro, com o cartão de pedido de permissão, o do plano que ficou na conversa e a linha de estado da caixa, `pergunta.rs` o cartão da pergunta com opções (AskUserQuestion) e as respostas dele, e `mensagens/historico.rs` o histórico das conversas trazidas do Claude Code, lido em segundo plano, com paginação automática ao subir, e `mensagens/a_vista.rs` a conta de quais blocos da conversa são montados e as alturas guardadas dos outros, e `mensagens/no_fundo.rs` as linhas dos agentes em segundo plano e a do fim de cada um; `vista_mensagens.rs` as mensagens de cada painel e a lista como vistas com cache; `pilulas.rs` as pílulas da caixa; `fileira.rs` o que cabe na fileira dos controles dela; `checagens.rs` as checagens (teste, typecheck, lint, build) que o turno rodou, para a linha "Trabalhou…"; `paineis.rs` os painéis lado a lado, as abas de cada um e a soltura; `arranjo.rs` como a janela estava ao fechar), `links_arquivo.rs` (os caminhos de arquivo na resposta que viram links e abrem no painel da direita, na linha citada), `composer.rs` (a caixa de mensagem) e `composer_seletores.rs` (os chips, menus e popovers dela), `menus.rs` (o menu da conversa, igual em todo lugar), `dialogos.rs` (Novo chat e a paleta das pastas, renomear, contas, configurações, mencionar arquivo e conversa como contexto), `este_chat.rs` (a direita: onde o chat trabalha), `abas_direita.rs` (as abas da direita), `painel_arquivo.rs` (o arquivo aberto à direita, com a edição, a escolha de linhas e o Ctrl+F dentro do arquivo), `editor_arquivo.rs` (o editor do arquivo aberto: a conta com o disco, a gravação sozinha e o conflito quando o agente grava o mesmo arquivo), `previa_markdown.rs` (o frontmatter e os links da prévia de um .md), `edicao.rs` (a edição de uma chamada posta sobre o arquivo de agora: os dois formatos de diff, os trechos achados e as fileiras), `mencao.rs` (as menções de arquivo como texto e como pílula, no balão e na caixa), `caixa_entrada.rs` (o popover do sino e o Ctrl+G), `resumo.rs` (o freio de ciclo em Esperando você), `abertura.rs` (o que fazer com a pasta e o `--nova` de uma abertura, ao abrir e pelo socket), `recuperacao.rs` (a tela de quando os dados abrem só para leitura, com Começar do zero e Tentar de novo), `uso_plano.rs` (os anéis de uso no canto da janela e o popover deles), `atualizacao.rs` (a atualização: avisos, Novidades, o grupo das Configurações e os textos de cada estado), `fechar.rs` (a pergunta antes de fechar ou reiniciar), `busca_conversa.rs` (o Ctrl+F dentro da conversa: a barra, o índice das ocorrências e o realce), `fila.rs` (a lista das mensagens que esperam o turno, com o Entregar agora), `reenvio.rs` (corrigir e mandar de novo a última mensagem), `rascunhos.rs` (o que você escreveu e não enviou, guardado por conversa no `interface.json`), `imagens.rs` e `visor_imagem.rs` (as imagens do chat e o visor), `seletor_arquivos.rs` (os arquivos da pasta para mencionar com `@` e os ignorados da aba Arquivos), `atalhos.rs` (a tabela única das teclas, que vira os `KeyBinding` e o diálogo "Atalhos do teclado" do `?`), `zoom.rs`, `movimento.rs` (a única porta de animação: durações, curvas, teto de 60 quadros por segundo, entradas e transições, o laço do metal e o `Segurar` do pedido perigoso) |
 | `src/ui/componentes/` | Os componentes da linguagem visual (chip, botões, segmentado, popover, menus, alertas e avisos, cartões de lista, opções, lista de escolha, selos, abas, diálogos, caixa de código), os anéis com fenda e o anel que gira (`graficos.rs`), a moldura dupla, o azulejo e o botão de segurar (`controles.rs`), a placa de metal, o cabeçalho de objeto, a ficha do escolhido e a faixa do pé dos menus (`superficies.rs`), o metal líquido (`metal.rs`, o motor: a chapa da janela, as aberturas e o aro de metal; `malha.rs`, a conta da receita ponto a ponto e a malha do botão do menu), o estado único (o sinal de cada chat) e a vitrine (`--vitrine`) |
 | `pacote/` | `manifesto.py` (o `vitral-versao.json` do release), as chaves públicas (`vitral.pub` e `vitral-reserva.pub`), o `linux/instalar.sh` e o `windows/vitral.iss` (o instalador do Windows, Inno Setup 6) |
 | `lancador/` | O lançador do Windows (`vitral-lancador`, só a std, o `Vitral.exe` da raiz da instalação): `escolha.rs` lê o `versoes.txt` e escolhe a `app-<versão>`; o `build.rs` põe o ícone, a versão e o manifesto. Fora do Windows o `main` só avisa e sai com 2 |
@@ -3985,7 +4068,7 @@ Janela seleciona a conversa e chama `activate_window`.
 
 Chats, arquivar e esquecer: a interface só fala com os chats pela API do motor: `chat(id)`,
 `chats_da_lista()` (tudo o que monta ou conta a lista passa por ela), `novo_chat(pasta, criado_por)`
-(sem pasta, uma pasta vazia em `dados/avulsos/<id>`), `pastas_dos_chats()` (a paleta do Novo chat),
+(sem pasta, uma pasta vazia em `dados/avulsos/<id>`), `pastas_dos_chats()` (a paleta da nova conversa),
 `sem_pasta(chat)`, `renomear`, `alternar_fixado`, `alternar_arquivado`, `arquivar_chat` (o chat que
 nunca rodou sai do Vitral em vez de ir para Arquivadas) e `arquivar_varios`. O `esquecer` limpa os
 mapas do motor das conversas que saíram e nega os pedidos de permissão delas. O gravador apaga

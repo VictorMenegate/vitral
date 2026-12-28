@@ -142,7 +142,7 @@ pub enum Estado {
     Erro,
     /// Parada por você: neutra.
     Parado,
-    /// Parada que precisa de Retomar: âmbar.
+    /// Parada que precisa de Retomar: azul-claro, como tudo o que espera você.
     ParadoAtencao,
 }
 
@@ -329,7 +329,15 @@ impl Selo {
     /// 16/11/2026, V16).
     pub fn recortado(mut self) -> Self {
         self.recortado = true;
+        if self.e_ponto() {
+            self.lado = 6.;
+        }
         self
+    }
+
+    /// É só o ponto, sem número nem texto.
+    pub fn e_ponto(&self) -> bool {
+        matches!(self.tipo, TipoSelo::Ponto(_))
     }
 
     /// "1M de contexto", "padrão": contorno, 11/600 tênue.
@@ -546,7 +554,7 @@ impl RenderOnce for Etiqueta {
     }
 }
 
-/// O número do painel na linha da lista: a pastilha de 20 no azul-escuro, com o número em 11,5
+/// O número do painel na linha da lista: a pastilha de 20 (`Cores::numero`), com o número em 11,5
 /// (protótipo Linear, 25/11/2026). Igual no painel ativo e nos outros.
 pub fn numero_painel(n: usize, _ativo: bool) -> impl IntoElement {
     div()

@@ -13,7 +13,6 @@ use gpui_kit::component::{
     ActiveTheme as _, ElementExt as _, Icon, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Enter, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
     shimmer::ShimmerText,
@@ -28,8 +27,8 @@ use super::{
     IrAoFim, Janela,
     componentes::{
         AnelGirando, BotaoCopiar, CartaoDeErro, BotaoDeSegurar, CabecalhoDeSecao, EstadoDaMoldura, Etiqueta, azulejo,
-        botao_claro, miolo_da_moldura, moldura_dupla, CaixaDeCodigo, EstadoVazio, FaixaCaixa, Flutuante as _,
-        LarguraPainel, Marca, Papel as Quem, Selo, TamanhoBotao, botao_fantasma, botao_icone, botao_primario, relogio,
+        miolo_da_moldura, moldura_dupla, CaixaDeCodigo, EstadoVazio, FaixaCaixa, Flutuante as _,
+        LarguraPainel, LinhaDePartes, Marca, Papel as Quem, Selo, TamanhoBotao, botao_fantasma, botao_icone, botao_primario, relogio,
         contagem, icone_do_modo, motivo_curto, teclas, texto_arco_iris,
     },
     busca_conversa::{self, Campo, Realce, RolarAoAchado, TextoAchado},
@@ -109,12 +108,12 @@ pub(super) fn minima(nivel: LarguraPainel) -> bool {
     matches!(nivel, LarguraPainel::Estreito | LarguraPainel::Minimo)
 }
 
-/// A folga dos lados do balão do usuário: 12, e 10 no painel mínimo (eram 16; dono, 17/11/2026:
-/// "diminui o padding disso"). O texto do balão e a barra de ações em cima dele medem daqui.
-/// A altura da linha das ações embaixo do seu balão (a hora, editar, continuar em outro chat,
+/// A altura da linha das ações embaixo do seu balão (a hora, editar, continuar em outra conversa,
 /// voltar os arquivos e copiar), sempre reservada.
 const ALTURA_DAS_ACOES_DO_BALAO: f32 = 24.;
 
+/// A folga dos lados do balão do usuário: 12, e 10 no painel mínimo (eram 16; dono, 17/11/2026:
+/// "diminui o padding disso"). O texto do balão e a barra de ações em cima dele medem daqui.
 fn folga_do_balao(nivel: LarguraPainel) -> f32 {
     // 11 dos lados, a do protótipo Linear (25/11/2026); 10 no painel mínimo.
     if minima(nivel) { 10. } else { 11. }
@@ -507,7 +506,7 @@ impl Janela {
         // Só os últimos itens são desenhados (ver `ITENS_NA_TELA`); com a busca aberta, todos, para
         // o Ctrl+F achar e rolar até qualquer um.
         let mostrar = if self.paineis[ix].busca.aberta { usize::MAX } else { self.paineis[ix].mostrar };
-        // O marco "O Vitral fechou no meio do turno" no fim, com a faixa logo abaixo dizendo
+        // O marco "O Vitral fechou durante a resposta" no fim, com a faixa logo abaixo dizendo
         // "Parada · Vitral fechou" com o Retomar: o mesmo fato duas vezes antes da caixa. Sai o
         // marco (só o último, só com essa faixa, e não com a busca aberta); o texto gravado fica
         // (relatório de aparência, 16/11/2026, V15).
@@ -573,6 +572,8 @@ impl Janela {
         // todo turno, também o que roda, vira uma linha só (`turnos_do_foco`).
         let turnos = turnos_da_conversa(&chat.itens, foco, contexto.rodando);
         let mut turno_posto: Option<usize> = None;
+        // O turno aberto que só tem um grupo de chamadas: ele se desenha sem a linha dele.
+        let mut de_um_grupo: Option<TurnoRecolhivel> = None;
         // Os recolhidos ("Trabalhou…", a revisão da memória) que um clique acabou de abrir: os blocos
         // de dentro entram com fade e 6 px de cima, uma vez (o primeiro índice e o fim, sem eles).
         let agora_mesmo_aberto = std::time::Instant::now();
@@ -637,6 +638,9 @@ impl Janela {
                     blocos.push(separador_do_novo(indice));
                 }
                 let do_turno = &visiveis[i..fim];
+                if aberto && !turno.ao_vivo && grupos_de_chamadas(do_turno) == 1 {
+                    de_um_grupo = Some(turno);
+                }
                 let chave_do_bloco = ChaveDoBloco {
                     tipo: TipoDaChave::Turno,
                     inicio: turno.mensagem,
@@ -655,7 +659,10 @@ impl Janela {
                     for &(k, escondido) in do_turno {
                         if let Some(plano) = plano_na_conversa(escondido) {
                             // O cartão do plano abre e fecha: sempre montado, sem altura guardada.
-                            blocos.push(Planejado::pronto(Bloco::Texto, Some(k), eu.plano_respondido(ctx, k, plano, cx)));
+                            // Enquanto espera a resposta, quem aparece é o pedido, logo abaixo.
+                            if !plano_esperando(motor, &chat.id, escondido) {
+                                blocos.push(Planejado::pronto(Bloco::Texto, Some(k), eu.plano_respondido(ctx, k, plano, cx)));
+                            }
                         } else if let Some(interfaces) = eu.interfaces_da_chamada(chat, escondido) {
                             // A interface fica à vista com o turno recolhido: é para o usuário.
                             blocos.push(Planejado::pronto(Bloco::Texto, Some(k), interfaces));
@@ -705,13 +712,17 @@ impl Janela {
                 }
                 let ao_vivo = contexto.rodando && fim == visiveis.len();
                 let chamadas = &visiveis[i..fim];
-                let chave_do_bloco =
-                    chave_da_faixa(TipoDaChave::Trilha, chamadas, &[u64::from(ao_vivo), chamadas.len() as u64, u64::from(contexto.rodando)]);
+                let solta = !ao_vivo && de_um_grupo.is_some_and(|t| t.contem(indice));
+                let chave_do_bloco = chave_da_faixa(
+                    TipoDaChave::Trilha,
+                    chamadas,
+                    &[u64::from(ao_vivo), chamadas.len() as u64, u64::from(contexto.rodando), u64::from(solta)],
+                );
                 if ao_vivo {
                     trilha_viva = Some(blocos.len());
                 }
                 blocos.push(
-                    Planejado::de_tipo(Bloco::Log, Some(indice), chave_do_bloco, move || eu.trilha(ctx, chamadas, ao_vivo, cx))
+                    Planejado::de_tipo(Bloco::Log, Some(indice), chave_do_bloco, move || eu.trilha(ctx, chamadas, ao_vivo, solta, cx))
                         .fica_montado(fica_montado(chamadas.iter().map(|(_, item)| *item))),
                 );
                 i = fim;
@@ -735,6 +746,13 @@ impl Janela {
                 i += 2;
                 continue;
             }
+            // A marca colada na sua mensagem: quem responde já está na linha do balão (`quem_responde`).
+            if matches!(item, Item::Vez { .. })
+                && matches!(indice.checked_sub(1).and_then(|antes| chat.itens.get(antes)), Some(Item::Usuario { .. }))
+            {
+                i += 1;
+                continue;
+            }
             // A marca que só fecha a vez de um agente (a dupla que nasceu pela troca de agente ou
             // pelo @) não tem nada dele depois: não aparece, senão sobrava um "Claude" solto antes
             // do aviso da dupla.
@@ -746,6 +764,20 @@ impl Janela {
             {
                 i += 1;
                 continue;
+            }
+            // Notas seguidas viram uma linha. Com a busca aberta, cada uma na sua, para o achado
+            // rolar até ela.
+            if e_nota(item) && !self.paineis[ix].busca.aberta {
+                // O dia e o "Novo" partem a sequência: o que você já viu não fica embaixo do separador.
+                let parte = |k: usize, indice: usize| k > 0 && (datas.contains_key(&(i + k)) || novo.is_some_and(|n| indice >= n));
+                let fim = visiveis[i..].iter().enumerate().position(|(k, (indice, item))| !e_nota(item) || parte(k, *indice)).map_or(visiveis.len(), |p| i + p);
+                if fim > i + 1 {
+                    let notas = &visiveis[i..fim];
+                    let chave = chave_da_faixa(TipoDaChave::Item, notas, &[notas.len() as u64]);
+                    blocos.push(Planejado::de_tipo(Bloco::Marco, Some(indice), chave, move || notas_juntas(notas)));
+                    i = fim;
+                    continue;
+                }
             }
             i += 1;
             let chave = chave_do_item(TipoDaChave::Item, indice, item, &extras_de(indice));
@@ -826,8 +858,8 @@ impl Janela {
             }
         }
         // Só o que está à vista (e a sobra em volta) é montado; o resto entra como um espaço da
-        // altura que mediu da última vez (ver `a_vista`). Com a busca aberta, uma seleção de
-        // texto na janela ou a abertura do chat por decidir, tudo é montado, como antes.
+        // altura que mediu da última vez (ver `a_vista`). Com uma seleção de texto na janela ou a
+        // abertura do chat por decidir, tudo é montado, como antes.
         let alturas = eu.paineis[ix].alturas.clone();
         // O rem das mensagens é o da janela vezes a letra da conversa (`na_letra_da_conversa`):
         // os espaços entre os blocos saem nele, e trocar a letra invalida as alturas guardadas.
@@ -836,7 +868,7 @@ impl Janela {
         let altura_da_vista = rolagem.bounds().size.height;
         let vista = {
             let p = &eu.paineis[ix];
-            if p.busca.aberta || eu.selecionando || p.alvo.is_some() || p.montar_tudo {
+            if eu.selecionando || p.alvo.is_some() || p.montar_tudo {
                 Vista::Tudo
             } else if p.seguindo && !p.manter_lugar {
                 Vista::NoFim { altura: altura_da_vista }
@@ -881,6 +913,13 @@ impl Janela {
                 *montar |= tambem;
             }
         }
+        // Com a busca aberta, o bloco do achado atual está sempre montado: é ele que rola a conversa
+        // até si, de onde quer que ela esteja. Montar todos os outros junto refazia a conversa
+        // inteira a cada letra digitada e a cada pedaço de resposta que chegava.
+        let achado = eu.paineis[ix].busca.aberta.then(|| eu.paineis[ix].busca.indice.ocorrencia_atual().map(|o| o.item)).flatten();
+        if let Some(k) = achado.and_then(|item| blocos.iter().rposition(|b| b.indice.is_some_and(|i| i <= item))) {
+            a_montar[k] = true;
+        }
         let (base, vistos) = (self.paineis[ix].base_animacao, self.paineis[ix].vistos);
         let mut lista = v_flex()
             .flex_none()
@@ -919,7 +958,7 @@ impl Janela {
             };
             let margem = espaco_antes(anterior, bloco);
             let mut caixa = match montado {
-                // A mensagem para a qual o sumário do Este chat acabou de levar fica realçada um instante.
+                // A mensagem para a qual o sumário dos Detalhes acabou de levar fica realçada um instante.
                 Ok(elemento) => {
                     // O texto longo que voltou à vista: a caixa fica na altura guardada enquanto
                     // o kit relê o markdown dele (`Alturas::segurar`).
@@ -1165,7 +1204,7 @@ impl Janela {
                     .left_0()
                     .right_0()
                     .pt(esp::E8)
-                    .pb(esp::E4)
+                    .pb(esp::E8)
                     .on_prepaint(move |limites, window, _| {
                         // A conversa é recortada por esta altura (`recortada_no_alto`): mudou, desenha
                         // de novo para o recorte acompanhar.
@@ -1175,8 +1214,7 @@ impl Janela {
                     })
                     // Logo abaixo da faixa, a conversa esmaece em 16 até a cor do cartão: o recorte
                     // a seco deixava pedaços de letra soltos (revisão de design do chat, 11/12/2026).
-                    // Na cor do cartão com a transparência dele, não a sombra escura que o dono
-                    // tirou em 18/11/2026.
+                    // Na cor do cartão, não a sombra escura que o dono tirou em 18/11/2026.
                     .child(div().absolute().left_0().right_0().bottom(-esp::E16).h(esp::E16).bg(crate::tema::gradiente_sob_a_presa()))
                     .child(
                     div().map(coluna_de_leitura).child(
@@ -1212,13 +1250,10 @@ impl Janela {
             recorte_da_presa.set(alto);
             alto
         };
-        div()
-            .key_context(CONTEXTO_DA_CONVERSA)
+        let rolavel = div()
             .relative()
             .flex_1()
-            // Em janela baixa, o plano e os pedidos de permissão encolhem e rolam antes: as
-            // mensagens nunca somem de todo.
-            .min_h(MINIMO_MENSAGENS)
+            .min_h_0()
             .w_full()
             .child(super::vista_mensagens::recortada_no_alto(
                 div()
@@ -1262,9 +1297,17 @@ impl Janela {
             .children(presa.map(|faixa| {
                 let faixa = movimento::entrada(("entra-presa", painel_id as usize), presa_nova, De::Parado, faixa);
                 div().absolute().inset_0().overflow_hidden().child(super::vista_mensagens::na_letra_da_conversa(faixa))
-            }))
-            // A barra do Ctrl+F, por cima das mensagens (montada em `conversa`).
+            }));
+        v_flex()
+            .key_context(CONTEXTO_DA_CONVERSA)
+            .flex_1()
+            // Em janela baixa, o plano e os pedidos de permissão encolhem e rolam antes: as
+            // mensagens nunca somem de todo.
+            .min_h(MINIMO_MENSAGENS)
+            .w_full()
+            // A barra do Ctrl+F, em cima das mensagens (montada em `conversa`).
             .children(barra_busca)
+            .child(rolavel)
     }
 
     /// Rola o painel até a mensagem `item`, que começa em `alto` no conteúdo, com um respiro em cima.
@@ -1314,7 +1357,7 @@ impl Janela {
             return EstadoVazio::new(Lucide::Workflow, titulo).texto(texto).amplo().into_any_element();
         }
         let pasta: SharedString = if motor.sem_pasta(chat) {
-            crate::tr!("Pasta só deste chat")
+            crate::tr!("Pasta só desta conversa")
         } else {
             super::trilho::pasta_curta(&chat.cwd).into()
         };
@@ -1366,13 +1409,20 @@ impl Janela {
         // Dois por linha; no painel estreito, um embaixo do outro (lado a lado, "Explicar o…" e
         // "Planejar u…" não diziam nada).
         let grade = div().flex().flex_wrap().w(r(456.)).max_w_full().gap(esp::E6).children(botoes);
+        let tecla = |partes: &[&'static str], para: SharedString| {
+            let partes = partes.iter().map(|p| SharedString::from(*p)).collect();
+            h_flex().gap(esp::E6).child(super::componentes::desenho_teclas(partes)).child(para)
+        };
+        // Com texto na caixa, quem lê já sabe escrever nela: as teclas somem, guardando o lugar.
+        let escrevendo = self.paineis.iter().find(|p| p.id == painel).is_some_and(|p| !p.composer.read(cx).value().is_empty());
         let teclas = h_flex()
-            .gap(esp::E12)
+            .when(escrevendo, |d| d.invisible())
+            .gap(esp::E16)
             .metadado()
             .text_color(Cores::apagado())
-            .child(crate::tr!("/ comandos"))
-            .child(crate::tr!("@ arquivos"))
-            .child(crate::tr!("Ctrl+V imagem"));
+            .child(tecla(&["/"], crate::tr!("comandos")))
+            .child(tecla(&["@"], crate::tr!("arquivos")))
+            .child(tecla(&["Ctrl", "V"], crate::tr!("imagem")));
         v_flex()
             .w_full()
             .items_center()
@@ -1406,8 +1456,7 @@ impl Janela {
                                     .font_family(crate::tema::FONTE_MONO)
                                     .text_size(r(12.5))
                                     .child(pasta),
-                            )
-                            .child(div().flex_none().text_color(Cores::apagado()).child(crate::tr!("· {agente}", agente = chat.agente.nome()))),
+                            ),
                     ),
                 1,
             ))
@@ -1467,7 +1516,7 @@ impl Janela {
             Item::Entrega { de, texto, .. } => {
                 (Bloco::Recebida, self.mensagem_recebida(contexto, indice, &chave, de, texto, item.em(), window, cx))
             }
-            Item::Ferramenta { .. } | Item::Raciocinio { .. } => (Bloco::Log, self.trilha(contexto, &[(indice, item)], false, cx)),
+            Item::Ferramenta { .. } | Item::Raciocinio { .. } => (Bloco::Log, self.trilha(contexto, &[(indice, item)], false, false, cx)),
             Item::Aviso { texto, erro, .. } if tipo_aviso(texto, *erro) == ClasseAvisoChat::Alerta => {
                 (Bloco::Alerta, self.cartao_de_erro(contexto, &chave, indice, texto, None, window, cx))
             }
@@ -1682,14 +1731,9 @@ impl Janela {
         let esta = grupo.clone();
         // À esquerda da mesma linha, quem responde (o glifo e o nome do agente): a resposta ganha um
         // começo sem gastar altura, porque a linha já estava reservada (revisão de design do chat,
-        // 11/12/2026). Com a marca da vez logo depois (a dupla), ela já diz.
-        let quem_responde = quem.map(|(agente, agora)| {
-            let nome = h_flex()
-                .gap(esp::E6)
-                .child(Marca::do_agente(agente).glifo(16.))
-                .child(div().text_size(r(13.)).line_height(r(18.)).font_semibold().text_color(Cores::texto()).child(agente.nome()));
-            movimento::entrada(SharedString::from(format!("quem-{chave}")), agora, De::Parado, nome)
-        });
+        // 11/12/2026).
+        let quem_responde =
+            quem.map(|(agente, agora)| movimento::entrada(SharedString::from(format!("quem-{chave}")), agora, De::Parado, nome_do_agente(agente)));
         // 8 do balão (eram 2): com o nome de quem responde nesta linha, colado no balão ele se lia
         // como legenda da sua mensagem, e não como o começo da resposta (segunda revisão, 11/12/2026).
         let linha_de_acoes = h_flex()
@@ -1699,14 +1743,19 @@ impl Janela {
             .w_full()
             .justify_between()
             .pr(r(folga_do_balao(contexto.nivel) - 4.))
-            // Embaixo na linha: mais perto da resposta que ele apresenta que do balão.
+            // Embaixo na linha: mais perto da resposta que ele apresenta que do balão. As ações, de 24,
+            // descem 4 para ficar no eixo do nome (18 encostados no pé).
             .child(div().self_end().children(quem_responde))
-            .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-do-balao", De::Parado)));
+            .children(sob_o_ponteiro.then(|| {
+                let acoes = h_flex().gap(esp::E2).items_center().children(acoes);
+                div().relative().top(esp::E4).child(movimento::entrar(acoes, "acoes-do-balao", De::Parado))
+            }));
+        let painel = contexto.painel;
         v_flex()
             .id(grupo.clone())
             .relative()
             .w_full()
-            .on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(&esta, *dentro, cx)))
+            .on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(painel, &esta, *dentro, cx)))
             .child(div().relative().w_full().child(corpo))
             .child(linha_de_acoes)
             .into_any_element()
@@ -1917,7 +1966,7 @@ impl Janela {
                 acoes.push(
                     fantasma(
                         id("compactar"),
-                        Some(Lucide::Minimize),
+                        Some(Lucide::FoldVertical),
                         crate::tr!("Compactar"),
                         TamanhoBotao::Linha,
                         cx.listener(move |this, _, _, cx| this.compactar_conversa(painel, cx)),
@@ -2045,11 +2094,11 @@ impl Janela {
                     .filter(|(c, _)| Path::new(c).exists())
                     .take(6)
                     .collect();
+                let coluna_estreita = contexto.largura.is_some_and(|l| l < r(460.).to_pixels(window.rem_size()));
                 (!entregas.is_empty()).then(|| {
-                    v_flex()
-                        .w_full()
-                        .gap(esp::E6)
-                        .children(entregas.into_iter().enumerate().map(|(i, (caminho, tipo))| cartao_de_entrega(format!("entrega-{chave}-{i}"), &caminho, tipo, window, cx)))
+                    v_flex().w_full().gap(esp::E6).children(entregas.into_iter().enumerate().map(|(i, (caminho, tipo))| {
+                        cartao_de_entrega(format!("entrega-{chave}-{i}"), &caminho, tipo, coluna_estreita, window, cx)
+                    }))
                 })
             })
             // A barra fica embaixo da resposta, numa linha só dela, à direita (só no texto que fecha
@@ -2079,11 +2128,11 @@ impl Janela {
                         .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-da-resposta", De::Parado))),
                 )
             });
-        let esta = grupo.clone();
+        let (esta, painel) = (grupo.clone(), contexto.painel);
         div()
             .id(grupo)
             .w_full()
-            .when(cabe_a_barra, |s| s.on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(&esta, *dentro, cx))))
+            .when(cabe_a_barra, |s| s.on_hover(cx.listener(move |this, dentro: &bool, _, cx| this.marcar_fala_sob_ponteiro(painel, &esta, *dentro, cx))))
             .child(resposta)
             .into_any_element()
     }
@@ -2096,14 +2145,16 @@ impl Janela {
         self.falas_sob_ponteiro.last() == Some(grupo)
     }
 
-    fn marcar_fala_sob_ponteiro(&mut self, grupo: &SharedString, dentro: bool, cx: &mut Context<Self>) {
+    /// Só as mensagens deste painel se refazem: avisando a Janela, passar o ponteiro pela conversa
+    /// refazia os três painéis, a lista e a direita a cada mensagem.
+    fn marcar_fala_sob_ponteiro(&mut self, painel: u64, grupo: &SharedString, dentro: bool, cx: &mut Context<Self>) {
         let ja = self.falas_sob_ponteiro.contains(grupo);
         if dentro && !ja {
             self.falas_sob_ponteiro.push(grupo.clone());
-            cx.notify();
+            self.avisar_vista(painel, cx);
         } else if !dentro && ja {
             self.falas_sob_ponteiro.retain(|g| g != grupo);
-            cx.notify();
+            self.avisar_vista(painel, cx);
         }
     }
 
@@ -2139,7 +2190,7 @@ impl Janela {
                 botao_so_icone(
                     SharedString::from(format!("abrir-de-{chave}")),
                     Lucide::ArrowRight,
-                    crate::tr!("Abrir o chat “{titulo}”\nCtrl+clique abre ao lado", titulo = titulo),
+                    crate::tr!("Abrir a conversa “{titulo}”\nCtrl+clique abre ao lado", titulo = titulo),
                     TamanhoBotao::Linha,
                     abrir_chat(alvo, cx),
                     window,
@@ -2227,9 +2278,10 @@ fn estilo_das_mensagens(vista: TextView, cx: &App) -> TextView {
         .selectable(true)
         // O código no meio do texto em 12,5, com folga e canto: no tamanho da prosa, com o fundo
         // colado na letra, ele pesava mais que o texto (revisão de design do chat, 11/12/2026).
-        // Folga de 2 e o fundo do recuo: com 4 e o fundo quase da cor do cartão, a folga parecia um
-        // espaço e a pontuação logo depois ficava solta ("total() :") (segunda revisão, 11/12/2026).
-        .inline_code_style(StyleRefinement::default().text_size(r(12.5)).px(esp::E2).rounded(raio::CONTROLE).bg(Cores::recuo()))
+        // Folga de 2: com 4, ela parecia um espaço e a pontuação logo depois ficava solta
+        // ("total() :") (segunda revisão, 11/12/2026). O fundo é um claro leve: o recuo é escuro, e
+        // no cartão escuro o chip não se via.
+        .inline_code_style(StyleRefinement::default().text_size(r(12.5)).px(esp::E2).rounded(raio::de(20.)).bg(Cores::traco()))
         .code_block_actions(move |bloco, _, _| {
             let dica = match bloco.lang().filter(|l| !l.is_empty()) {
                 Some(l) => crate::tr!("Copiar código {linguagem}", linguagem = l),
@@ -2237,27 +2289,31 @@ fn estilo_das_mensagens(vista: TextView, cx: &App) -> TextView {
             };
             // Opaco, no preto do poço: o código não quebra mais a linha e passa por baixo do botão
             // (o fundo que o kit põe em volta dele é translúcido, e a letra aparecia através). A
-            // tampa vai até 2 da borda do bloco e sobra 6 à esquerda, para não ficar um pedaço de
-            // letra de cada lado do ícone.
+            // tampa vai até 2 da borda do bloco, e a linha comprida some aos poucos nos 24 antes
+            // dela, em vez de parar no meio de uma letra.
             // A linguagem ao lado do Copiar, pequena e apagada, sem faixa nem fio: o bloco diz o que
             // é sem virar janela (revisão de design do chat, 11/12/2026).
             let linguagem = bloco.lang().filter(|l| !l.is_empty()).map(|l| div().etiqueta().text_color(Cores::apagado()).child(l.to_string()));
+            // 28 de altura: o meio dela cai no meio da primeira linha do código.
             h_flex()
+                .relative()
+                .h(r(28.))
                 .items_center()
                 .gap(esp::E8)
                 .bg(Cores::preto())
-                .pl(esp::E8)
                 .pr(esp::E6)
-                .mr(r(-6.))
+                .mr(-esp::E6)
+                .child(div().absolute().top_0().bottom_0().left(-esp::E24).w(esp::E24).bg(crate::tema::esmaecido_para_a_direita(Cores::preto())))
                 .children(linguagem)
                 .child(BotaoCopiar::new("copiar", bloco.code()).dica(dica))
         })
-        // O Copiar de cada tabela (rodada do Paseo, item 4), com o desenho do Copiar do código. O
-        // kit põe o que este gancho devolve numa fileira logo abaixo da tabela, e não por cima
-        // dela: o botão fica no canto direito dessa fileira. O clique copia a tabela em Markdown;
-        // com Shift, separada por tabulação, que é o que uma planilha cola em colunas.
+        // O Copiar de cada tabela (rodada do Paseo, item 4), com o desenho do Copiar do código: no
+        // canto de cima, montado na borda e só com o ponteiro na tabela (o lugar é do kit copiado,
+        // `vendor/gpui-base/src/text/node.rs`): nem esconde o título da última coluna, nem abre vão.
+        // O clique copia a tabela em Markdown; com Shift, separada por tabulação, que é o que uma
+        // planilha cola em colunas.
         .table_actions(|tabela, _, _| {
-            h_flex().w_full().justify_end().child(
+            h_flex().h(r(24.)).rounded(raio::de(24.)).bg(Cores::cartao_elevado()).child(
                 // Sem os links internos que os caminhos de arquivo ganharam na resposta.
                 BotaoCopiar::new("copiar-tabela", super::links_arquivo::sem_links_do_vitral(&tabela.markdown))
                     .com_shift(tabela_para_planilha(&tabela.headers, &tabela.rows))
@@ -2304,8 +2360,13 @@ fn estilo_da_resposta(vista: TextView, cx: &App) -> TextView {
             if super::links_arquivo::link_permitido(url, true) {
                 window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(url.to_string())), cx);
             }
-        } else {
-            cx.open_url(url);
+            return;
+        }
+        match super::links_arquivo::endereco_da_web(url) {
+            Some(endereco) => cx.open_url(&endereco),
+            // Um caminho que não virou link do Vitral (uma pasta, um arquivo que saiu do disco, um
+            // nome com espaço): a janela abre ou diz que não existe. O navegador não fazia nada.
+            None => window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(url.to_string())), cx),
         }
     })
 }
@@ -2733,14 +2794,12 @@ fn sem_marcacao_aberta(texto: &str) -> String {
     saida
 }
 
-/// Quem responde à mensagem `indice` do usuário: o agente da última vez marcada antes dela (numa
-/// dupla) ou o do chat. `None` quando a marca da vez vem logo depois (ela já diz) ou quando nada
-/// responde ainda (nem o turno roda).
+/// Quem responde à mensagem `indice` do usuário: numa dupla, o agente da vez marcada logo depois
+/// dela ou da última antes; fora dela, o do chat. `None` quando nada responde ainda (nem o turno
+/// roda). A marca colada na mensagem não se desenha: o nome mora sempre na linha do balão, no mesmo
+/// lugar com um agente ou com dois.
 fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, rodando: bool) -> Option<crate::modelo::Agente> {
     let depois = itens.get(indice + 1..).unwrap_or_default();
-    if matches!(depois.first(), Some(Item::Vez { .. })) {
-        return None;
-    }
     let respondeu = depois
         .iter()
         .take_while(|i| !matches!(i, Item::Usuario { .. } | Item::Entrega { .. }))
@@ -2748,6 +2807,9 @@ fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, 
     let ultima = !depois.iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. }));
     if !respondeu && !(rodando && ultima) {
         return None;
+    }
+    if let Some(Item::Vez { agente, .. }) = depois.first() {
+        return Some(*agente);
     }
     // `get`: o índice do histórico trazido do Claude Code (de 2^40 em diante) fica fora de `itens`.
     Some(itens.get(..indice).unwrap_or_default().iter().rev().find_map(|i| match i {
@@ -2764,16 +2826,18 @@ fn e_a_ultima_mensagem(itens: &[Item], indice: usize) -> bool {
     itens.get(indice + 1..).is_some_and(|depois| !depois.iter().any(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. })))
 }
 
-/// Num chat com o Claude e o Codex juntos, quem trabalha daqui em diante: a marca na coluna de 16
-/// da primeira borda e o nome na segunda, como as linhas da trilha.
+/// Num chat com o Claude e o Codex juntos, quem trabalha daqui em diante, no meio da resposta.
 fn marca_da_vez(agente: Agente) -> AnyElement {
-    let marca = Marca::do_agente(agente);
+    nome_do_agente(agente).h(r(24.)).into_any_element()
+}
+
+/// O glifo e o nome de quem responde, iguais na linha do balão e no meio da resposta: o glifo de 14
+/// na coluna do ícone da trilha e o nome a 7 dele, na coluna do texto dela.
+fn nome_do_agente(agente: Agente) -> Div {
     h_flex()
-        .h(r(24.))
-        .gap(r(8.))
-        .child(marca.disco(16.))
-        .child(div().metadado().font_semibold().text_color(Cores::texto()).child(agente.nome()))
-        .into_any_element()
+        .gap(linear::PASSO_VAO)
+        .child(Marca::do_agente(agente).glifo(14.))
+        .child(div().text_size(r(13.)).line_height(r(18.)).font_semibold().text_color(Cores::texto()).child(agente.nome()))
 }
 
 /// A nota da conversa: o que não é fala nem trabalho (o dia, "Trazida do Claude Code", "Turno
@@ -2923,7 +2987,14 @@ fn fileira_do_recolhido(id: &str, lista: &[PathBuf], contexto: &Contexto, cx: &C
 /// ou ao texto aqui; o documento e a mídia, ao aplicativo ou à pasta; o pacote, à pasta. Era uma
 /// pílula com os botões escritos, e na coluna estreita o último saía cortado (dono, 01/12/2026:
 /// "melhora isso", com o "Na pasta" pela metade).
-fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entrega, window: &Window, cx: &Context<Janela>) -> AnyElement {
+fn cartao_de_entrega(
+    id: String,
+    caminho: &str,
+    tipo: super::links_arquivo::Entrega,
+    coluna_estreita: bool,
+    window: &Window,
+    cx: &Context<Janela>,
+) -> AnyElement {
     use super::links_arquivo::Entrega;
     /// O que um botão do cartão faz.
     #[derive(Clone, Copy)]
@@ -2998,7 +3069,8 @@ fn cartao_de_entrega(id: String, caminho: &str, tipo: super::links_arquivo::Entr
     h_flex()
         .id(SharedString::from(id))
         .w_full()
-        .max_w(r(380.))
+        // Na coluna estreita, a largura toda: com 380 fixos sobravam 40 à direita, sem alinhar com nada.
+        .when(!coluna_estreita, |s| s.max_w(r(380.)))
         .min_w_0()
         .h(r(52.))
         .pl(esp::E8)
@@ -3229,6 +3301,13 @@ fn turno_antes_do_grupo(itens: &[Item], primeira: usize) -> (usize, bool) {
     (inicio, ja_falou)
 }
 
+/// Quantos grupos de chamadas há no que recolhe de um turno: cada sequência de chamadas e
+/// raciocínios sem um texto, um plano ou um aviso no meio.
+fn grupos_de_chamadas(do_turno: &[(usize, &Item)]) -> usize {
+    let de_trilha = |item: &Item| matches!(item, Item::Ferramenta { .. } | Item::Raciocinio { .. }) && plano_na_conversa(item).is_none();
+    do_turno.iter().enumerate().filter(|(k, (_, item))| de_trilha(item) && !k.checked_sub(1).is_some_and(|a| de_trilha(do_turno[a].1))).count()
+}
+
 /// A coluna de 16 do ícone de uma linha da trilha, na primeira borda.
 fn coluna_do_icone() -> Div {
     div().flex_none().size(r(14.)).flex().items_center().justify_center()
@@ -3406,13 +3485,14 @@ pub(super) fn turnos_do_foco(itens: &[Item], rodando: bool) -> Vec<TurnoRecolhiv
 /// passado. Sem isso, com o modelo pensando entre duas chamadas, a linha dizia "Pensando" e a
 /// linha viva embaixo dela, "Pensando…" (dono, 26/11/2026: "arruma esse pensando que aparece
 /// duplicado").
-fn resumo_ao_vivo(itens: &[Item], turno: TurnoRecolhivel) -> String {
+///
+/// `aprovacao`: há um pedido de permissão esperando você. A chamada dele ainda não rodou, e a linha
+/// dizia "Rodando rm -rf build" em cima do cartão que perguntava se podia.
+fn resumo_ao_vivo(itens: &[Item], turno: TurnoRecolhivel, aprovacao: bool) -> String {
     let trecho = &itens[turno.mensagem + 1..turno.resposta.min(itens.len())];
     let chamadas = trecho.iter().filter(|i| matches!(i, Item::Ferramenta { .. })).count();
     let agora = trecho.iter().rev().find_map(|i| match i {
-        Item::Ferramenta { nome, resumo, resultado, .. } => {
-            Some(frase_da_chamada(nome, resumo, resultado.is_none()))
-        }
+        Item::Ferramenta { nome, resumo, resultado, .. } => Some(frase_ao_vivo(nome, resumo, resultado.is_none(), aprovacao)),
         Item::Raciocinio { .. } => Some(crate::tr!("Pensou").to_string()),
         _ => None,
     });
@@ -3421,6 +3501,21 @@ fn resumo_ao_vivo(itens: &[Item], turno: TurnoRecolhivel) -> String {
         partes.push(contagem(chamadas, &crate::tr!("chamada"), &crate::tr!("chamadas")));
     }
     partes.join(" · ")
+}
+
+/// A última chamada na linha viva do turno. Os passos dizem a própria frase ("Criou 3 passos", e não
+/// "Atualizando os passos Criou 3 passos"), e o que espera você diz isso: a pergunta e o plano já
+/// estão no cartão logo abaixo.
+fn frase_ao_vivo(nome: &str, resumo: &str, rodando: bool, aprovacao: bool) -> String {
+    match nome_curto(nome) {
+        "AskUserQuestion" if rodando => crate::tr!("Esperando a sua resposta").to_string(),
+        "ExitPlanMode" if rodando => crate::tr!("Esperando a sua aprovação").to_string(),
+        _ if rodando && aprovacao => crate::tr!("Esperando a sua aprovação").to_string(),
+        _ => match crate::motor::passos::frase_do_resumo(nome, resumo) {
+            Some(frase) => frase.to_string(),
+            None => frase_da_chamada(nome, resumo, rodando),
+        },
+    }
 }
 
 /// O que fica à vista com o turno recolhido: o aviso de erro, o cartão de falha e, com o turno
@@ -3537,7 +3632,7 @@ pub(super) fn linhas_da_edicao_gravada(item: &Item) -> Option<(usize, usize)> {
 }
 
 /// Um arquivo que o chat editou ou criou, somado em todas as chamadas: para a seção Mudanças de
-/// "Este chat" e para a faixa colada na caixa (rodada de uso, item 5.1).
+/// "Detalhes" e para a faixa colada na caixa (rodada de uso, item 5.1).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ArquivoMudado {
     /// O caminho como a chamada o deu (relativo ou inteiro).
@@ -3750,8 +3845,13 @@ pub(super) fn resumo_do_turno(itens: &[Item], turno: TurnoRecolhivel) -> String 
     if comandos > 0 {
         partes.push(contagem(comandos, &crate::tr!("comando"), &crate::tr!("comandos")));
     }
-    // As checagens que o turno rodou e como cada uma terminou, ao lado dos comandos.
+    // As checagens que o turno rodou e como cada uma terminou, ao lado dos comandos; as outras
+    // chamadas que falharam, só na conta.
     partes.extend(super::checagens::checagens_do_turno(trecho).iter().map(super::checagens::Checagem::texto));
+    let falhas = super::checagens::falhas_fora_das_checagens(trecho.iter());
+    if falhas > 0 {
+        partes.push(contagem(falhas, &crate::tr!("falhou"), &crate::tr!("falharam")));
+    }
     let nomes = editados_nas_chamadas(trecho);
     if !nomes.is_empty() {
         // Só a conta: os nomes estão na lista logo embaixo da linha (revisão de design do chat,
@@ -3768,30 +3868,25 @@ pub(super) fn resumo_do_turno(itens: &[Item], turno: TurnoRecolhivel) -> String 
 
 /// O resumo de uma linha da trilha ("Rodou 1 comando · editou x.rs · leu 3 arquivos") com as partes
 /// inteiras: a parte que não cabe some inteira, com as que vêm depois dela, em vez de o texto
-/// acabar em reticências no meio de uma palavra ("fez 1 bus…"). As partes quebram para uma segunda
-/// linha, que a altura de uma linha só esconde. Uma parte sozinha maior que a linha é a única que
-/// ainda se corta.
-fn partes_inteiras(resumo: &str) -> Div {
-    partes_com_falhas(resumo, false)
+/// acabar em reticências no meio de uma palavra ("fez 1 bus…"). Uma parte sozinha maior que a linha
+/// é a única que ainda se corta. O que vem no fim da linha (a seta) fica colado na última parte.
+///
+/// Com `falhas`, o "falhou" (ou "falhou 2×", "3 falharam") de uma parte vai no vermelho que a trilha
+/// já usa na chamada que falhou; o resto dela fica no tom da linha. Essa parte é a última a sumir.
+fn partes_com_falhas(resumo: &str, falhas: bool) -> LinhaDePartes {
+    let partes = resumo.split(" · ").enumerate().map(|(i, parte)| {
+        let texto = if i == 0 { parte.to_string() } else { format!("· {parte}") };
+        let vermelho = falhas.then(|| super::checagens::trecho_da_falha(&texto)).flatten();
+        let falhou = vermelho.is_some();
+        let marcas = vermelho.map(|trecho| (trecho, HighlightStyle { color: Some(Cores::vermelho()), ..Default::default() }));
+        (div().truncate().child(StyledText::new(texto).with_highlights(marcas)).into_any_element(), falhou)
+    });
+    LinhaDePartes::new(partes.collect(), esp::E4)
 }
 
-/// As partes inteiras e, com `falhas`, o "falhou" (ou "falhou 2×") de uma checagem do turno no
-/// vermelho que a trilha já usa na chamada que falhou; o resto da parte fica no tom da linha.
-fn partes_com_falhas(resumo: &str, falhas: bool) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .flex_shrink(1.)
-        .min_w_0()
-        .h(r(16.))
-        .overflow_hidden()
-        .gap_x(esp::E4)
-        .children(resumo.split(" · ").enumerate().map(|(i, parte)| {
-            let texto = if i == 0 { parte.to_string() } else { format!("· {parte}") };
-            let vermelho = falhas.then(|| super::checagens::trecho_da_falha(&texto)).flatten();
-            let marcas = vermelho.map(|trecho| (trecho, HighlightStyle { color: Some(Cores::vermelho()), ..Default::default() }));
-            div().flex_none().max_w_full().truncate().child(StyledText::new(texto).with_highlights(marcas))
-        }))
+/// As partes numa linha da trilha, na `cor` dela: ocupam o que sobra do ícone.
+fn na_linha(partes: LinhaDePartes, cor: Hsla) -> AnyElement {
+    div().flex().flex_1().min_w_0().h_full().text_color(cor).child(partes).into_any_element()
 }
 
 /// O que o subagente gastou ("18,4 mil tokens · 7 ferramentas · 00:48"), na ponta da linha dele
@@ -3842,18 +3937,22 @@ fn trilho_do_log(continua: bool) -> Div {
 impl Janela {
 
     /// Chamadas ligadas por ramificações, com resumo do trabalho. O grupo abre durante o turno
-    /// e recolhe quando termina; a escolha manual prevalece.
+    /// e recolhe quando termina; a escolha manual prevalece. `solta`: sem a linha do resumo, só as
+    /// chamadas (a do turno, logo acima, já diz).
     fn trilha(
         &self,
         contexto: &Contexto,
         chamadas: &[(usize, &Item)],
         ao_vivo: bool,
+        solta: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         if let [(indice, item)] = chamadas {
             return self.chamada(contexto, *indice, item, None, cx);
         }
-        let recolhivel = chamadas.len() > 1;
+        // O único grupo de uma resposta aberta em "Trabalhou…" não tem linha própria: ela repetia a
+        // conta da linha de cima e pedia um segundo clique para mostrar as chamadas.
+        let recolhivel = chamadas.len() > 1 && !solta;
         // Os itens só crescem no fim: o índice da primeira chamada identifica o grupo.
         let chave = format!("{}:{}:grupo", contexto.chat.id, chamadas[0].0);
         // O agente já falou neste turno, antes deste grupo: o grupo começa recolhido, com só a linha
@@ -3876,6 +3975,7 @@ impl Janela {
                 .iter()
                 .filter(|(_, item)| matches!(item, Item::Ferramenta { erro: true, .. }))
                 .count();
+            let falharam = (falhas > 0).then(|| contagem(falhas, &crate::tr!("falhou"), &crate::tr!("falharam")));
             let rodando_escondida = chamadas[..chamadas.len() - mostradas.len()]
                 .iter()
                 .any(|(i, item)| contexto.pendente(*i, item));
@@ -3907,16 +4007,18 @@ impl Janela {
                         .child(div().flex_none().text_color(Cores::texto()).child(crate::tr!("Trabalhando")))
                         .child(div().flex_none().etiqueta().text_color(Cores::tenue()).child(contagem(chamadas.len(), &crate::tr!("passo"), &crate::tr!("passos"))))
                         .into_any_element()
-                } else if ao_vivo {
-                    div().min_w_0().truncate().text_color(Cores::texto()).child(resumo).into_any_element()
                 } else {
-                    partes_inteiras(&resumo).text_color(Cores::tenue()).into_any_element()
+                    let fim = h_flex()
+                        .gap(linear::PASSO_VAO)
+                        .when(rodando_escondida, |s| s.child(super::componentes::lugar_do_ponto(contexto.painel, Cores::destaque(), 14.)))
+                        .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)));
+                    let resumo = [Some(resumo), falharam.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                    na_linha(partes_com_falhas(&resumo, true).fim(fim, linear::PASSO_VAO), if ao_vivo { Cores::texto() } else { Cores::tenue() })
                 })
-                .when(falhas > 0, |s| {
-                    s.child(Selo::cor(contagem(falhas, &crate::tr!("falhou"), &crate::tr!("falharam")), Cores::vermelho()))
+                .when(ao_vivo && aberto, |s| {
+                    s.children(falharam.map(|texto| div().flex_none().text_color(Cores::vermelho()).child(texto)))
+                        .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
                 })
-                .when(rodando_escondida, |s| s.child(super::componentes::lugar_do_ponto(contexto.painel, Cores::destaque(), 14.)))
-                .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
                 .on_click(cx.listener({ let chave = chave.clone(); move |j, _, _, cx| {
                     if aberto { j.expandidos.remove(&chave); j.expandidos.insert(format!("{chave}:fechado")); }
                     else {
@@ -4025,8 +4127,12 @@ impl Janela {
         let (livro, quando) = (contexto.motor.gastos(), contexto.chat.itens[turno.mensagem].em());
         let gasto = livro.do_turno(&contexto.chat.id, turno.mensagem, quando);
         let estatistica = gasto.and_then(|_| livro.estatistica(&contexto.chat.id, turno.mensagem, quando));
-        let resumo = if turno.ao_vivo { resumo_ao_vivo(&contexto.chat.itens, turno) } else { resumo_do_turno(&contexto.chat.itens, turno) };
-        let dica = if aberto { crate::tr!("Recolher o que o agente fez neste turno") } else { crate::tr!("Ver o que o agente fez neste turno") };
+        let resumo = if turno.ao_vivo {
+            resumo_ao_vivo(&contexto.chat.itens, turno, contexto.motor.pedidos_abertos(&contexto.chat.id) > 0)
+        } else {
+            resumo_do_turno(&contexto.chat.itens, turno)
+        };
+        let dica = if aberto { crate::tr!("Recolher o que o agente fez nesta resposta") } else { crate::tr!("Ver o que o agente fez nesta resposta") };
         // As checagens também na dica: no painel estreito, a parte que não cabe na linha some inteira.
         let checagens = super::checagens::checagens_do_turno(&contexto.chat.itens[turno.mensagem + 1..turno.resposta]);
         let checagens = checagens.iter().map(super::checagens::Checagem::texto).collect::<Vec<_>>().join(" · ");
@@ -4044,8 +4150,10 @@ impl Janela {
             } else {
                 icone_de(Lucide::Clock, 14.).into_any_element()
             }))
-            .child(partes_com_falhas(&resumo, true).text_color(if turno.ao_vivo { Cores::texto() } else { Cores::tenue() }))
-            .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
+            .child(na_linha(
+                partes_com_falhas(&resumo, true).fim(div().text_color(Cores::apagado()).child(chevron(&chave, aberto)), linear::PASSO_VAO),
+                if turno.ao_vivo { Cores::texto() } else { Cores::tenue() },
+            ))
             .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
             .on_click(alternar(chave.clone(), cx));
         let mut da_linha: Vec<PathBuf> = Vec::new();
@@ -4099,7 +4207,7 @@ impl Janela {
         // soltas na coluna do texto (revisão de design do chat, 11/12/2026).
         Some(
             v_flex()
-                .w_full()
+                // Sem `w_full`: somado à margem, ele passava da coluna, e o realce da linha também.
                 // O ícone de cada arquivo na coluna do texto da linha do turno (6 + o fio + 16).
                 .pl(esp::E16)
                 .ml(esp::E6)
@@ -4136,7 +4244,8 @@ impl Janela {
     /// trilha (tênue e sem peso, como o das chamadas; com `true`, na coluna de 56 do grupo), o nome
     /// em mono, o +N −M e o "novo". O clique abre o arquivo no painel da direita já
     /// na edição, rolado até a primeira mudança; no registro antigo, sem o diff, o arquivo como
-    /// está agora, com um aviso. Um arquivo que saiu do disco fica apagado e sem clique.
+    /// está agora, com um aviso. O que saiu do disco fica apagado, e o clique mostra o que a edição
+    /// trocou: é o registro que sobrou dele.
     fn linha_de_editado(
         &self,
         contexto: &Contexto,
@@ -4183,21 +4292,12 @@ impl Janela {
                     .child(nome),
             )
             .when(editado.entram + editado.saem > 0, |s| {
-                s.child(
-                    h_flex()
-                        .flex_none()
-                        .gap(esp::E6)
-                        .font_family(FONTE_MONO)
-                        .when(editado.entram > 0, |s| s.child(div().text_color(Cores::verde()).child(format!("+{}", editado.entram))))
-                        .when(editado.saem > 0, |s| s.child(div().text_color(Cores::vermelho()).child(format!("−{}", editado.saem)))),
-                )
+                s.child(super::este_chat::mais_e_menos(editado.entram, editado.saem))
             })
             .when(editado.novo, |s| s.child(Selo::cor(crate::tr!("novo"), Cores::verde())))
-            .when(existe, |s| {
-                s.cursor_pointer()
-                    .hover(|s| s.bg(Cores::hover()))
-                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(pedido.clone()), cx))
-            })
+            .cursor_pointer()
+            .hover(|s| s.bg(Cores::hover()))
+            .on_click(move |_, window, cx| window.dispatch_action(Box::new(pedido.clone()), cx))
             .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
             .into_any_element()
     }
@@ -4216,6 +4316,10 @@ impl Janela {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (texto, caminhos) = if rodando { (crate::tr!("Revendo a memória…").to_string(), Vec::new()) } else { resumo_da_revisao(itens) };
+        // Nada guardado é mais uma nota: com o ícone e a seta das chamadas, parecia trabalho a conferir.
+        if !rodando && !aberta && !itens.iter().any(|i| matches!(i, Item::Ferramenta { nome, .. } if crate::motor::ferramenta_de_escrita(nome))) {
+            return nota_da_conversa(texto).into_any_element();
+        }
         let abrir = caminhos
             .first()
             .and_then(|a| super::links_arquivo::resolver(&contexto.chat.cwd, a))
@@ -4623,14 +4727,7 @@ impl Janela {
             // Numa edição, quanto entrou e quanto saiu, na própria linha ("+5 −2"), como na trilha
             // de referência que o dono mandou (21st.dev, "AI Thinking and Tool calls", 13/11/2026).
             .when_some(linhas_do_diff.filter(|_| !minima && !*erro), |s, (entram, saem)| {
-                s.child(
-                    h_flex()
-                        .flex_none()
-                        .gap(esp::E6)
-                        .font_family(FONTE_MONO)
-                        .when(entram > 0, |s| s.child(div().text_color(Cores::verde()).child(format!("+{entram}"))))
-                        .when(saem > 0, |s| s.child(div().text_color(Cores::vermelho()).child(format!("−{saem}")))),
-                )
+                s.child(super::este_chat::mais_e_menos(entram, saem))
             })
             .when(novo && !minima && !*erro, |s| s.child(Selo::cor(crate::tr!("novo"), Cores::verde())))
             .when_some(meta.filter(|_| *erro || !estreita), |s, (meta, cor)| {
@@ -4946,13 +5043,13 @@ fn verbos_conhecidos(curto: &str) -> Option<(&'static str, &'static str)> {
         "perguntar_coordenador" => ("Perguntou", "Perguntando"),
         "informar_progresso" => ("Informou", "Informando"),
         "estado" => ("Olhou o estado", "Olhando o estado"),
-        "ver_chat" => ("Leu o chat", "Lendo o chat"),
+        "ver_chat" => ("Leu a conversa", "Lendo a conversa"),
         "historico" => ("Leu o histórico", "Lendo o histórico"),
         "propor_divisao" => ("Propôs a divisão", "Propondo a divisão"),
         "sugerir_projeto" => ("Sugeriu o projeto", "Sugerindo o projeto"),
         "lembrar" => ("Lembrou", "Lembrando"),
         "esquecer" => ("Esqueceu", "Esquecendo"),
-        "abrir_chat" => ("Abriu um chat", "Abrindo um chat"),
+        "abrir_chat" => ("Abriu uma conversa", "Abrindo uma conversa"),
         "listar_bots" => ("Listou os bots", "Listando os bots"),
         "pedir_ao_bot" => ("Pediu ao bot", "Pedindo ao bot"),
         "falar_no_canal" => ("Falou no canal", "Falando no canal"),
@@ -5068,20 +5165,63 @@ fn tipo_aviso(texto: &str, erro: bool) -> ClasseAvisoChat {
 }
 
 fn aviso_do_chat(texto: &str, erro: bool, realce: &Realce) -> (Bloco, AnyElement) {
-    // Um desenho só para o que não é fala nem trabalho (18/11/2026): a nota da conversa, a mesma
-    // do dia. Eram três: o dia centrado em negrito, o marco centrado entre dois fios com um ícone
-    // e o aviso à esquerda com outro ícone e outro tamanho de letra.
-    let rotulo = match tipo_aviso(texto, erro) {
+    let rotulo = rotulo_do_aviso(texto, erro);
+    // Com a busca aberta, inteiro: a ocorrência podia estar no pedaço escondido.
+    let nota = if realce.vazio() && nota_longa(&rotulo) { nota_recolhida(rotulo) } else { nota_da_conversa(busca_conversa::realcar(rotulo, realce)).into_any_element() };
+    (Bloco::Marco, nota)
+}
+
+/// Uma nota que é um parágrafo (os avisos de versões antigas): centrada num painel estreito, dava
+/// nove linhas e pesava mais que as falas em volta.
+fn nota_longa(rotulo: &str) -> bool {
+    rotulo.chars().count() > 160
+}
+
+/// A nota longa em duas linhas, com o texto inteiro na dica.
+fn nota_recolhida(rotulo: String) -> AnyElement {
+    let inteiro = SharedString::from(rotulo.clone());
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&rotulo, &mut hash);
+    let id = SharedString::from(format!("nota-{:x}", std::hash::Hasher::finish(&hash)));
+    nota_da_conversa(div().id(id).line_clamp(2).text_ellipsis().child(rotulo).dica_no_ponteiro(move |window, cx| Tooltip::new(inteiro.clone()).build(window, cx))).into_any_element()
+}
+
+/// Várias notas seguidas ("Resposta interrompida", "Passou para a conta Trabalho") numa linha só, sem
+/// repetir a mesma: uma embaixo da outra, cada uma com a altura de uma fala, elas pesavam mais que a
+/// resposta.
+fn notas_juntas(notas: &[(usize, &Item)]) -> AnyElement {
+    let mut rotulos: Vec<String> = Vec::new();
+    for (_, item) in notas {
+        if let Item::Aviso { texto, erro, .. } = item {
+            let rotulo = rotulo_do_aviso(texto, *erro);
+            let rotulo = rotulo.strip_suffix('.').unwrap_or(&rotulo).to_string();
+            if !rotulos.contains(&rotulo) {
+                rotulos.push(rotulo);
+            }
+        }
+    }
+    let juntas = rotulos.join(" · ");
+    if nota_longa(&juntas) { nota_recolhida(juntas) } else { nota_da_conversa(juntas).into_any_element() }
+}
+
+/// O item é uma nota da conversa (um aviso que não é erro).
+fn e_nota(item: &Item) -> bool {
+    matches!(item, Item::Aviso { texto, erro, .. } if tipo_aviso(texto, *erro) != ClasseAvisoChat::Alerta && !erros::precede_o_erro(texto))
+}
+
+/// O texto de um aviso na tela. Um desenho só para o que não é fala nem trabalho (18/11/2026): a nota
+/// da conversa, a mesma do dia.
+fn rotulo_do_aviso(texto: &str, erro: bool) -> String {
+    match tipo_aviso(texto, erro) {
         ClasseAvisoChat::Marco if texto.starts_with(SESSAO_ANTIGA) => crate::tr!("Sessão nova, com um resumo da anterior").to_string(),
-        ClasseAvisoChat::Marco if texto.starts_with("Interrompido") => crate::tr!("Turno interrompido").to_string(),
+        ClasseAvisoChat::Marco if texto.starts_with("Interrompido") => crate::tr!("Resposta interrompida").to_string(),
         // Sem a instrução (a faixa logo abaixo já tem o Retomar, e nos antigos não há mais o que
         // retomar) e sem nome de agente (no chat do Codex o texto mandava o Claude continuar).
         // Vale também para os avisos já gravados (relatório de design, 16/11/2026).
-        ClasseAvisoChat::Marco if texto.starts_with(VITRAL_FECHADO) => crate::tr!("O Vitral fechou no meio do turno").to_string(),
+        ClasseAvisoChat::Marco if texto.starts_with(VITRAL_FECHADO) => crate::tr!("O Vitral fechou durante a resposta").to_string(),
         // O erro vai para o cartão (`Janela::cartao_de_erro`); aqui só chega sem ser erro.
         _ => sem_marcacao(texto),
-    };
-    (Bloco::Marco, nota_da_conversa(busca_conversa::realcar(rotulo, realce)).into_any_element())
+    }
 }
 
 /// Onde o usuário está num painel: o deslocamento da última conferência (para saber quando foi
@@ -5098,13 +5238,6 @@ impl Leitura {
     pub(super) fn marcar_vista(&mut self, vista: (usize, usize)) {
         self.vista = vista;
     }
-}
-
-/// O campo aberto embaixo de um pedido de permissão para negar explicando.
-pub(super) struct Explicacao {
-    pedido: String,
-    campo: Entity<InputState>,
-    _enter: Subscription,
 }
 
 /// O que a faixa do turno mostra: vale a primeira situação que se aplicar.
@@ -5147,30 +5280,6 @@ impl Situacao {
 /// Vitral cria de novo).
 fn situacao_do_chat(motor: &Motor, chat: &Chat) -> Option<Situacao> {
     (!motor.sem_pasta(chat) && !chat.cwd.exists()).then(|| Situacao::OrigemSumiu { pasta: chat.cwd.clone() })
-}
-
-/// A marca de "dirigido" na faixa do turno: a mensagem que o usuário mandou entrou no turno que
-/// já rodava, sem pará-lo nem abrir outro.
-fn selo_dirigido(painel: u64, n: usize, estreita: bool) -> AnyElement {
-    let rotulo = if n == 1 { crate::tr!("dirigido") } else { crate::tr!("dirigido {n}×", n = n) };
-    let dica: SharedString = if n == 1 {
-        crate::tr!("A sua mensagem entrou neste turno: ele não parou nem começou de novo")
-    } else {
-        crate::tr!("As suas mensagens entraram neste turno: ele não parou nem começou de novo")
-    };
-    div()
-        .id(("selo-dirigido", painel as usize))
-        .flex_none()
-        .child(
-            h_flex()
-                .gap(r(4.))
-                .metadado()
-                .text_color(Cores::tenue())
-                .child(icone_de(Lucide::MessageSquarePlus, 12.))
-                .when(!estreita, |s| s.child(rotulo)),
-        )
-        .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-        .into_any_element()
 }
 
 /// A linha viva do turno que pensa: o ponto que pulsa com o halo e, pensando, "Pensando por 3,2 s",
@@ -5224,6 +5333,25 @@ fn pensando_com_trilha(pensando: AnyElement, trilha: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+/// O que o turno que roda faz agora, com as palavras da conversa: a chamada em andamento, o texto que
+/// chega, o Claude Code resumindo a conversa, ou os agentes que seguem depois da resposta.
+fn atividade_do_turno(motor: &Motor, chat: &Chat, dirigidas: usize) -> String {
+    let escrevendo = motor.parcial(&chat.id).is_some();
+    let atividade = texto_atividade(&chat.itens, escrevendo, dirigidas);
+    let calado = !escrevendo && atividade == *crate::tr!("Pensando…");
+    if calado && motor.compactando(&chat.id) {
+        return crate::i18n::traduzir(rotulo_do_turno_calado(true, false)).into_owned();
+    }
+    let no_fundo = if !escrevendo && motor.esperando_agentes(&chat.id) { motor.linhas_do_segundo_plano(&chat.id) } else { Vec::new() };
+    if !no_fundo.is_empty() {
+        sem_marcacao(&no_fundo::atividade_no_fundo(&no_fundo))
+    } else if calado {
+        crate::i18n::traduzir(rotulo_do_turno_calado(false, motor.esperando_agentes(&chat.id))).into_owned()
+    } else {
+        sem_marcacao(&atividade)
+    }
+}
+
 fn situacao_do_turno(motor: &Motor, chat: &str) -> Option<Situacao> {
     match motor.execucao(chat) {
         // Esperando você: os pedidos de permissão já aparecem logo abaixo.
@@ -5250,10 +5378,86 @@ fn situacao_do_turno(motor: &Motor, chat: &str) -> Option<Situacao> {
     (fila > 0).then_some(Situacao::Fila(fila))
 }
 
+/// O que a fileira dos controles da caixa diz da resposta que roda: o relógio, com o que o agente faz
+/// na dica. A revisão da memória (item 6.1) e a do outro agente, que rodam por baixo, são um anel no
+/// mesmo lugar. Fica na fileira, e não numa linha a mais embaixo, para a caixa ter sempre a mesma
+/// altura: a linha nascia e sumia a cada resposta, e a conversa inteira pulava 22 px.
+pub(super) struct TurnoNaFileira {
+    /// "00:42"; `None` é o anel do que roda por baixo.
+    pub relogio: Option<String>,
+    /// O que o agente faz agora. Vai por extenso só com lugar e com a conversa rolada para cima (o
+    /// fim dela, que diz o mesmo, não está à vista); o que roda por baixo, sempre que couber.
+    pub atividade: String,
+    dica: String,
+}
+
+pub(super) fn turno_na_fileira(motor: &Motor, chat: &Chat) -> Option<TurnoNaFileira> {
+    let por_baixo = if motor.revendo_memoria(&chat.id) {
+        Some(crate::tr!("Revendo a memória…"))
+    } else {
+        motor.revisando_o_par(&chat.id).map(|revisor| crate::tr!("{nome} revisando a resposta…", nome = revisor.nome()))
+    };
+    if let Some(texto) = por_baixo {
+        return Some(TurnoNaFileira { relogio: None, atividade: texto.to_string(), dica: texto.to_string() });
+    }
+    let Some(Situacao::Rodando { desde, dirigidas, .. }) = situacao_do_turno(motor, &chat.id) else {
+        return None;
+    };
+    let atividade = atividade_do_turno(motor, chat, dirigidas);
+    let entrou = match dirigidas {
+        0 => None,
+        1 => Some(crate::tr!("A sua mensagem entrou nesta resposta, sem parar nem recomeçar")),
+        _ => Some(crate::tr!("As suas mensagens entraram nesta resposta, sem parar nem recomeçar")),
+    };
+    // A memória da conversa só existe no Linux com systemd.
+    let memoria = motor.memoria_do_chat(&chat.id).map(super::onde_uso::dica_da_memoria);
+    let dica = [Some(atividade.clone()), entrou.map(|e| e.to_string()), memoria].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    Some(TurnoNaFileira { relogio: Some(relogio(crate::modelo::agora().saturating_sub(desde))), atividade, dica })
+}
+
+impl TurnoNaFileira {
+    /// `texto`: a largura que o que o agente faz pode ter (px a 100%); `None` sem lugar para ele.
+    pub(super) fn desenhar(self, painel_id: u64, texto: Option<f32>, cx: &App) -> AnyElement {
+        let TurnoNaFileira { relogio, atividade, dica } = self;
+        let rodando = relogio.is_some();
+        h_flex()
+            .id(("turno-na-fileira", painel_id as usize))
+            .flex_none()
+            .h(r(26.))
+            .px(esp::E4)
+            .gap(esp::E6)
+            .metadado()
+            .text_color(Cores::tenue())
+            .when(!rodando, |s| s.child(AnelGirando::new(12.).cor(Cores::tenue()).vivo(format!("memoria-{painel_id}"))))
+            .when_some(texto, |s, largura| {
+                // O vão até o relógio sai da largura do texto.
+                let largura = r(largura - 6.);
+                s.child(if rodando {
+                    // Passada mais lenta: a 12 quadros por segundo, o brilho anda em passos menores.
+                    // 2,4 s, o `brilho` do protótipo.
+                    ShimmerText::new(atividade)
+                        .id(("atividade", painel_id as usize))
+                        .duration(Duration::from_millis(2400))
+                        .highlight_color(Cores::forte())
+                        .font_family(cx.theme().font_family.clone())
+                        .metadado()
+                        .max_w(largura)
+                        .truncate()
+                        .into_any_element()
+                } else {
+                    div().max_w(largura).truncate().child(atividade).into_any_element()
+                })
+            })
+            .children(relogio)
+            .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
+            .into_any_element()
+    }
+}
+
 impl Janela {
-    /// A linha de estado viva da caixa (dentro da moldura, embaixo do campo): o que o turno em
-    /// andamento faz agora, à esquerda, e a tecla que o para, à direita. `None` quando o chat não
-    /// está num turno em andamento: a caixa mostra as teclas.
+    /// A linha de estado da caixa (dentro da moldura, embaixo do campo): só o que pede um clique ou
+    /// um aviso seu. A fila, os comandos no fundo, os subagentes, o agente calado há muito tempo e o
+    /// Esc que só armou. `None` sem nada disso: a caixa não cresce só porque uma resposta começou.
     pub(super) fn linha_de_estado(
         &self,
         motor: &Motor,
@@ -5262,168 +5466,62 @@ impl Janela {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<(Option<AnyElement>, Option<AnyElement>)> {
-        // As pílulas do chat (os comandos no fundo, os subagentes, os passos, as mudanças do turno)
-        // moram aqui, depois do que o turno faz; a linha existe com o turno vivo ou com alguma pílula.
         let pilulas = super::pilulas::pilulas_do_chat(motor, chat);
         let painel = self.paineis.iter().find(|p| p.id == painel_id);
-        let medida = painel.map(|p| p.medida).unwrap_or_default();
-        let (estreita, minima) = (!larga(medida.nivel), minima(medida.nivel));
+        let estreita = !larga(painel.map(|p| p.medida.nivel).unwrap_or_default());
+        let rodando = matches!(motor.execucao(&chat.id), Execucao::Rodando { .. });
+        // Parado, quem diz a fila é a faixa acima da caixa.
+        let fila = if rodando { motor.na_fila(&chat.id) } else { 0 };
+        let silencio = motor.silencio(&chat.id);
+        // O Esc só armou: parar agora derruba os agentes (item 6.2).
+        let armado = rodando && self.esc_armado.as_ref().is_some_and(|(c, q)| *c == chat.id && q.elapsed() < super::ESC_ARMADO);
+        let tem_pilulas = super::pilulas::linha_existe(&pilulas);
+        if !tem_pilulas && fila == 0 && silencio.is_none() && !armado {
+            return None;
+        }
         // Só pergunta se a linha é nova depois de saber que ela existe (quem não existe não conta como
         // vista, e a que aparece entra com fade).
-        let na_linha = |cx: &Context<Self>| {
-            let nova = painel.is_some_and(|p| p.ja_vistos.borrow_mut().novo("linha-de-estado"));
-            self.pilulas_da_linha(motor, chat, &pilulas, painel_id, nova, estreita, cx)
-        };
-        // A revisão da memória roda por baixo, depois do "Terminou": só uma linha discreta, sem o
-        // Esc (item 6.1). Uma mensagem sua a corta (ou espera, se ela já escreveu).
-        // A revisão pelo outro agente, igual: por baixo, só lendo, e a sua mensagem a corta.
-        let por_baixo = if motor.revendo_memoria(&chat.id) {
-            Some(crate::tr!("Revendo a memória…").to_string())
-        } else {
-            motor.revisando_o_par(&chat.id).map(|revisor| crate::tr!("{nome} revisando o turno…", nome = revisor.nome()).to_string())
-        };
-        if let Some(texto) = por_baixo {
-            let linha = h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(esp::E8)
-                .child(AnelGirando::new(12.).cor(Cores::tenue()).vivo(format!("memoria-{painel_id}")))
-                .child(div().min_w_0().truncate().font_family(cx.theme().font_family.clone()).metadado().child(texto))
-                .children(na_linha(cx));
-            return Some((Some(linha.into_any_element()), None));
-        }
-        let Some(situacao @ Situacao::Rodando { .. }) = situacao_do_turno(motor, &chat.id) else {
-            // Sem turno em andamento, a linha é só das pílulas (um comando que segue no fundo, o
-            // que o turno mudou). Parada, a caixa não tem mais a linha das teclas.
-            if !super::pilulas::linha_existe(false, &pilulas) {
-                return None;
-            }
-            let linha = h_flex().flex_1().min_w_0().gap(esp::E8).children(na_linha(cx));
-            return Some((Some(linha.into_any_element()), None));
-        };
-        // Com a conversa no fim, o que o turno faz já está à vista nela (a chamada em andamento, o
-        // "Pensando…"): a linha da caixa não repete, fica com o relógio, a contagem e a fila
-        // (dono, 13/11/2026: "por que aparece o rodando em cima e embaixo?"). Rolada para cima, a
-        // conversa não mostra mais o fim, e aí a linha diz.
-        let no_fim = painel.is_none_or(|p| p.seguindo);
-        let esc = move |rotulo: SharedString, window: &Window| {
+        let nova = painel.is_some_and(|p| p.ja_vistos.borrow_mut().novo("linha-de-estado"));
+        let esquerda = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(esp::E8)
+            // Muito tempo sem evento: um comando longo, ou o processo travou. Só avisa; o Esc continua
+            // sendo o jeito de parar.
+            .children(silencio.map(|calado| {
+                let minutos = calado.as_secs() / 60;
+                let dica: SharedString = crate::tr!(
+                    "Sem sinal do agente há {minutos} min. Comando longo pode demorar; se travou, aperte Esc e mande de novo.",
+                    minutos = minutos
+                );
+                div()
+                    .id(("sem-sinal", painel_id as usize))
+                    .flex_none()
+                    .metadado()
+                    .text_color(Cores::espera())
+                    .child(if estreita { crate::tr!("sem sinal {minutos} min", minutos = minutos) } else { crate::tr!("sem sinal há {minutos} min", minutos = minutos) })
+                    .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
+            }))
+            // A fila é um controle: o clique abre a lista do que espera, para tirar o que você não
+            // quer mais.
+            .when(fila > 0, |s| s.child(div().flex_none().child(self.pilula_da_fila(&chat.id, painel_id, fila, true, estreita, window, cx))))
+            // Por último: o que aparece depois (uma pílula nova) não move o que está à esquerda.
+            .children(self.pilulas_da_linha(&chat.id, &pilulas, painel_id, nova, estreita, cx));
+        let direita = armado.then(|| {
+            let rotulo = match motor.agentes_no_fundo(&chat.id).max(super::mapa_agentes::agentes_vivos(motor, chat)) {
+                0 => crate::tr!("Esc de novo para parar o Ultracode"),
+                1 => crate::tr!("Esc de novo para parar o agente"),
+                n => crate::tr!("Esc de novo para parar os {n} agentes", n = n),
+            };
             h_flex()
                 .flex_none()
                 .gap(esp::E6)
-                .children(super::componentes::teclas_soltas(&PararTurno, Some("Caixa"), window))
-                .when(!estreita, |s| s.child(rotulo))
+                .text_color(Cores::espera())
+                .children(teclas(&PararTurno, Some("Caixa"), window))
+                .child(rotulo)
                 .into_any_element()
-        };
-        // O que o chat faz vai na voz que conversa (a Inter 12); relógio, contagem e teclas, na mono
-        // da linha.
-        let fonte = cx.theme().font_family.clone();
-        let (esquerda, direita) = match situacao {
-            Situacao::Rodando { desde, fila, dirigidas } => {
-                let escrevendo = motor.parcial(&chat.id).is_some();
-                let atividade = texto_atividade(&chat.itens, escrevendo, dirigidas);
-                // O Claude Code resume a conversa; ou a resposta já veio e os agentes seguem
-                // trabalhando: o agente e o que ele faz (ou quantos são), como nas linhas do fim
-                // da conversa.
-                let calado = !escrevendo && atividade == *crate::tr!("Pensando…");
-                let no_fundo = if !escrevendo && motor.esperando_agentes(&chat.id) { motor.linhas_do_segundo_plano(&chat.id) } else { Vec::new() };
-                let atividade = if calado && motor.compactando(&chat.id) {
-                    crate::i18n::traduzir(rotulo_do_turno_calado(true, false)).into_owned()
-                } else if !no_fundo.is_empty() {
-                    sem_marcacao(&no_fundo::atividade_no_fundo(&no_fundo))
-                } else if calado {
-                    crate::i18n::traduzir(rotulo_do_turno_calado(false, motor.esperando_agentes(&chat.id))).into_owned()
-                } else {
-                    sem_marcacao(&atividade)
-                };
-                let agentes = super::mapa_agentes::agentes_vivos(motor, chat);
-                (
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(esp::E8)
-                        .child(AnelGirando::new(12.).cor(Cores::destaque_texto()).vivo(format!("estado-{painel_id}")))
-                        // Com o texto chegando, a conversa no fim não diz que o agente escreve
-                        // (o "Pensando" sai dela): a linha diz "Escrevendo…" (revisão de design
-                        // do chat, 11/12/2026).
-                        .when(!no_fim || escrevendo, |s| {
-                            s.child(
-                                // Passada mais lenta: a 12 quadros por segundo, o brilho anda em
-                                // passos menores.
-                                ShimmerText::new(atividade)
-                                    .id(("atividade", painel_id as usize))
-                                    // 2,4 s, o `brilho` do protótipo.
-                                    .duration(Duration::from_millis(2400))
-                                    .highlight_color(Cores::forte())
-                                    .font_family(fonte.clone())
-                                    .metadado()
-                                    .min_w_0()
-                                    .truncate(),
-                            )
-                        })
-                        .when(!minima || no_fim, |s| {
-                            // A dica do relógio diz a memória do chat (só no Linux com systemd).
-                            let memoria = motor.memoria_do_chat(&chat.id).map(super::onde_uso::dica_da_memoria);
-                            s.child(
-                                div()
-                                    .id(("relogio-do-turno", painel_id as usize))
-                                    .flex_none()
-                                    .etiqueta()
-                                    .text_color(Cores::apagado())
-                                    .child(relogio(crate::modelo::agora().saturating_sub(desde)))
-                                    .when_some(memoria, |s, dica| s.dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))),
-                            )
-                        })
-                        // Muito tempo sem evento: um comando longo, ou o processo travou. Só avisa;
-                        // o Esc continua sendo o jeito de parar.
-                        .children(motor.silencio(&chat.id).map(|calado| {
-                            let minutos = calado.as_secs() / 60;
-                            let dica: SharedString = crate::tr!(
-                                "O agente não manda nada há {minutos} min. Se ele roda um comando longo, é normal; se travou, Esc para parar e mande de novo.",
-                                minutos = minutos
-                            );
-                            div()
-                                .id(("sem-sinal", painel_id as usize))
-                                .flex_none()
-                                .etiqueta()
-                                .text_color(Cores::espera())
-                                .child(if estreita { crate::tr!("calado {minutos} min", minutos = minutos) } else { crate::tr!("sem sinal há {minutos} min", minutos = minutos) })
-                                .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-                        }))
-                        // A mensagem que você mandou entrou neste turno, sem reiniciá-lo.
-                        .when(dirigidas > 0, |s| s.child(selo_dirigido(painel_id, dirigidas, estreita)))
-                        // A fila é um controle: o clique abre a lista do que espera, para tirar o
-                        // que você não quer mais.
-                        .when(fila > 0, |s| {
-                            s.child(div().flex_none().child(self.pilula_da_fila(&chat.id, painel_id, fila, true, estreita, window, cx)))
-                        })
-                        // Por último: o que aparece depois (uma pílula nova) não move o que está à
-                        // esquerda; o que cede é o texto do turno, com reticências.
-                        .children(na_linha(cx))
-                        .into_any_element(),
-                    Some(match self.esc_armado.as_ref().filter(|(c, q)| *c == chat.id && q.elapsed() < std::time::Duration::from_secs(3)) {
-                        // O Esc só armou: parar agora derruba os agentes (item 6.2).
-                        Some(_) => {
-                            let n = motor.agentes_no_fundo(&chat.id).max(agentes);
-                            let rotulo = match n {
-                                0 => crate::tr!("Esc de novo para parar o Ultracode"),
-                                1 => crate::tr!("Esc de novo para parar o agente"),
-                                n => crate::tr!("Esc de novo para parar os {n} agentes", n = n),
-                            };
-                            h_flex()
-                                .flex_none()
-                                .gap(esp::E6)
-                                .text_color(Cores::espera())
-                                .children(teclas(&PararTurno, Some("Caixa"), window))
-                                .child(rotulo)
-                                .into_any_element()
-                        }
-                        None => esc(crate::tr!("para parar"), window),
-                    }),
-                )
-            }
-            _ => return None,
-        };
-        Some((Some(esquerda), direita))
+        });
+        Some((Some(esquerda.into_any_element()), direita))
     }
 
     /// Faixa do turno, acima da caixa e sempre à vista: o que o chat faz agora (ou por que parou)
@@ -5443,14 +5541,14 @@ impl Janela {
             Some(s) => s,
             // Por último, e só com o chat quieto: a conversa grande que esfriou. O que o último
             // turno mudou ("N arquivos mudados", que morava aqui desde 12/11) é agora a pílula das
-            // mudanças, uma pílula na linha de estado da caixa (`pilulas.rs`), que não empurra a conversa.
+            // mudanças, na fileira dos controles da caixa (`pilulas.rs`), que não empurra a conversa.
             None => situacao_do_chat(motor, chat)
                 // Logo depois de um Esc: o Continuar (não entra no sino; item 6.2).
                 .or_else(|| motor.parou_por_voce(&chat.id).then_some(Situacao::VocePorou))
                 .or_else(|| chat.fria(crate::modelo::agora()).map(|tokens| Situacao::Fria { tokens }))?,
         };
-        // O turno em andamento mora na linha de estado da caixa, dentro da moldura
-        // (`linha_de_estado`): acima da caixa só fica o que pede um botão seu.
+        // O turno em andamento mora na fileira dos controles da caixa (`turno_na_fileira`): acima da
+        // caixa só fica o que pede um botão seu.
         if matches!(situacao, Situacao::Rodando { .. }) {
             return None;
         }
@@ -5465,7 +5563,7 @@ impl Janela {
         // com o enviar.
         let caixa_estreita = medida.faixa == FaixaCaixa::Estreita;
         let margem = composer::margem_da_caixa(caixa_estreita).to_pixels(window.rem_size());
-        let (recuo, fim) = (margem + composer::recuo_do_texto(caixa_estreita, window), margem + composer::borda_ao_conteudo(caixa_estreita, window));
+        let (recuo, fim) = (margem + composer::recuo_do_texto(window), margem + composer::borda_ao_conteudo(window));
         // A fila é da conversa, não do turno: depois de um reinício (ou de uma parada, ou de uma
         // falha) o chat não está mais rodando e ela continua esperando, à vista.
         let fila_fora = match situacao {
@@ -5489,7 +5587,7 @@ impl Janela {
         );
         let texto = |t: String| div().min_w_0().truncate().text_size(r(13.)).line_height(r(18.)).child(t);
         let (esquerda, direita): (AnyElement, Option<AnyElement>) = match situacao {
-            // Na linha de estado da caixa (o `return` de cima).
+            // Na fileira dos controles da caixa (o `return` de cima).
             Situacao::Rodando { .. } => return None,
             // No formato da lista e do sino ("Parada · Vitral fechou"), com o motivo inteiro na
             // dica: o cru do motor saía cortado em todo painel parado (relatório de design,
@@ -5507,14 +5605,14 @@ impl Janela {
                     }))
                     .child({
                         let curto = motivo_curto(&motivo);
-                        let dica = crate::tr!("Parada: {motivo}", motivo = motivo);
+                        let dica = crate::tr!("Interrompida: {motivo}", motivo = motivo);
                         div()
                             .id(("faixa-parada", painel_id as usize))
                             .min_w_0()
                             .truncate()
                             .text_size(r(13.))
                             .line_height(r(18.))
-                            .child(crate::tr!("Parada · {motivo}", motivo = curto))
+                            .child(crate::tr!("Interrompida · {motivo}", motivo = curto))
                             .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
                     })
                     .into_any_element(),
@@ -5526,7 +5624,7 @@ impl Janela {
                 ),
             ),
             // O que falhou, em poucas palavras (balão e cartão de erro, 16/11/2026): "Limite de uso
-            // do Codex · volta 12:30" diz mais que "O último turno falhou". Só o limite e o login
+            // do Codex · volta 12:30" diz mais que "A última resposta falhou". Só o limite e o login
             // ganham saída própria, porque o motor sabe essas duas causas com certeza; no resto, a
             // primeira linha do erro, com o texto inteiro na dica (rodada de uso, item 3.2).
             Situacao::Falhou => {
@@ -5574,7 +5672,7 @@ impl Janela {
                         let (id_outra, nome) = outra.map(|c| (c.id, c.nome)).unwrap_or_default();
                         let (motor_e, id) = (self.motor.clone(), chat.id.clone());
                         botao("faixa-outra-conta", Lucide::Shuffle, crate::tr!("Continuar na {conta}", conta = nome))
-                            .tooltip(crate::tr!("A conta deste chat passa a ser a {conta}; volta-se pelo seletor de modelo.", conta = nome))
+                            .tooltip(crate::tr!("Esta conversa passa a usar a {conta}. Para voltar, use o seletor de modelo.", conta = nome))
                             .on_click(move |_, _, cx| {
                                 if let Some(m) = &motor_e {
                                     m.update(cx, |m, cx| m.continuar_em_outra_conta(&id, &id_outra, cx));
@@ -5616,7 +5714,7 @@ impl Janela {
                             .gap(esp::E4)
                             .child(
                                 botao_fantasma("faixa-agendar-volta", Some(Lucide::Clock.into()), super::quando_curto(quando), TamanhoBotao::Barra, window, cx)
-                                    .tooltip(crate::tr!("Continuar este turno sozinho quando o limite voltar, {quando}", quando = super::quando(quando)))
+                                    .tooltip(crate::tr!("Continuar sozinho quando o limite voltar, {quando}", quando = super::quando(quando)))
                                     .on_click(move |_, _, cx| {
                                         if let Some(m) = &motor_e {
                                             m.update(cx, |m, cx| m.agendar_retomada(&id, quando, cx));
@@ -5688,15 +5786,11 @@ impl Janela {
                     .min_w_0()
                     .gap(r(8.))
                     .child(icone_de(Lucide::Clock, 14.).text_color(Cores::tenue()))
-                    .child(texto(crate::tr!(
-                        "Relê {tokens} · parada há {tempo}",
-                        tokens = composer::tokens(tokens),
-                        tempo = super::tempo_relativo(chat.atualizado_em)
-                    ).to_string()))
+                    .child(texto(crate::tr!("Sem uso há {tempo} · vai reler {tokens}", tempo = super::tempo_relativo(chat.atualizado_em), tokens = composer::tokens(tokens)).to_string()))
                     .into_any_element(),
                 Some(
-                    botao_fantasma("faixa-compactar", Some(Lucide::Minimize.into()), crate::tr!("Compactar"), TamanhoBotao::Barra, window, cx)
-                        .tooltip(crate::tr!("A conversa ficou parada além da hora em que o contexto fica guardado com desconto: a próxima mensagem relê tudo por inteiro. Compactar resume agora, sem mexer no que está escrito na caixa, e os próximos turnos releem só o resumo. Para compactar com foco, escreva “/compact” e a instrução na caixa."))
+                    botao_fantasma("faixa-compactar", Some(Lucide::FoldVertical.into()), crate::tr!("Compactar"), TamanhoBotao::Barra, window, cx)
+                        .tooltip(crate::tr!("Sem uso há um tempo, a próxima mensagem relê a conversa inteira e gasta mais do plano. Compactar resume agora e não mexe no que está na caixa. Para dizer o que manter, escreva “/compact” e a instrução."))
                         .on_click(cx.listener(move |this, _, _, cx| this.compactar_conversa(painel_id, cx)))
                         .into_any_element(),
                 ),
@@ -5793,7 +5887,7 @@ impl Janela {
 
     /// Ctrl+End: o painel ativo volta ao fim da conversa.
     pub(super) fn ir_ao_fim_ativo(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.paineis.get(self.ativo).map(|p| p.id) {
+        if let Some(id) = self.paineis.get(self.ativo).filter(|_| !self.tela_na_frente()).map(|p| p.id) {
             self.ir_para_o_fim(id, cx);
         }
     }
@@ -5843,9 +5937,11 @@ impl Janela {
         let vistos = self.paineis.iter().find(|p| p.chat.as_deref() == Some(chat.id.as_str())).map(|p| &p.ja_vistos);
         let entra = move |id: &str, cartao: AnyElement| -> AnyElement {
             let nova = vistos.is_some_and(|v| v.borrow_mut().novo(format!("pedido:{id}")));
-            // Em coluna e podendo encolher: um pedido só encolhe até o mínimo dele, e quem rola é o
-            // miolo dele (as perguntas), com o cabeçalho e os botões à vista.
-            movimento::entrada_subindo(SharedString::from(format!("entra-pedido-{id}")), nova, De::Baixo, div().flex().flex_col().min_h_0().child(cartao)).into_any_element()
+            // Em coluna. Um pedido só encolhe até o mínimo dele, e quem rola é o miolo dele (as
+            // perguntas), com o cabeçalho e os botões à vista. Vários ficam do tamanho deles, e a
+            // lista rola: encolhendo, o aberto perdia justo a caixa do comando que se aprova.
+            let lugar = div().flex().flex_col().map(|s| if quantos > 1 { s.flex_none() } else { s.min_h_0() }).child(cartao);
+            movimento::entrada_subindo(SharedString::from(format!("entra-pedido-{id}")), nova, De::Baixo, lugar).into_any_element()
         };
         // Os pedidos encolhem quando falta altura, para a caixa e as mensagens não saírem da tela.
         // Um pedido só não rola por fora: a área de fora rolando com a do cartão dentro dela era
@@ -5900,7 +5996,6 @@ impl Janela {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let explicando = self.explicacao.as_ref().filter(|e| e.pedido == id).map(|e| e.campo.clone());
         let responder = |permitir: bool| {
             let id = id.to_string();
             cx.listener(move |this: &mut Janela, _: &ClickEvent, _, cx| {
@@ -5932,14 +6027,6 @@ impl Janela {
                 }
             }
         };
-        let explicar = {
-            let id = id.to_string();
-            cx.listener(move |this, _: &ClickEvent, window, cx| this.abrir_explicacao(id.clone(), window, cx))
-        };
-        let cancelar_explicacao = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.explicacao = None;
-            cx.notify();
-        });
         let abrir = {
             let id = id.to_string();
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -5957,71 +6044,26 @@ impl Janela {
             nivel,
             manual,
             motivo_do_hook,
-            explicando,
         };
         let respostas = RespostasDoPedido {
             negar: Rc::new(responder(false)),
             permitir: Rc::new(permitir),
             sempre: Rc::new(sempre),
             uma_vez: Rc::new(uma_vez),
-            explicar: Rc::new(explicar),
-            cancelar_explicacao: Rc::new(cancelar_explicacao),
-            enviar_explicacao: Rc::new(cx.listener(|this, _: &ClickEvent, _, cx| this.negar_explicando(cx))),
             abrir: Rc::new(abrir),
         };
         cartao_de_pedido(pedido, respostas, window, cx)
     }
 
-    /// Abre, embaixo do pedido, o campo para negar dizendo o que fazer em vez disso.
-    fn abrir_explicacao(&mut self, pedido: String, window: &mut Window, cx: &mut Context<Self>) {
-        let campo = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!("O que ele deve fazer em vez disso?"))
-        });
-        let enter = cx.subscribe_in(&campo, window, |this, _, evento: &InputEvent, _, cx| {
-            if matches!(evento, InputEvent::PressEnter { .. }) {
-                this.negar_explicando(cx);
-            }
-        });
-        let foco = campo.read(cx).focus_handle(cx);
-        window.focus(&foco, cx);
-        self.explicacao = Some(Explicacao {
-            pedido,
-            campo,
-            _enter: enter,
-        });
-        cx.notify();
-    }
-
-    /// Nega o pedido do campo aberto, mandando ao Claude o que o usuário escreveu.
-    fn negar_explicando(&mut self, cx: &mut Context<Self>) {
-        let Some(explicacao) = self.explicacao.take() else {
-            return;
-        };
-        let texto = explicacao.campo.read(cx).value().trim().to_string();
-        // A mesma frase do Enter na caixa com o pedido aberto (`Motor::responder_pedido_escrevendo`).
-        let mensagem = (!texto.is_empty()).then(|| crate::motor::recusa_explicada("", &texto));
-        if let Some(m) = &self.motor {
-            m.update(cx, |m, cx| m.responder_permissao(&explicacao.pedido, false, mensagem, cx));
+    /// Leva à caixa da conversa, para responder escrevendo a um pedido dela: no painel que a mostra
+    /// ou, com ela fora de vista (o pedido aberto na aba de um subagente), abrindo-a no ativo. Só o
+    /// Enter envia: a caixa pode ter um rascunho de antes do pedido.
+    pub(super) fn responder_na_caixa(&mut self, chat: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.paineis.iter().find(|p| p.chat.as_deref() == Some(chat)).map(|p| p.id) {
+            Some(painel) => self.ativar_painel(painel, cx),
+            None => self.selecionar(Some(chat.to_string()), window, cx),
         }
-        cx.notify();
-    }
-
-    /// Devolve o plano com o comentário do campo; ele refaz o plano.
-    fn pedir_mudancas_no_plano(&mut self, id: &str, cx: &mut Context<Self>) {
-        // O campo some junto com o pedido (ver Janela::render).
-        let texto = self
-            .feedback_plano
-            .get(id)
-            .map(|c| c.read(cx).value().to_string())
-            .unwrap_or_default();
-        let mensagem = if texto.trim().is_empty() {
-            "O usuário pediu para revisar o plano.".to_string()
-        } else {
-            format!("O usuário pediu mudanças no plano: {texto}")
-        };
-        if let Some(m) = &self.motor {
-            m.update(cx, |m, cx| m.responder_permissao(id, false, Some(mensagem), cx));
-        }
+        self.focar_composer(window, cx);
     }
 
     /// No modo Planejar, o Claude apresenta o plano pedindo para sair do modo: aprovar deixa ele
@@ -6040,12 +6082,13 @@ impl Janela {
         cx: &Context<Self>,
     ) -> AnyElement {
         let plano = entrada["plan"].as_str().unwrap_or("(plano vazio)").to_string();
+        // O título do plano no cabeçalho, e o corpo sem ele: "Plano para aprovar" em cima e "# Plano:
+        // …" logo embaixo eram dois títulos do mesmo cartão.
+        let (titulo, corpo) = titulo_e_corpo_do_plano(&plano);
         let depois = motor.modo_ao_aprovar_plano(chat);
         let (icone_modo, cor_modo) = icone_do_modo(&depois);
-        let nome_modo = nome_do_modo(&depois);
-        let campo = self.feedback_plano.get(id).cloned();
-        let com_texto = campo.as_ref().is_some_and(|c| !c.read(cx).value().trim().is_empty());
-        let texto = markdown(SharedString::from(format!("plano-txt-{id}")), plano.clone(), cx);
+        let nome_modo = SharedString::from(crate::i18n::traduzir(nome_do_modo(&depois)));
+        let texto = markdown(SharedString::from(format!("plano-txt-{id}")), corpo.to_string(), cx);
         let (estreita, minima) = (!larga(nivel), minima(nivel));
         let aprovar = {
             let id = id.to_string();
@@ -6070,12 +6113,8 @@ impl Janela {
         };
         let (aprovar_editando, aprovar_perguntando) = (aprovar_em("acceptEdits"), aprovar_em("manual"));
         let mudar = {
-            let id = id.to_string();
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.pedir_mudancas_no_plano(&id, cx))
-        };
-        let enter = {
-            let id = id.to_string();
-            cx.listener(move |this, _: &Enter, _, cx| this.pedir_mudancas_no_plano(&id, cx))
+            let chat = chat.id.clone();
+            cx.listener(move |this, _: &ClickEvent, window, cx| this.responder_na_caixa(&chat, window, cx))
         };
         let abrir = {
             let id = id.to_string();
@@ -6084,24 +6123,33 @@ impl Janela {
                 cx.notify();
             })
         };
-        let ids = ["cab-plano", "rolagem-plano", "aprovar-plano", "mais-plano", "mudar-plano", "copiar-plano"]
+        let ids = ["cab-plano", "titulo-plano", "rolagem-plano", "aprovar-plano", "mais-plano", "mudar-plano", "copiar-plano"]
             .map(|nome| SharedString::from(format!("{nome}-{id}")));
-        let [id_cab, id_rolagem, id_aprovar, id_mais, id_mudar, id_copiar] = ids;
-        // O cabeçalho de azulejo, sem a faixa tingida: o âmbar vai no ícone.
+        let [id_cab, id_titulo, id_rolagem, id_aprovar, id_mais, id_mudar, id_copiar] = ids;
+        // O cabeçalho de azulejo, com a mesma folga dos outros pedidos.
         // Tudo no cartão a 12 cheios, como os pedidos de permissão: o miolo da moldura não tem
         // borda para descontar (era dentro_da_borda, 11; folha dimensional, 23/11/2026).
+        let titulo = titulo.map_or_else(|| crate::tr!("Plano para aprovar"), SharedString::from);
+        // Aberto, até duas linhas; o que ainda for cortado vai na dica: o corpo não repete o título.
+        let inteiro = titulo.clone();
+        let titulo = div()
+            .id(id_titulo)
+            .titulo_cartao()
+            .text_color(Cores::forte())
+            .map(|s| if corpo_aberto { s.line_clamp(2).text_ellipsis() } else { s.truncate() })
+            .child(titulo)
+            .when(inteiro.chars().count() > 40, |s| s.dica_no_ponteiro(move |window, cx| Tooltip::new(inteiro.clone()).build(window, cx)));
         let cabecalho = h_flex()
             .id(id_cab)
             .flex_none()
-            .h(r(44.))
-            .px(esp::E12)
+            .p(esp::E12)
             .gap(esp::E8)
-            .child(azulejo(Lucide::Map, Cores::ambar()))
+            .child(azulejo(Lucide::Map, Cores::texto()))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().titulo_cartao().text_color(Cores::forte()).truncate().child(crate::tr!("Plano para aprovar")))
+                    .child(titulo)
                     .child(
                         h_flex()
                             .gap(r(4.))
@@ -6128,12 +6176,15 @@ impl Janela {
         let rotulo_aprovar = if estreita { crate::tr!("Aprovar") } else { crate::tr!("Aprovar e executar") };
         let aprovar = botao_primario(id_aprovar, Some(Lucide::Check.into()), rotulo_aprovar, TamanhoBotao::Controle, window, cx)
             .on_click(aprovar);
+        // Os cantos de dentro do par quase retos: as duas metades são um botão só.
+        let aprovar = aprovar.rounded_r(raio::de(8.));
         let menu = Button::new(id_mais)
             .primary()
             .icon(Icon::new(Lucide::ChevronDown).size(r(14.)))
             .h(r(32.))
             .w(r(28.))
             .rounded(raio::de(32.))
+            .rounded_l(raio::de(8.))
             .tooltip(crate::tr!("Aprovar em outro modo"))
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 let (editando, perguntando) = (aprovar_editando.clone(), aprovar_perguntando.clone());
@@ -6148,24 +6199,17 @@ impl Janela {
                         .on_click(move |e, window, cx| perguntando(e, window, cx)),
                 )
             });
-        let mudar = botao_fantasma(
-            id_mudar,
-            None,
-            if com_texto { crate::tr!("Enviar mudanças") } else { crate::tr!("Pedir mudanças") },
-            TamanhoBotao::Controle,
-            window,
-            cx,
-        )
-        .on_click(mudar);
+        let mudar =
+            botao_fantasma(id_mudar, None, crate::tr!("Pedir mudanças"), TamanhoBotao::Controle, window, cx).on_click(mudar);
         let par = h_flex().gap(px(1.)).child(aprovar.when(minima, |b| b.flex_1())).child(menu);
         let rodape = if minima {
             v_flex().gap(r(8.)).child(par.w_full()).child(mudar.w_full()).into_any_element()
         } else {
-            h_flex().gap(r(8.)).child(mudar).child(div().flex_1()).child(par).into_any_element()
+            h_flex().gap(r(8.)).justify_end().child(mudar).child(par).into_any_element()
         };
         let cartao = cartao
             .max_h(r(520.))
-            // Quando falta altura, é o texto que encolhe e rola; cabeçalho, campo e botões ficam.
+            // Quando falta altura, é o texto que encolhe e rola; o cabeçalho e os botões ficam.
             .min_h(MINIMO_PLANO)
             .child(cabecalho.child(copiar_plano))
             .child(
@@ -6174,30 +6218,48 @@ impl Janela {
                     .flex_1()
                     .min_h_0()
                     .px(esp::E12)
-                    .py(esp::E12)
                     .corpo()
                     .text_color(Cores::texto())
                     .child(texto)
                     .overflow_y_scrollbar()
                     .id(id_rolagem),
             )
-            .when_some(campo, |s, campo| {
-                s.child(
-                    div().flex_none().px(esp::E12).child(
-                        div()
-                            .h(r(32.))
-                            .px(esp::E4)
-                            .flex()
-                            .items_center()
-                            .rounded(raio::CONTROLE)
-                            .bg(Cores::recuo())
-                            .on_action(enter)
-                            .child(Input::new(&campo).appearance(false).w_full()),
-                    ),
-                )
-            })
             .child(div().flex_none().px(esp::E12).pt(esp::E12).pb(esp::E12).child(rodape));
         moldura_dupla(EstadoDaMoldura::Esperando).min_h_0().child(cartao.flex_1().min_h_0()).into_any_element()
+    }
+}
+
+/// O primeiro título de um plano em Markdown (sem o "#", a marcação e o "Plano:" da frente) e o
+/// resto dele. Só vale o título que abre o plano; sem ele, `None` e o texto inteiro. O que não cabe
+/// em duas linhas do cartão também fica no texto, inteiro.
+fn titulo_e_corpo_do_plano(plano: &str) -> (Option<String>, &str) {
+    let inicio = plano.trim_start();
+    let (primeira, resto) = inicio.split_once('\n').unwrap_or((inicio, ""));
+    let sem_cerquilha = primeira.trim_start_matches('#');
+    if sem_cerquilha.len() == primeira.len() || !sem_cerquilha.starts_with(' ') || resto.trim().is_empty() {
+        return (None, plano);
+    }
+    let titulo = sem_marcacao(sem_cerquilha.trim());
+    let titulo = ["Plano:", "Plan:"].iter().find_map(|p| titulo.strip_prefix(p)).map_or(titulo.as_str(), str::trim_start);
+    if titulo.is_empty() || titulo.chars().count() > 120 { (None, plano) } else { (Some(titulo.to_string()), resto.trim_start_matches('\n')) }
+}
+
+#[cfg(test)]
+mod testes_do_plano {
+    use super::titulo_e_corpo_do_plano;
+
+    /// O título que abre o plano sobe para o cabeçalho do cartão; o que não cabe nele fica no texto.
+    #[test]
+    fn o_titulo_do_plano_vai_para_o_cabecalho() {
+        let (titulo, corpo) = titulo_e_corpo_do_plano("# Plano: trocar o `cache`\n\n1. ler\n2. trocar");
+        assert_eq!((titulo.as_deref(), corpo), (Some("trocar o cache"), "1. ler\n2. trocar"));
+        // Sem título, ou só com ele, o texto inteiro.
+        assert_eq!(titulo_e_corpo_do_plano("1. ler\n2. trocar"), (None, "1. ler\n2. trocar"));
+        assert_eq!(titulo_e_corpo_do_plano("# Só o título"), (None, "# Só o título"));
+        assert_eq!(titulo_e_corpo_do_plano("#semespaco\nresto"), (None, "#semespaco\nresto"));
+        // Um título de mais de duas linhas seria cortado, e o fim dele não estaria em lugar nenhum.
+        let longo = format!("# {}\n\n1. ler", "palavra ".repeat(20));
+        assert_eq!(titulo_e_corpo_do_plano(&longo), (None, longo.as_str()));
     }
 }
 
@@ -6209,7 +6271,7 @@ const COLUNA_DE_LEITURA: Rems = r(760. + 2. * 18.);
 const COLUNA_DA_CAIXA: Rems = r(768. + 2. * 8.);
 /// Altura que as mensagens guardam mesmo em janela baixa (120 px).
 pub(super) const MINIMO_MENSAGENS: Rems = rems(7.5);
-/// Até aqui o plano encolhe: título, umas linhas do texto, o campo e os botões (200 px).
+/// Até aqui o plano encolhe: o título, umas linhas do texto e os botões (200 px).
 const MINIMO_PLANO: Rems = rems(12.5);
 
 /// A coluna da caixa e do que mora junto dela (pedidos de permissão, plano, fila, a faixa dos
@@ -6275,14 +6337,14 @@ fn pilula_do_fim(
         .when(com_rotulo, |s| s.child(div().rotulo().child(crate::tr!("Novas mensagens"))))
         .dica_no_ponteiro(|window, cx| Tooltip::new(crate::tr!("Ir para o fim")).action(&IrAoFim, None).build(window, cx))
         .on_click(cx.listener(move |this, _, _, cx| this.ir_para_o_fim(painel_id, cx)));
+    // No canto direito da coluna do texto, onde a linha costuma já ter acabado: no meio, ela tapava
+    // sempre duas ou três palavras da última linha à vista (28/12/2026).
     div()
         .absolute()
         .left_0()
         .right_0()
         .bottom(esp::E12)
-        .flex()
-        .justify_center()
-        .child(movimento::entrada(("entra-pilula-fim", painel_id as usize), nova, De::Baixo, pilula))
+        .child(coluna_de_leitura(div()).flex().justify_end().child(movimento::entrada(("entra-pilula-fim", painel_id as usize), nova, De::Baixo, pilula)))
 }
 
 /// O marco da conversa: o último item que fecha o que veio antes dele (mensagem, entrega ou
@@ -6365,19 +6427,19 @@ fn texto_atividade(itens: &[Item], escrevendo: bool, dirigidas: usize) -> String
             None => crate::tr!("Criando um ajudante…").to_string(),
         },
         "ver_diff" => match detalhe {
-            Some(d) => crate::tr!("Olhando as mudanças do {chat}…", chat = d).to_string(),
+            Some(d) => crate::tr!("Olhando as mudanças: {chat}…", chat = d).to_string(),
             None => crate::tr!("Olhando as mudanças…").to_string(),
         },
         "pedir_ajuste" => match detalhe {
-            Some(d) => crate::tr!("Pedindo ajuste ao {chat}…", chat = d).to_string(),
+            Some(d) => crate::tr!("Pedindo ajuste: {chat}…", chat = d).to_string(),
             None => crate::tr!("Pedindo um ajuste…").to_string(),
         },
         "aprovar_tarefa" => match detalhe {
-            Some(d) => crate::tr!("Juntando o {chat}…", chat = d).to_string(),
-            None => crate::tr!("Juntando um chat…").to_string(),
+            Some(d) => crate::tr!("Juntando: {chat}…", chat = d).to_string(),
+            None => crate::tr!("Juntando uma conversa…").to_string(),
         },
         "cancelar_tarefa" => match detalhe {
-            Some(d) => crate::tr!("Cancelando o {chat}…", chat = d).to_string(),
+            Some(d) => crate::tr!("Cancelando: {chat}…", chat = d).to_string(),
             None => crate::tr!("Cancelando um pedido…").to_string(),
         },
         "perguntar_coordenador" => crate::tr!("Perguntando a quem pediu…").to_string(),
@@ -6481,8 +6543,6 @@ pub(super) struct Pedido {
     /// Um hook `PreToolUse` do usuário mandou perguntar, com este motivo (vazio se ele não deu):
     /// o cartão mostra a linha do hook e não oferece a caixa "Não perguntar de novo".
     pub motivo_do_hook: Option<String>,
-    /// O campo de "negar e explicar" aberto.
-    pub explicando: Option<Entity<InputState>>,
 }
 
 type AoClicar = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -6494,13 +6554,7 @@ pub(super) struct RespostasDoPedido {
     pub permitir: AoClicar,
     pub sempre: AoClicar,
     pub uma_vez: Rc<dyn Fn(&mut App)>,
-    pub explicar: AoClicar,
-    pub cancelar_explicacao: AoClicar,
-    pub enviar_explicacao: AoClicar,
     pub abrir: AoClicar,
-}
-
-impl RespostasDoPedido {
 }
 
 /// O que a caixa "Não perguntar de novo" passaria a permitir (o objeto e a dica); `None` sem
@@ -6524,8 +6578,8 @@ fn regra_do_cartao(ferramenta: &str, entrada: &serde_json::Value, pasta: &Path, 
 /// O maior motivo de hook que o cartão mostra inteiro.
 const MAX_MOTIVO_DO_HOOK: usize = 600;
 
-/// A linha do cartão que diz por que um pedido apareceu: um hook do usuário mandou perguntar, com
-/// o motivo que ele deu, numa linha só e sem a marcação.
+/// A linha do cartão que diz por que um pedido apareceu: o motivo que o hook do usuário deu, numa
+/// linha só e sem a marcação. Que foi um hook, a dica diz.
 fn linha_do_hook(motivo: &str) -> String {
     let motivo = sem_marcacao(&motivo.split_whitespace().collect::<Vec<_>>().join(" "));
     if motivo.is_empty() {
@@ -6533,7 +6587,7 @@ fn linha_do_hook(motivo: &str) -> String {
     }
     let cortado: String = motivo.chars().take(MAX_MOTIVO_DO_HOOK).collect();
     let reticencias = if cortado.len() < motivo.len() { "…" } else { "" };
-    crate::tr!("Um hook pediu a sua confirmação: {motivo}", motivo = format!("{cortado}{reticencias}")).to_string()
+    format!("{cortado}{reticencias}")
 }
 
 /// O comando tem um trecho que apaga, força ou roda algo difícil de desfazer.
@@ -6544,9 +6598,9 @@ fn pedido_perigoso(ferramenta: &str, entrada: &serde_json::Value) -> bool {
 /// O cartão de um pedido de permissão (base AI Tool Approval), em moldura dupla: por fora, a
 /// moldura de raio 20 (a que espera você; vermelha no perigoso; preta no recolhido); dentro, com 4
 /// de folga, o cartão opaco de raio 16. No cartão: o azulejo com o ícone da ferramenta, o título
-/// afirmativo, a etiqueta da ferramenta em mono, o comando cavado com "$", o motivo embaixo e o
-/// rodapé com a caixa "Não perguntar de novo", "Negar" fantasma e "Permitir" claro. O perigoso não
-/// tem a caixa e o botão é "Segure para permitir".
+/// afirmativo, o servidor do MCP em mono, o comando cavado com "$", o motivo embaixo e o rodapé com
+/// "Negar", "Sempre" e "Permitir". O perigoso não tem o "Sempre" e o botão é "Segure para permitir".
+/// Negar explicando é escrever na caixa, que diz isso no texto de fundo (`composer::pede_na_caixa`).
 pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window, cx: &App) -> AnyElement {
     let id = p.id.as_str();
     let id_texto = |nome: &str| SharedString::from(format!("{nome}-{id}"));
@@ -6561,6 +6615,26 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
     let regra = regra_do_cartao(&p.ferramenta, entrada, &p.pasta, p.manual, p.motivo_do_hook.is_some());
     let (rotulo_negar, rotulo_permitir) = super::componentes::rotulos_do_pedido(&p.ferramenta);
     let minima = minima(p.nivel);
+    // Recolhido, o comando no lugar do título: "Rodar um comando" ao lado do Permitir não dizia o
+    // que se ia permitir.
+    let titulo = match comando_do_recolhido(&p.ferramenta, entrada).filter(|_| !p.aberto) {
+        Some(comando) => {
+            let inteiro = SharedString::from(comando.clone());
+            div()
+                .id(id_texto("comando"))
+                .min_w_0()
+                .truncate()
+                .font_family(FONTE_MONO)
+                .text_size(r(12.))
+                .line_height(r(20.))
+                .text_color(Cores::forte())
+                // Todas as linhas numa só: a segunda pode ser a que importa.
+                .child(comando.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ↵ "))
+                .dica_no_ponteiro(move |window, cx| Tooltip::new(inteiro.clone()).build(window, cx))
+                .into_any_element()
+        }
+        None => div().min_w_0().truncate().titulo_cartao().text_color(Cores::forte()).child(titulo).into_any_element(),
+    };
     let cabecalho = h_flex()
         .id(id_texto("cab"))
         .w_full()
@@ -6574,12 +6648,12 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
                 .flex_1()
                 .min_w_0()
                 .gap(esp::E8)
-                .child(div().min_w_0().truncate().titulo_cartao().text_color(Cores::forte()).child(titulo))
-                .child(div().flex_none().etiqueta().text_color(Cores::apagado()).child(etiqueta_da_ferramenta(&p.ferramenta))),
+                .child(titulo)
+                .children(servidor_do_pedido(&p.ferramenta).map(|s| div().flex_none().etiqueta().text_color(Cores::apagado()).child(s))),
         )
         // Em qualquer largura: sem o aviso, um arquivo de fora da pasta parecia dela.
         .when(fora, |s| s.child(Etiqueta::new(crate::tr!("fora da pasta")).tom(Cores::ambar())))
-        .when_some(p.posicao, |s, (k, n)| {
+        .when_some(p.posicao.filter(|_| p.aberto), |s, (k, n)| {
             s.child(div().flex_none().etiqueta().text_color(Cores::tenue()).child(crate::tr!("{k} de {n}", k = k, n = n)))
         });
     let uma_vez = r_.uma_vez.clone();
@@ -6603,7 +6677,7 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
         let permitir = if perigoso {
             segurar(id_texto("segurar"), TamanhoBotao::Barra).into_any_element()
         } else {
-            botao_claro(id_texto("permitir"), None, rotulo_permitir.clone(), TamanhoBotao::Barra, window, cx)
+            botao_primario(id_texto("permitir"), None, rotulo_permitir.clone(), TamanhoBotao::Barra, window, cx)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     uma_vez(cx)
@@ -6626,76 +6700,29 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
         let f = f.clone();
         move |e: &ClickEvent, window: &mut Window, cx: &mut App| f(e, window, cx)
     };
-    let rodape = match p.explicando {
-        Some(campo) => h_flex()
-            .gap(esp::E8)
-            .child(div().flex_1().min_w_0().child(Input::new(&campo)))
-            .child(
-                botao_fantasma(id_texto("cancelar-explicacao"), None, crate::tr!("Cancelar"), TamanhoBotao::Controle, window, cx)
-                    .on_click(botao(&r_.cancelar_explicacao)),
-            )
-            .child(
-                botao_primario(id_texto("negar-explicando"), None, crate::tr!("Negar e enviar"), TamanhoBotao::Controle, window, cx)
-                    .on_click(botao(&r_.enviar_explicacao)),
-            )
-            .into_any_element(),
-        None => {
-            let explicar = botao_icone(
-                id_texto("explicar"),
-                Lucide::MessageSquareQuote,
-                crate::tr!("Negar e explicar…\nNega e diz ao agente o que fazer em vez disso"),
-                TamanhoBotao::Controle,
-                window,
-                cx,
-            )
-            .on_click(botao(&r_.explicar));
-            let negar =
-                botao_fantasma(id_texto("negar"), None, rotulo_negar.clone(), TamanhoBotao::Controle, window, cx).on_click(botao(&r_.negar));
-            // O "Sempre" no lugar da caixa "Não perguntar de novo": um clique só, com o que passa a
-            // valer escrito no botão (dono, 27/11/2026: "melhora o design e usabilidade ... o de
-            // permitir também").
-            // No painel estreito, só "Sempre": com o objeto, o botão passava da borda do cartão.
-            let curto = matches!(p.nivel, LarguraPainel::Minimo | LarguraPainel::Estreito);
-            let sempre = regra.map(|(objeto, dica)| {
-                let rotulo = if curto { crate::tr!("Sempre") } else { crate::tr!("Sempre: {objeto}", objeto = objeto) };
-                let dica = if curto { format!("{}\n{dica}", crate::tr!("Sempre: {objeto}", objeto = objeto)) } else { dica.to_string() };
-                botao_fantasma(id_texto("sempre"), None, rotulo, TamanhoBotao::Controle, window, cx)
-                    .tooltip(dica)
-                    .on_click(botao(&r_.sempre))
-            });
-            let principal = if perigoso {
-                segurar(id_texto("segurar"), TamanhoBotao::Controle).map(|b| if minima { b.largo() } else { b }).into_any_element()
-            } else {
-                botao_claro(id_texto("permitir"), None, rotulo_permitir.clone(), TamanhoBotao::Controle, window, cx)
-                    .when(minima, |b| b.w_full())
-                    .on_click(botao(&r_.permitir))
-                    .into_any_element()
-            };
-            // Escrever na caixa e dar Enter nega explicando (`Motor::responder_pedido_escrevendo`).
-            let dica = div()
-                .min_w_0()
-                .truncate()
-                .metadado()
-                .text_color(Cores::tenue())
-                .child(crate::tr!("Ou escreva na caixa para negar explicando"));
-            if minima {
-                // Na largura mínima, o Permitir ocupa a largura, e o resto vai em cima.
-                v_flex()
-                    .gap(esp::E8)
-                    .child(h_flex().gap(esp::E8).child(explicar).child(negar).children(sempre))
-                    .child(principal)
-                    .into_any_element()
-            } else {
-                h_flex()
-                    .gap(esp::E8)
-                    .child(div().flex_1().min_w_0().child(dica))
-                    .child(explicar)
-                    .child(negar)
-                    .children(sempre)
-                    .child(principal)
-                    .into_any_element()
-            }
-        }
+    let negar = botao_fantasma(id_texto("negar"), None, rotulo_negar, TamanhoBotao::Controle, window, cx).on_click(botao(&r_.negar));
+    // O "Sempre" no lugar da caixa "Não perguntar de novo": um clique só, com o que passa a valer
+    // escrito no botão (dono, 27/11/2026: "melhora o design e usabilidade ... o de permitir também").
+    // No painel estreito, só "Sempre": com o objeto, o botão passava da borda do cartão.
+    let curto = matches!(p.nivel, LarguraPainel::Minimo | LarguraPainel::Estreito);
+    let sempre = regra.map(|(objeto, dica)| {
+        let rotulo = if curto { crate::tr!("Sempre") } else { crate::tr!("Sempre: {objeto}", objeto = objeto) };
+        let dica = if curto { format!("{}\n{dica}", crate::tr!("Sempre: {objeto}", objeto = objeto)) } else { dica.to_string() };
+        botao_fantasma(id_texto("sempre"), None, rotulo, TamanhoBotao::Controle, window, cx).tooltip(dica).on_click(botao(&r_.sempre))
+    });
+    let principal = if perigoso {
+        segurar(id_texto("segurar"), TamanhoBotao::Controle).map(|b| if minima { b.largo() } else { b }).into_any_element()
+    } else {
+        botao_primario(id_texto("permitir"), None, rotulo_permitir, TamanhoBotao::Controle, window, cx)
+            .when(minima, |b| b.w_full())
+            .on_click(botao(&r_.permitir))
+            .into_any_element()
+    };
+    let rodape = if minima {
+        // Na largura mínima, o Permitir ocupa a largura, e o resto vai em cima.
+        v_flex().gap(esp::E8).child(h_flex().gap(esp::E8).child(negar).children(sempre)).child(principal)
+    } else {
+        h_flex().gap(esp::E8).justify_end().child(negar).children(sempre).child(principal)
     };
     // Quando falta altura, quem encolhe e rola é a caixa do código: os botões ficam sempre à vista
     // (na janela baixa, o Permitir ia parar embaixo da caixa de mensagem).
@@ -6732,6 +6759,8 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
                 .when_some(p.motivo_do_hook.as_deref().map(linha_do_hook), |s, linha| {
                     s.child(
                         h_flex()
+                            .id(id_texto("hook"))
+                            .dica_no_ponteiro(|window, cx| Tooltip::new(crate::tr!("Um hook pediu a sua confirmação.")).build(window, cx))
                             .items_start()
                             .gap(esp::E6)
                             .child(div().flex_none().pt(esp::E2).child(icone_de(Lucide::ShieldAlert, 14.).text_color(Cores::ambar())))
@@ -6757,20 +6786,22 @@ pub(super) fn cartao_de_pedido(p: Pedido, r_: RespostasDoPedido, window: &Window
         .into_any_element()
 }
 
-/// A etiqueta da ferramenta no cabeçalho do pedido, em mono: "bash", "edit", "write", "web" ou o
-/// servidor do MCP.
-fn etiqueta_da_ferramenta(ferramenta: &str) -> String {
-    if let Some((servidor, _)) = ferramenta.strip_prefix("mcp__").and_then(|n| n.split_once("__")) {
-        return servidor.to_string();
-    }
-    match nome_curto(ferramenta) {
-        "Bash" => "bash".into(),
-        "Edit" | "MultiEdit" => "edit".into(),
-        "Write" => "write".into(),
-        "NotebookEdit" => "notebook".into(),
-        "WebFetch" | "WebSearch" => "web".into(),
-        outro => outro.to_lowercase(),
-    }
+/// O servidor do MCP, em mono ao lado do título do pedido. As outras ferramentas não levam etiqueta:
+/// "Rodar um comando bash" e "Editar views.py edit" diziam a mesma coisa duas vezes.
+fn servidor_do_pedido(ferramenta: &str) -> Option<String> {
+    let (servidor, _) = ferramenta.strip_prefix("mcp__")?.split_once("__")?;
+    Some(servidor.to_string())
+}
+
+/// O que o pedido recolhido mostra no lugar do título, quando o título não diz o alvo: o comando, ou
+/// o que se pesquisa.
+fn comando_do_recolhido(ferramenta: &str, entrada: &serde_json::Value) -> Option<String> {
+    let chave = match ferramenta {
+        "Bash" => "command",
+        "WebSearch" => "query",
+        _ => return None,
+    };
+    entrada[chave].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// Título afirmativo do pedido de permissão ("Rodar um comando", "Editar views.py") e o motivo,
@@ -6820,13 +6851,13 @@ fn rotulo_da_regra(regra: &str, manual: bool) -> (String, String) {
     let desfazer = crate::tr!("Para desfazer, use o menu do modo, embaixo da caixa de mensagem.");
     if regra == "edicoes" {
         let modo = if manual {
-            crate::tr!(" Nos próximos turnos, a conversa fica em Aceitar edições.")
+            crate::tr!(" Daqui em diante, a conversa fica em Aceitar edições.")
         } else {
             SharedString::default()
         };
         return (
             crate::tr!("edições nesta conversa").to_string(),
-            crate::tr!("As edições de arquivos passam sem perguntar nesta conversa, já neste turno.{modo} {desfazer}", modo = modo, desfazer = desfazer).to_string(),
+            crate::tr!("As edições de arquivos passam sem perguntar nesta conversa, já nesta resposta.{modo} {desfazer}", modo = modo, desfazer = desfazer).to_string(),
         );
     }
     if regra.starts_with("bash:") {
@@ -6921,11 +6952,12 @@ fn corpo_permissao(id: &str, ferramenta: &str, entrada: &serde_json::Value) -> A
     }
 }
 
-/// A caixa de código do pedido: preta, raio de controle, mono 12/18 e rolagem a partir de 220.
+/// A caixa de código do pedido: preta, raio de controle, mono 12/18, do tamanho do que mostra e com
+/// rolagem a partir de 220. Quando falta altura ela encolhe, mas nunca menos que uma linha.
 fn caixa_de_codigo(id: &str) -> Stateful<Div> {
     v_flex()
         .id(SharedString::from(format!("permissao-corpo-{id}")))
-        .min_h(r(52.))
+        .min_h(r(34.))
         .max_h(r(220.))
         .overflow_y_scroll()
         .px(esp::E12)
@@ -7001,6 +7033,24 @@ mod testes {
         assert_eq!(super::pe_da_lista(false), Some(crate::tema::esp::NO_TURNO));
     }
 
+    /// Com vários pedidos, o recolhido diz o que se permite: o comando, e não "Rodar um comando".
+    #[test]
+    fn o_pedido_recolhido_mostra_o_comando() {
+        let mostra = |ferramenta: &str, entrada: serde_json::Value| super::comando_do_recolhido(ferramenta, &entrada);
+        assert_eq!(mostra("Bash", json!({ "command": "  npm run build\nnpm test" })).as_deref(), Some("npm run build\nnpm test"));
+        assert_eq!(mostra("WebSearch", json!({ "query": "gpui flex" })).as_deref(), Some("gpui flex"));
+        // Sem comando, ou com o alvo já no título ("Editar views.py"), fica o título.
+        assert_eq!(mostra("Bash", json!({ "command": " " })), None);
+        assert_eq!(mostra("Edit", json!({ "file_path": "/loja/views.py" })), None);
+    }
+
+    #[test]
+    fn so_a_nota_que_e_um_paragrafo_fica_recolhida() {
+        assert!(!super::nota_longa("Resposta interrompida"));
+        assert!(!super::nota_longa("Passou para a conta Trabalho, que tem mais uso livre agora"));
+        assert!(super::nota_longa(&"uma frase de um aviso antigo ".repeat(8)));
+    }
+
     #[test]
     fn mensagens_acrescentadas_em_cima_preservam_o_ponto_de_leitura() {
         let antes = gpui_kit::px(-120.);
@@ -7014,7 +7064,7 @@ mod testes {
         Bloco, ClasseAvisoChat, comando_de_barra, detalhe_da_chamada, entrada_da_chamada, entrada_do_bloco, entrada_do_cabecalho, espaco_antes,
         com_quebras_duras, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, trechos_da_resposta, Trecho, marco_da_conversa, nome_e_id, previa, erros::partes_do_erro,
         resumo_das_chamadas, sem_marcacao,
-        separadores_de_data, etiqueta_da_ferramenta, regra_do_pedido, texto_atividade, tipo_aviso,
+        separadores_de_data, regra_do_pedido, servidor_do_pedido, texto_atividade, tipo_aviso,
         MAX_MOTIVO_DO_HOOK, linha_do_hook, regra_do_cartao,
         titulo_do_pedido, trechos_perigosos, verbo_da_ferramenta, fica_fora_do_recolhido,
     };
@@ -7137,10 +7187,14 @@ mod testes {
         // A última, sem resposta: só com o turno rodando.
         assert_eq!(quem_responde(&itens, 2, Agente::Claude, false), None);
         assert_eq!(quem_responde(&itens, 2, Agente::Claude, true), Some(Agente::Claude));
-        // Numa dupla, a marca da vez logo depois já diz; antes dela, vale a vez de antes.
+        // Numa dupla, vale a marca da vez logo depois; sem ela, a de antes.
         let dupla = vec![Item::Vez { agente: Agente::Codex, em: 0 }, usuario("faz"), assistente("ok"), usuario("e?"), Item::Vez { agente: Agente::Claude, em: 0 }, assistente("sim")];
         assert_eq!(quem_responde(&dupla, 1, Agente::Claude, false), Some(Agente::Codex));
-        assert_eq!(quem_responde(&dupla, 3, Agente::Claude, false), None);
+        assert_eq!(quem_responde(&dupla, 3, Agente::Codex, false), Some(Agente::Claude));
+        // A vez marcada, mas sem nada dela ainda e com o turno parado.
+        let sem_resposta = vec![usuario("faz"), Item::Vez { agente: Agente::Codex, em: 0 }];
+        assert_eq!(quem_responde(&sem_resposta, 0, Agente::Claude, false), None);
+        assert_eq!(quem_responde(&sem_resposta, 0, Agente::Claude, true), Some(Agente::Codex));
     }
 
     #[test]
@@ -7278,13 +7332,11 @@ mod testes {
     }
 
     #[test]
-    fn etiqueta_da_ferramenta_no_cabecalho_do_pedido() {
-        assert_eq!(etiqueta_da_ferramenta("Bash"), "bash");
-        assert_eq!(etiqueta_da_ferramenta("MultiEdit"), "edit");
-        assert_eq!(etiqueta_da_ferramenta("Write"), "write");
-        assert_eq!(etiqueta_da_ferramenta("WebSearch"), "web");
-        assert_eq!(etiqueta_da_ferramenta("mcp__github__create_issue"), "github");
-        assert_eq!(etiqueta_da_ferramenta("Agente"), "agente");
+    fn so_o_mcp_leva_etiqueta_no_cabecalho_do_pedido() {
+        assert_eq!(servidor_do_pedido("mcp__github__create_issue").as_deref(), Some("github"));
+        for sozinha in ["Bash", "MultiEdit", "Write", "WebSearch", "Agente"] {
+            assert_eq!(servidor_do_pedido(sozinha), None, "{sozinha}");
+        }
     }
 
     /// O comando perigoso nunca vira regra (nem com a caixa marcada); o comum vira "este comando".
@@ -7317,7 +7369,7 @@ mod testes {
     fn o_cartao_diz_o_motivo_que_o_hook_deu() {
         assert_eq!(
             linha_do_hook("Deploy do `central-worker` no expediente do galpão.\n  Confirme com o **dono**. "),
-            "Um hook pediu a sua confirmação: Deploy do central-worker no expediente do galpão. Confirme com o dono."
+            "Deploy do central-worker no expediente do galpão. Confirme com o dono."
         );
         // O hook que não disse por quê.
         assert_eq!(linha_do_hook(""), "Um hook pediu a sua confirmação.");
@@ -7325,7 +7377,7 @@ mod testes {
         // Um motivo enorme não toma o cartão.
         let enorme = linha_do_hook(&"palavra ".repeat(500));
         assert!(enorme.ends_with('…'), "{enorme}");
-        assert_eq!(enorme.chars().count(), "Um hook pediu a sua confirmação: ".chars().count() + MAX_MOTIVO_DO_HOOK + 1);
+        assert_eq!(enorme.chars().count(), MAX_MOTIVO_DO_HOOK + 1);
     }
 
     #[test]
@@ -7359,7 +7411,7 @@ mod testes {
         let criar = ferramenta("mcp__vitral__criar_tarefa", "criar_tarefa · Validar entrada", None, false);
         assert_eq!(texto_atividade(&[criar], false, 0), "Criando o ajudante “Validar entrada”…");
         let diff = ferramenta("mcp__vitral__ver_diff", "ver_diff · chat 3", None, false);
-        assert_eq!(texto_atividade(&[diff], false, 0), "Olhando as mudanças do chat 3…");
+        assert_eq!(texto_atividade(&[diff], false, 0), "Olhando as mudanças: chat 3…");
         let outro = ferramenta("mcp__github__create_issue", "mcp__github__create_issue", None, false);
         assert_eq!(texto_atividade(&[outro], false, 0), "Usando create_issue…");
         let sem_detalhe = ferramenta("Edit", "Edit", None, false);
@@ -7991,11 +8043,13 @@ mod testes {
         let lendo = ferramenta("Read", "Read · motor.rs", None, false);
         let turno = |n: usize| TurnoRecolhivel { mensagem: 0, resposta: n, ao_vivo: true };
         let itens = [usuario("oi"), leu.clone(), pensou.clone()];
-        assert_eq!(resumo_ao_vivo(&itens, turno(3)), "Pensou · 1 chamada");
+        assert_eq!(resumo_ao_vivo(&itens, turno(3), false), "Pensou · 1 chamada");
         let itens = [usuario("oi"), pensou, leu];
-        assert_eq!(resumo_ao_vivo(&itens, turno(3)), "Leu motor.rs · 1 chamada");
+        assert_eq!(resumo_ao_vivo(&itens, turno(3), false), "Leu motor.rs · 1 chamada");
         let itens = [usuario("oi"), lendo];
-        assert_eq!(resumo_ao_vivo(&itens, turno(2)), "Lendo motor.rs · 1 chamada");
+        assert_eq!(resumo_ao_vivo(&itens, turno(2), false), "Lendo motor.rs · 1 chamada");
+        // Com o pedido de permissão aberto, a chamada ainda não rodou.
+        assert_eq!(resumo_ao_vivo(&itens, turno(2), true), "Esperando a sua aprovação · 1 chamada");
     }
 
     /// Rodada do Paseo, item 4: a tabela para colar em planilha.

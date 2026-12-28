@@ -787,8 +787,6 @@ impl RenderOnce for LinhaDeOpcao {
                 (None, RealceDoTitulo::Secundario) => Cores::tenue(),
                 (None, _) => Cores::texto(),
             })
-            .when_some(self.simbolo, |d, (icone, _)| d.child(Icon::new(icone).with_size(tam(window, 14.))))
-            .when_some(self.marca, |d, marca| d.child(marca.glifo(14.)))
             .map(|d| {
                 if self.arco_iris {
                     d.child(texto_arco_iris(&self.titulo))
@@ -797,12 +795,21 @@ impl RenderOnce for LinhaDeOpcao {
                 }
             })
             .when_some(self.info, |d, info| d.dica_no_ponteiro(move |window, cx| Tooltip::new(info.clone()).build(window, cx)));
+        // O ícone (ou o glifo da IA) numa coluna dele, na altura do título: a descrição fica embaixo
+        // do nome, e não embaixo do ícone.
+        let simbolo = match (self.simbolo, self.marca) {
+            (Some((icone, cor)), _) => Some(div().text_color(cor).child(Icon::new(icone).with_size(tam(window, 14.))).into_any_element()),
+            (None, Some(marca)) => Some(marca.glifo(14.).into_any_element()),
+            (None, None) => None,
+        }
+        .map(|s| div().flex_none().h(r(16.)).flex().items_center().child(s));
         let mut controle_embaixo = None;
         let (direita, alternar) = match self.controle {
             Controle::Interruptor { ligado, ao_mudar } => {
                 let f = ao_mudar.clone();
                 let switch = Switch::new(SharedString::from(format!("{}-interruptor", self.id)))
                     .checked(ligado)
+                    .color(Cores::ligado())
                     .disabled(desabilitada)
                     .on_click(move |novo, window, cx| f(*novo, window, cx));
                 (Some(switch.into_any_element()), Some((ligado, ao_mudar)))
@@ -818,6 +825,7 @@ impl RenderOnce for LinhaDeOpcao {
         // 2,45:1 e não se lia. Ele vai em `apagado` cheio (relatório de design, 16/11/2026).
         let apagar = |d: Div| d.when(desabilitada, |d| d.opacity(crate::tema::opacidade::DESABILITADO));
         let titulo = apagar(div().min_w_0().child(titulo));
+        let com_descricao = descricao.is_some() || aviso.is_some();
         div()
             .id(self.id)
             .flex()
@@ -825,20 +833,29 @@ impl RenderOnce for LinhaDeOpcao {
             .justify_center()
             .gap(esp::E6)
             .min_h(r(36.))
-            .py(esp::E4)
+            // Com duas linhas de texto, 4 em cima e embaixo as encostavam no fio.
+            .py(if com_descricao { esp::E8 } else { esp::E4 })
             .pl(dentro_da_borda(12.))
             .pr(linear::ITEM_LADO)
             .child(
                 div()
                     .flex()
+                    // Um controle largo num lugar estreito desce para a linha de baixo, em vez de
+                    // espremer o nome até sobrar uma letra por linha.
+                    .flex_wrap()
                     .items_center()
                     .gap(esp::E8)
+                    .when_some(simbolo, |d, s| {
+                        // O vão do ícone ao nome é 6: o resto do vão da linha é do controle. Com
+                        // descrição, o ícone fica na linha do nome; sem ela, no meio, como o nome.
+                        d.child(apagar(div().flex_none().when(com_descricao, |d| d.self_start()).mr(-esp::E2).child(s)))
+                    })
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(r(120.))
                             .child(titulo)
                             .when_some(descricao, |d, t| {
                                 d.child(
@@ -851,7 +868,7 @@ impl RenderOnce for LinhaDeOpcao {
                             })
                             .when_some(aviso, |d, t| d.child(div().text_size(r(11.5)).text_color(Cores::ambar()).child(t))),
                     )
-                    .children(direita.map(|e| apagar(div().flex_none().child(e)))),
+                    .children(direita.map(|e| apagar(div().flex_none().max_w_full().ml_auto().child(e)))),
             )
             .children(self.campo.map(|e| apagar(div().child(e))))
             .children(controle_embaixo.map(apagar))
@@ -891,7 +908,8 @@ impl RenderOnce for GrupoDeOpcoes {
             }
         }
         // Protótipo Linear (25/11/2026): o rótulo em 11/600 no tênue, a 5 do cartão no fundo da
-        // caixa, de canto 14, sem fio.
+        // caixa, de canto 14, sem fio. Ele começa na coluna dos títulos das linhas (eram três
+        // margens na mesma página: a do nome dela, a do rótulo e a das linhas).
         div()
             .flex()
             .flex_col()
@@ -899,7 +917,7 @@ impl RenderOnce for GrupoDeOpcoes {
             .when_some(self.titulo, |d, t| {
                 d.child(
                     div()
-                        .px(esp::E6)
+                        .px(dentro_da_borda(12.))
                         .pt(esp::E2)
                         .text_size(r(11.))
                         .line_height(r(14.))
@@ -922,7 +940,7 @@ pub struct ItemDeEscolha {
     pub desabilitado: Option<SharedString>,
     /// Outras palavras que a busca encontra.
     pub termos: Option<SharedString>,
-    /// O atalho que faz o mesmo, em teclas, à direita (a linha de ação "Novo chat").
+    /// O atalho que faz o mesmo, em teclas, à direita (a linha de ação "Nova conversa").
     pub teclas: Option<Vec<SharedString>>,
     /// A linha abre outras no lugar ("Outras versões" do seletor de modelo): a seta logo depois do
     /// título, para a direita fechada e para baixo aberta.
@@ -971,12 +989,13 @@ pub struct ListaDeEscolha {
     /// Onde o realce do teclado começa ao abrir, quando não é no escolhido (no "+" do painel, a
     /// linha de criar: o Enter cria, e o visto fica no chat à vista).
     cursor: Option<SharedString>,
-    /// Num diálogo (a paleta, as mensagens, a pasta do chat novo): a lista vai no fundo da lista,
-    /// mais alta que num popover.
+    /// Num diálogo (a paleta, as mensagens, a pasta da conversa nova): a busca é o topo dele, e a
+    /// lista é mais alta que num popover.
     em_dialogo: bool,
     /// Sem o campo de busca (o seletor de modelo do protótipo: a lista é curta).
     sem_busca: bool,
-    /// Cada item numa linha só, o título e a descrição lado a lado (o seletor de modelo).
+    /// Cada item numa linha só, o título e a descrição lado a lado (o seletor de modelo e os
+    /// diálogos de lista).
     uma_linha: bool,
 }
 
@@ -1017,11 +1036,12 @@ impl ListaDeEscolha {
         self.uma_linha = sim;
     }
 
-    /// A lista de um diálogo: no fundo da lista (o metal, o véu e o buraco, como as colunas do
-    /// quadro de ideias) e com mais altura (dono, 18/11/2026: "melhora todos esses menus que estão
-    /// no estilo antigo").
+    /// A lista de um diálogo inteiro (`dialogos::dialogo_de_lista`): a busca é o topo dele, e a
+    /// lista tem mais altura que num popover. Cada item vai numa linha: na mesma lista, os
+    /// arquivos da raiz tinham uma e os de uma pasta duas, e a altura mudava de item para item.
     pub fn em_dialogo(&mut self) {
         self.em_dialogo = true;
+        self.uma_linha = true;
     }
 
     /// O realce do teclado começa nesta chave ao abrir (sem ela, no escolhido).
@@ -1090,7 +1110,7 @@ fn posicao(grupos: &[GrupoDeEscolha], chave: &str) -> Option<IndexPath> {
 /// o escolhido vai na ficha de metal, que sangra pela margem de 8 da linha do `Command` até a
 /// borda dela (em cima do véu, só `forte` e `texto`). Com `uma_linha`, o jeito do seletor de
 /// modelo do protótipo: 28 de altura, símbolo 16, o título e a descrição lado a lado, e a seta de
-/// abrir na coluna da direita.
+/// abrir na coluna da direita (com a `ficha`, o título em seminegrito, como nele).
 fn linha_de_escolha(item: &ItemDeEscolha, escolhido: bool, ficha: bool, uma_linha: bool, window: &Window) -> Div {
     if uma_linha {
         return linha_unica(item, escolhido, ficha, window);
@@ -1188,11 +1208,11 @@ fn linha_unica(item: &ItemDeEscolha, escolhido: bool, ficha: bool, window: &Wind
         .child(
             div()
                 .flex_none()
-                .max_w(relative(0.7))
+                .max_w(relative(if item.descricao.is_some() { 0.7 } else { 0.9 }))
                 .truncate()
                 .text_size(r(13.))
                 .line_height(r(18.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(if ficha { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .text_color(if escolhido { Cores::forte() } else { Cores::texto() })
                 .child(item.titulo.clone()),
         )
@@ -1212,6 +1232,7 @@ fn linha_unica(item: &ItemDeEscolha, escolhido: bool, ficha: bool, window: &Wind
                 .items_center()
                 .gap(esp::E4)
                 .children(item.selos.iter().cloned())
+                .children(item.teclas.clone().map(super::desenho_teclas))
                 .when(escolhido, |d| {
                     d.child(
                         div()
@@ -1235,8 +1256,8 @@ impl Render for ListaDeEscolha {
         // embaixo): com zoom alto, o popover de modelo passava da borda e cortava o rodapé
         // (relatório de design, 17/11/2026).
         let teto = if self.em_dialogo {
-            // Com o cabeçalho, o rodapé das teclas e as margens do diálogo em volta, sem passar da janela.
-            (window.viewport_size().height - r(330.).to_pixels(window.rem_size())).min(r(560.).to_pixels(window.rem_size())).max(px(200.))
+            // Com a busca em cima e as margens do diálogo em volta, sem passar da janela.
+            (window.viewport_size().height - r(260.).to_pixels(window.rem_size())).min(r(460.).to_pixels(window.rem_size())).max(px(200.))
         } else {
             (window.viewport_size().height - px(360.)).min(r(440.).to_pixels(window.rem_size())).max(px(160.))
         };
@@ -1251,8 +1272,7 @@ impl Render for ListaDeEscolha {
             .bordered(false)
             .max_h(teto)
             .empty(|estado, _, cx| {
-                EstadoVazio::new(Lucide::Search, tr!("Nada encontrado"))
-                    .texto(tr!("Nada encontrado para “{termo}”", termo = estado.query(cx)))
+                EstadoVazio::new(Lucide::Search, tr!("Nada encontrado para “{termo}”", termo = estado.query(cx)))
             });
         for (g, grupo) in grupos.iter().enumerate() {
             let mut grupo_cmd = CommandGroup::new();
@@ -1316,15 +1336,7 @@ impl Render for ListaDeEscolha {
             return div().w_full().child(comando);
         }
         // O Command do kit pinta o fundo do popover por cima de tudo: no diálogo, ele fica
-        // transparente, e o que aparece é o fundo da lista.
-        comando = comando.bg(gpui_kit::transparent_black());
-        let raio = crate::tema::raio::cartao();
-        div()
-            .relative()
-            .w_full()
-            .rounded(raio)
-            // Chapado (Linear, 25/11/2026): o quase preto dos flutuantes, sem o metal.
-            .bg(Cores::flutuante())
-            .child(div().relative().w_full().px(esp::E8).py(esp::E6).child(comando))
+        // transparente, e o que aparece é o fundo do diálogo.
+        div().w_full().child(comando.no_dialogo(true).bg(gpui_kit::transparent_black()))
     }
 }

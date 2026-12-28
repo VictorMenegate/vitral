@@ -747,18 +747,22 @@ impl CommandState {
             })
     }
 
-    fn heading_row(&self, heading: SharedString, window: &mut Window, cx: &mut App) -> gpui::Div {
-        // Vitral: rótulo de grupo de 24, 12/600 como o rótulo de seção, com o símbolo do grupo.
+    fn heading_row(&self, heading: SharedString, first: bool, window: &mut Window, cx: &mut App) -> gpui::Div {
+        // Vitral: rótulo de grupo de 24, 12/600 como o rótulo de seção, com o símbolo do grupo. Do
+        // segundo em diante, 8 a mais em cima: com o mesmo vão dos dois lados, ele lia como mais
+        // uma linha do grupo de cima.
         let rem = window.rem_size();
+        let above = if first { 0. } else { 8. };
         let prefix = self.model.entries.iter().find_map(|entry| match entry {
             CommandEntry::Group(group) if group.heading() == Some(&heading) => group.heading_prefix.clone(),
             _ => None,
         });
-        // Vitral: 12 no tênue, como o rótulo de seção do app, sem caixa alta. A altura não muda (o
-        // `measure_rows` mede com esta função).
+        // Vitral: 12 no tênue, como o rótulo de seção do app, sem caixa alta. O `measure_rows` mede
+        // com esta função.
         div()
             .w_full()
-            .h(rem * (24. / 15.))
+            .h(rem * ((24. + above) / 15.))
+            .pt(rem * (above / 15.))
             .flex()
             .items_center()
             .gap(rem * (6. / 15.))
@@ -779,7 +783,7 @@ impl CommandState {
                 .child(div().h(px(1.)).w_full().bg(cx.theme().border))
                 .into_any_element(),
             Some(CommandRow::Heading(heading)) => {
-                self.heading_row(heading.clone(), window, cx).into_any_element()
+                self.heading_row(heading.clone(), row_ix == 0, window, cx).into_any_element()
             }
             Some(CommandRow::Item(matched_ix)) => self.render_item(*matched_ix, window, cx),
         }
@@ -963,12 +967,20 @@ impl Render for CommandState {
                 this.child(header(self, window, cx))
             })
             .when(self.model.searchable, |this| {
+                // Vitral: no diálogo, a busca é o topo dele: 48 de altura, 15 de letra e 16 de margem.
+                let no_dialogo = self.options.no_dialogo;
+                let rem = window.rem_size();
                 this.child(
                     div()
                         .flex_none()
-                        .px_3()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
+                        .map(|this| {
+                            if no_dialogo {
+                                this.h(rem * (48. / 15.)).px(rem * (16. / 15.)).flex().items_center()
+                            } else {
+                                this.px_3()
+                            }
+                        })
+                        // Vitral: sem a linha embaixo da busca (menus e diálogos em preto, sem fio).
                         .child(
                             Input::new(&self.query_input)
                                 .prefix(
@@ -976,11 +988,16 @@ impl Render for CommandState {
                                         .text_color(cx.theme().muted_foreground),
                                 )
                                 .appearance(false)
-                                .p_0(),
+                                .p_0()
+                                .when(no_dialogo, |this| this.text_size(rem * (15. / 15.))),
                         ),
                 )
             })
+            // Vitral: a margem da lista num diálogo fica fora do que ela mede.
             .child(
+                v_flex()
+                    .when(self.options.no_dialogo, |this| this.p(window.rem_size() * (4. / 15.)))
+                    .child(
                 v_flex()
                     .id("command-list-container")
                     .role(Role::ListBox)
@@ -1065,6 +1082,7 @@ impl Render for CommandState {
                         )
                         .child(Scrollbar::vertical(&self.scroll_handle))
                     }),
+                    ),
             )
             .when_some(self.options.footer.as_ref(), |this, footer| {
                 this.child(footer(self, window, cx))

@@ -19,7 +19,7 @@ use gpui_kit::*;
 use super::{
     Janela,
     componentes::{
-        EstadoDaMoldura, LarguraPainel, TamanhoBotao, azulejo, botao_claro, botao_fantasma, miolo_da_moldura, moldura_dupla,
+        EstadoDaMoldura, LarguraPainel, TamanhoBotao, azulejo, botao_icone, botao_primario, miolo_da_moldura, moldura_dupla,
     },
     mensagens::{icone_de, minima},
 };
@@ -157,9 +157,16 @@ pub(super) struct EstadoDaPergunta {
 }
 
 /// Até aqui o cartão encolhe quando falta altura (240 px): o cabeçalho, a pergunta com o começo
-/// das opções (o resto rola) e os botões. Sem isto, num painel baixo, as perguntas sumiam e
-/// sobravam só os botões.
+/// das opções (o resto rola) e o Enviar. Sem isto, num painel baixo, as perguntas sumiam e
+/// sobrava só o rodapé. A de um clique não tem rodapé e pode ter só duas opções curtas (140 px).
 const MINIMO_DA_PERGUNTA: Rems = r(240.);
+const MINIMO_DE_UM_CLIQUE: Rems = r(140.);
+
+/// A pergunta que pode ser o título do cartão: umas três linhas num painel médio, num parágrafo só.
+fn cabe_no_titulo(pergunta: &str) -> bool {
+    let pergunta = pergunta.trim();
+    pergunta.chars().count() <= 160 && !pergunta.contains('\n')
+}
 
 /// O selo à esquerda de uma opção: o número dela (que também responde, escrito na caixa), em
 /// azul quando escolhida; na que aceita várias, o certo no lugar do número quando marcada. A
@@ -175,7 +182,7 @@ fn selo_da_opcao(numero: Option<usize>, marcado: bool, varias: bool) -> Div {
         .rounded(raio::de(20.))
         .text_size(r(11.5))
         .font_weight(FontWeight::SEMIBOLD);
-    let base = if marcado { base.bg(Cores::destaque()).text_color(Cores::sobre_cor()) } else { base.bg(Cores::recuo()).text_color(Cores::tenue()) };
+    let base = if marcado { base.bg(Cores::ligado()).text_color(Cores::forte()) } else { base.bg(Cores::recuo()).text_color(Cores::tenue()) };
     match numero {
         _ if marcado && varias => base.child(icone_de(Lucide::Check, 12.)),
         Some(n) => base.child(n.to_string()),
@@ -234,9 +241,12 @@ impl Janela {
 
     /// A pergunta com opções que o agente faz (AskUserQuestion), no desenho dos pedidos (a
     /// moldura dupla): cada pergunta com as opções clicáveis (uma, ou várias com `multiSelect`),
-    /// a descrição de cada uma embaixo do rótulo, a "Outra…" com o campo de texto livre e, no
-    /// rodapé, "Não responder" e "Enviar" (que só liga com todas respondidas). Escrever na caixa
-    /// de mensagem e dar Enter também responde (`Motor::responder_pedido_escrevendo`).
+    /// a descrição de cada uma embaixo do rótulo e a "Outra…" com o campo de texto livre. O × do
+    /// cabeçalho é o "Não responder". Com uma pergunta só, ela mesma é o título do cartão, e o
+    /// clique numa opção já responde: não há rodapé. Com várias (ou de marcar), o rodapé tem o
+    /// andamento e o Enviar, que só liga com todas respondidas. Escrever na caixa de mensagem e
+    /// dar Enter também responde (`Motor::responder_pedido_escrevendo`), e a caixa diz isso no
+    /// texto de fundo (`composer::pede_na_caixa`).
     pub(super) fn cartao_pergunta(
         &self,
         id: &str,
@@ -248,19 +258,16 @@ impl Janela {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id_de = |nome: &str| SharedString::from(format!("{nome}-{id}"));
+        // Uma pergunta só é o título do cartão, inteira: "Pergunta", o assunto e ela embaixo eram
+        // três linhas para dizer uma. A longa vai no miolo, que rola: no cabeçalho, que não rola, ela
+        // tomava o lugar das opções.
+        let so_uma = matches!(perguntas, [p] if cabe_no_titulo(&p.texto));
         let titulo = match perguntas {
+            [p] if so_uma || !corpo_aberto => p.texto.trim().to_string(),
+            [p] if !p.cabecalho.is_empty() => p.cabecalho.clone(),
             [_] => tr!("Pergunta").to_string(),
             varias => tr!("{n} perguntas", n = varias.len()).to_string(),
         };
-        let cabecalho = h_flex()
-            .id(id_de("cab-pergunta"))
-            .w_full()
-            .gap(esp::E8)
-            .child(azulejo(Lucide::MessageCircleQuestionMark, Cores::texto()))
-            .child(div().flex_1().min_w_0().truncate().titulo_cartao().text_color(Cores::forte()).child(titulo))
-            .when_some(posicao, |s, (k, n)| {
-                s.child(div().flex_none().etiqueta().text_color(Cores::tenue()).child(tr!("{k} de {n}", k = k, n = n)))
-            });
         let nao_responder: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = {
             let id = id.to_string();
             Rc::new(cx.listener(move |this: &mut Janela, _: &ClickEvent, _, cx| {
@@ -272,10 +279,30 @@ impl Janela {
                 }
             }))
         };
-        let nao_responder = |t: TamanhoBotao| {
-            let ao_clicar = nao_responder.clone();
-            botao_fantasma(id_de("nao-responder"), None, tr!("Não responder"), t, window, cx).on_click(move |e, window, cx| ao_clicar(e, window, cx))
-        };
+        let cabecalho = h_flex()
+            .id(id_de("cab-pergunta"))
+            .w_full()
+            .items_start()
+            .gap(esp::E8)
+            .child(azulejo(Lucide::MessageCircleQuestionMark, Cores::texto()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    // A primeira linha fica no meio do azulejo, com a pergunta de uma linha ou de três.
+                    .py(esp::E4)
+                    .when(!so_uma || !corpo_aberto, |s| s.truncate())
+                    .titulo_cartao()
+                    .text_color(Cores::forte())
+                    .child(titulo),
+            )
+            .when_some(posicao, |s, (k, n)| {
+                s.child(div().flex_none().py(esp::E6).etiqueta().text_color(Cores::tenue()).child(tr!("{k} de {n}", k = k, n = n)))
+            })
+            .child(
+                botao_icone(id_de("nao-responder"), Lucide::X, tr!("Não responder"), TamanhoBotao::Barra, window, cx)
+                    .on_click(move |e, window, cx| nao_responder(e, window, cx)),
+            );
         if !corpo_aberto {
             // Recolhida (há outro pedido aberto): o cabeçalho com a primeira pergunta; o clique abre.
             let abrir = {
@@ -290,7 +317,7 @@ impl Janela {
                     miolo_da_moldura()
                         .py(esp::E8)
                         .px(esp::E12)
-                        .child(cabecalho.cursor_pointer().on_click(abrir).child(nao_responder(TamanhoBotao::Barra))),
+                        .child(cabecalho.cursor_pointer().on_click(abrir)),
                 )
                 .into_any_element();
         }
@@ -382,13 +409,19 @@ impl Janela {
             });
             v_flex()
                 .gap(esp::E6)
-                .child(
-                    v_flex()
-                        .gap(esp::E2)
-                        .when(!pergunta.cabecalho.is_empty(), |s| s.child(div().metadado().text_color(Cores::tenue()).child(pergunta.cabecalho.clone())))
-                        .child(div().corpo_ui().text_color(Cores::forte()).child(pergunta.texto.trim().to_string()))
-                        .when(varias, |s| s.child(div().metadado().text_color(Cores::tenue()).child(tr!("Dá para marcar mais de uma.")))),
-                )
+                .when(!so_uma || varias, |s| {
+                    s.child(
+                        v_flex()
+                            .gap(esp::E2)
+                            .when(!so_uma, |s| {
+                                s.when(perguntas.len() > 1 && !pergunta.cabecalho.is_empty(), |s| {
+                                    s.child(div().metadado().text_color(Cores::tenue()).child(pergunta.cabecalho.clone()))
+                                })
+                                .child(div().corpo_ui().text_color(Cores::forte()).child(pergunta.texto.trim().to_string()))
+                            })
+                            .when(varias, |s| s.child(div().metadado().text_color(Cores::tenue()).child(tr!("Dá para marcar mais de uma.")))),
+                    )
+                })
                 .child(v_flex().gap(esp::E2).children(opcoes).children(outra).children(campo))
         });
         let enviar = {
@@ -399,49 +432,27 @@ impl Janela {
             })
         };
         let minima = minima(nivel);
-        let enviar: Button = botao_claro(id_de("enviar-pergunta"), None, tr!("Enviar"), TamanhoBotao::Controle, window, cx)
+        let enviar: Button = botao_primario(id_de("enviar-pergunta"), None, tr!("Enviar"), TamanhoBotao::Controle, window, cx)
             .disabled(!pronta)
             .when(!pronta, |b| b.tooltip(if perguntas.len() == 1 { tr!("Escolha uma opção ou escreva a sua resposta") } else { tr!("Responda todas as perguntas") }))
             .when(minima, |b| b.w_full())
             .on_click(enviar);
         let andamento = andamento.map(|texto| div().min_w_0().truncate().metadado().text_color(Cores::tenue()).child(texto));
-        let rodape = if um_clique {
-            // Sem o Enviar: a dica de como responder e o "Não responder".
-            h_flex()
-                .gap(esp::E8)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .metadado()
-                        .text_color(Cores::tenue())
-                        .child(tr!("Clique numa opção ou escreva o número na caixa")),
-                )
-                .child(nao_responder(TamanhoBotao::Controle))
-                .into_any_element()
-        } else if minima {
-            // Na largura mínima, o andamento em cima e os dois botões lado a lado, o Enviar com
-            // o que sobra.
-            v_flex()
-                .gap(esp::E8)
-                .children(andamento)
-                .child(h_flex().gap(esp::E8).child(nao_responder(TamanhoBotao::Controle)).child(div().flex_1().min_w_0().child(enviar)))
-                .into_any_element()
-        } else {
-            h_flex()
-                .gap(esp::E8)
-                .child(div().flex_1().min_w_0().children(andamento))
-                .child(nao_responder(TamanhoBotao::Controle))
-                .child(enviar)
-                .into_any_element()
-        };
+        // Com um clique já respondendo, não há o que pôr no rodapé.
+        let rodape = (!um_clique).then(|| {
+            if minima {
+                // Na largura mínima, o andamento em cima e o Enviar na largura toda.
+                v_flex().gap(esp::E8).children(andamento).child(enviar)
+            } else {
+                h_flex().gap(esp::E8).child(div().flex_1().min_w_0().children(andamento)).child(enviar)
+            }
+        });
         moldura_dupla(EstadoDaMoldura::Esperando)
             .min_h_0()
             .child(
                 miolo_da_moldura()
                     .flex_1()
-                    .min_h(MINIMO_DA_PERGUNTA)
+                    .min_h(if um_clique && so_uma { MINIMO_DE_UM_CLIQUE } else { MINIMO_DA_PERGUNTA })
                     .max_h(r(520.))
                     .p(esp::E12)
                     .gap(esp::E12)
@@ -456,7 +467,7 @@ impl Janela {
                             .child(v_flex().gap(esp::E16).children(blocos))
                             .overflow_y_scrollbar(),
                     )
-                    .child(div().flex_none().child(rodape)),
+                    .children(rodape.map(|r| div().flex_none().child(r))),
             )
             .into_any_element()
     }
@@ -466,7 +477,7 @@ impl Janela {
 mod testes {
     use serde_json::json;
 
-    use super::{Escolha, Pergunta, perguntas_de, resposta_de, respostas_de};
+    use super::{Escolha, Pergunta, cabe_no_titulo, perguntas_de, resposta_de, respostas_de};
 
     fn entrada() -> serde_json::Value {
         json!({ "questions": [
@@ -475,6 +486,18 @@ mod testes {
             { "question": "Quais frutas você gosta?", "header": "Frutas", "multiSelect": true,
               "options": [{ "label": "Maçã" }, { "label": "Banana" }, { "label": "Uva" }] },
         ] })
+    }
+
+    /// A pergunta curta é o título do cartão; a longa vai no miolo, que rola: no cabeçalho ela tomava
+    /// o lugar das opções.
+    #[test]
+    fn a_pergunta_longa_nao_vai_no_titulo() {
+        assert!(cabe_no_titulo("Qual cor você prefere?"));
+        assert!(cabe_no_titulo(&"a".repeat(160)));
+        assert!(!cabe_no_titulo(&"a".repeat(161)));
+        // Nem a de mais de um parágrafo; a quebra que só sobra no fim não conta.
+        assert!(!cabe_no_titulo("Antes de seguir:\n1. a loja\n2. o painel"));
+        assert!(cabe_no_titulo("Qual cor?\n"));
     }
 
     #[test]

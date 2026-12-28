@@ -784,11 +784,20 @@ fn pintar_o_grao(limites: Bounds<Pixels>, raios: Corners<Pixels>, grao: Option<&
 /// debaixo de ícone). `raios`: os cantos da caixa. Numa janela sem `fundo` (ou antes do primeiro
 /// quadro), pinta a reserva: o azul liso, com o mesmo véu.
 pub fn abertura(encaixe: Encaixe, veu: Option<Hsla>, raios: Corners<Pixels>) -> impl IntoElement {
-    abertura_com_grao(encaixe, veu, raios, false, false)
+    abertura_com_grao(encaixe, veu, raios, Grao::Cheio, false)
 }
 
 pub fn abertura_lisa(encaixe: Encaixe, veu: Option<Hsla>, raios: Corners<Pixels>) -> impl IntoElement {
-    abertura_com_grao(encaixe, veu, raios, true, false)
+    abertura_com_grao(encaixe, veu, raios, Grao::Leve, false)
+}
+
+/// Quanto do grão vai por cima do recorte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grao {
+    Cheio,
+    Leve,
+    /// Nenhum: num traço fino, cada ponto do grão tem a espessura do traço e a linha lê pontilhada.
+    Nenhum,
 }
 
 /// O fosco: o grão mais fino do metal e um véu leitoso bem leve, enchendo o pai (absoluto, sem
@@ -815,7 +824,7 @@ pub fn fosco(raios: Corners<Pixels>) -> impl IntoElement {
     .size_full()
 }
 
-fn abertura_com_grao(encaixe: Encaixe, veu: Option<Hsla>, raios: Corners<Pixels>, leve: bool, parada: bool) -> impl IntoElement {
+fn abertura_com_grao(encaixe: Encaixe, veu: Option<Hsla>, raios: Corners<Pixels>, grao: Grao, parada: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |limites, _, window, cx| {
@@ -826,7 +835,11 @@ fn abertura_com_grao(encaixe: Encaixe, veu: Option<Hsla>, raios: Corners<Pixels>
             let raios = raios.clamp_radii_for_quad_size(limites.size);
             let janela = window.window_handle().window_id();
             let (chapa, grao) = cx.try_global::<Metal>().map_or((None, None), |metal| {
-                let grao = if leve { metal.grao_leve.clone() } else { metal.grao.clone() };
+                let grao = match grao {
+                    Grao::Cheio => metal.grao.clone(),
+                    Grao::Leve => metal.grao_leve.clone(),
+                    Grao::Nenhum => None,
+                };
                 let chapa = metal.janelas.get(&janela).and_then(|j| {
                     if parada { Some((j.parada.clone()?, j.onde_parada)) } else { Some((j.imagem.clone()?, j.onde)) }
                 });
@@ -866,7 +879,9 @@ fn chapa_que_cobre(abertura: Bounds<Pixels>, onde: Bounds<Pixels>) -> Bounds<Pix
 /// O aro de metal: "é aqui" (a caixa com foco) e "espera você" (o pedido pendente). Vai como
 /// PRIMEIRO filho de um `div().relative()`; o miolo, OPACO, vem depois, por cima, e o que sobra à
 /// vista é a moldura de `espessura` em volta dele. `raio` é o do miolo; `t`, de 0 a 1, o quanto
-/// o aro aparece (a opacidade vai no `div`: o `canvas` sozinho a ignora).
+/// o aro aparece (a opacidade vai no `div`: o `canvas` sozinho a ignora). Sem o grão, que em 2 px
+/// virava um pontilhado sujo em volta da caixa, e com um véu do destaque, para o trecho escuro do
+/// metal não sumir no preto da moldura e o aro ler inteiro.
 pub fn aro_de_metal(raio: Pixels, espessura: Pixels, t: f32) -> Div {
     div()
         .absolute()
@@ -875,7 +890,7 @@ pub fn aro_de_metal(raio: Pixels, espessura: Pixels, t: f32) -> Div {
         .right(-espessura)
         .bottom(-espessura)
         .opacity(t.clamp(0., 1.))
-        .child(abertura(Encaixe::Cobrir, None, Corners::all(raio + espessura)))
+        .child(abertura_com_grao(Encaixe::Cobrir, Some(Cores::destaque().opacity(0.3)), Corners::all(raio + espessura), Grao::Nenhum, false))
 }
 
 #[cfg(test)]

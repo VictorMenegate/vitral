@@ -117,7 +117,7 @@ fn confirmar_sair(motor: Entity<Motor>, window: &mut Window, cx: &mut App) {
             icone: Lucide::Unplug.into(),
             titulo: tr!("Sair da conta do Codex?").into(),
             texto: tr!("O Vitral roda codex logout e apaga o login do Codex neste computador.").into(),
-            detalhes: vec![(Lucide::MessagesSquare.into(), tr!("Os chats do Codex não respondem até você entrar de novo").into(), false)],
+            detalhes: vec![(Lucide::MessagesSquare.into(), tr!("As conversas do Codex não respondem até você entrar de novo").into(), false)],
             ok: tr!("Sair").into(),
             cancelar: tr!("Cancelar").into(),
             ok_perigo: true,
@@ -252,15 +252,10 @@ impl Configuracoes {
         };
         let info = match agente {
             Agente::Gemini => {
-                tr!("O Gemini roda pelo Antigravity CLI (agy), do Google. O Vitral abre o agy que encontra no PATH ou em \
-                 ~/.local/bin. O Atualizar roda `agy update` fora de qualquer turno e mostra o que ele responder; a \
-                 versão nova vale no turno seguinte. Sem consulta de versão nova: o agy não publica uma que o Vitral \
-                 leia sem instalar.")
+                tr!("O Gemini roda pelo Antigravity CLI (agy), do Google. O Atualizar roda `agy update` e mostra a resposta; a versão nova vale na próxima resposta. O agy não avisa quando há versão nova.")
             }
             _ => {
-                tr!("O agente de código da OpenAI. O Vitral abre o codex que encontra no PATH ou em ~/.local/bin. O Atualizar \
-                 roda `codex update` fora de qualquer turno e mostra o que ele responder; a versão nova vale no turno \
-                 seguinte, sem reiniciar o Vitral.")
+                tr!("O agente de código da OpenAI. O Vitral usa o codex que encontra no PATH ou em ~/.local/bin. O Atualizar roda `codex update` e mostra a resposta; a versão nova vale na próxima resposta.")
             }
         };
         let opcao = LinhaDeOpcao::new(id, tr!("Versão instalada")).info(info).descricao(descricao);
@@ -299,7 +294,7 @@ impl Configuracoes {
                 }
             });
         let info = match agente {
-            Agente::Gemini => tr!("O login é o do agy, com a conta Google, e vale para os chats do Gemini. “Entrar” abre o terminal com `agy acp --login`."),
+            Agente::Gemini => tr!("O login é o do agy, com a conta Google, e vale para as conversas do Gemini. “Entrar” abre o terminal com `agy acp --login`."),
             _ => tr!("O login é o do próprio Codex, com a conta do ChatGPT ou uma chave de API. “Entrar” abre o terminal com `codex login`; “Sair” roda `codex logout`."),
         };
         grupo = grupo.linha(com(LinhaDeOpcao::new(format!("{id}-conta"), tr!("Conta")).info(info).descricao(frase), botao.into_any_element()));
@@ -373,9 +368,9 @@ mod testes {
     #[test]
     fn o_atualizar_espera_os_chats_do_agente() {
         let um = linha_da_versao("codex", true, Some(Some((0, 169, 0))), None, 1, false, None).espera.unwrap();
-        assert_eq!(um, "1 chat está trabalhando ou com mensagem na fila: o Atualizar espera ele terminar");
+        assert_eq!(um, "1 conversa está trabalhando ou com mensagem na fila: o Atualizar espera terminar");
         let dois = linha_da_versao("codex", true, Some(Some((0, 169, 0))), None, 2, false, None).espera.unwrap();
-        assert_eq!(dois, "2 chats estão trabalhando ou com mensagem na fila: o Atualizar espera eles terminarem");
+        assert_eq!(dois, "2 conversas estão trabalhando ou com mensagem na fila: o Atualizar espera terminarem");
     }
 
     #[test]

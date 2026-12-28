@@ -60,7 +60,7 @@ pub(super) fn logo_v() -> Arc<Image> {
 fn dica_sino(p: &PrecisaDeVoce) -> String {
     let partes: Vec<String> = [
         (p.pedidos, tr!("pedido"), tr!("pedidos")),
-        (p.paradas, tr!("parada"), tr!("paradas")),
+        (p.paradas, tr!("interrompida"), tr!("interrompidas")),
         (p.erros, tr!("erro"), tr!("erros")),
         (p.novas, tr!("resposta nova"), tr!("respostas novas")),
     ]
@@ -75,7 +75,7 @@ fn dica_sino(p: &PrecisaDeVoce) -> String {
     }
 }
 
-/// O que vai no canto do sino: o número (vermelho se algo falhou, senão âmbar), um ponto azul
+/// O que vai no canto do sino: o número (vermelho se algo falhou, senão azul-claro), um ponto azul
 /// quando só há respostas novas, ou nada.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum MarcaDoSino {
@@ -92,7 +92,7 @@ fn marca_do_sino(p: &PrecisaDeVoce) -> MarcaDoSino {
     }
 }
 
-/// A cor do pulso do sino: a mesma do número (vermelho se algo falhou, senão âmbar).
+/// A cor do pulso do sino: a mesma do número (vermelho se algo falhou, senão azul-claro).
 fn cor_do_pulso(p: &PrecisaDeVoce) -> Hsla {
     if p.erro { Cores::vermelho() } else { Cores::espera() }
 }
@@ -149,7 +149,7 @@ fn item(
 /// (a versão era o pé do menu até 24/11/2026; subiu para o menu caber a 150%). Na dica, de onde
 /// veio o binário e a pasta de dados. Fixo, fora do teclado.
 fn cabecalho_vitral(dados: &Path, chats: usize) -> PopupMenuItem {
-    let detalhe = format!("{} · {}", linha_tecnica(), contagem(chats, &tr!("chat"), &tr!("chats")));
+    let detalhe = format!("{} · {}", linha_tecnica(), contagem(chats, &tr!("conversa"), &tr!("conversas")));
     let dica = format!("{} · {}\n{}", atualizacao::rotulo(), atualizacao::origem(), tr!("Dados em {pasta}", pasta = pasta_curta(dados)));
     cabecalho_objeto_com_dica(Simbolo::Imagem(LOGO.clone()), "Vitral", Some(detalhe.into()), dica)
 }
@@ -404,7 +404,7 @@ impl Janela {
             let ligada = m.config.revisar_edicoes;
             let motor = motor.clone();
             let dica = if ligada {
-                tr!("Revisão automática ligada\nO outro agente confere os turnos que mudam bastante")
+                tr!("Revisão automática ligada\nOutra IA confere as respostas que mudam bastante")
             } else {
                 tr!("Revisão automática desligada")
             };
@@ -417,9 +417,11 @@ impl Janela {
                 .rounded(raio::de(24.))
                 .cursor_pointer()
                 .text_size(r(12.))
-                .text_color(if ligada { Cores::texto() } else { Cores::apagado() })
+                .text_color(if ligada { Cores::texto() } else { Cores::tenue() })
                 .hover(|s| s.bg(Cores::hover()))
-                .child(div().flex_none().text_color(if ligada { Cores::destaque_texto() } else { Cores::apagado() }).child(super::componentes::icone(Lucide::CheckCheck, 14., window)))
+                // O interruptor de verdade, pequeno: os dois certinhos, apagados ou azuis, não diziam
+                // que dava para ligar nem se estava ligada.
+                .child(super::componentes::mini_interruptor("barra-revisao-chave", ligada))
                 .child(tr!("Revisão"))
                 .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
                 .on_click(move |_, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.revisar_edicoes = !c.revisar_edicoes, cx)))
@@ -548,13 +550,9 @@ impl Janela {
         })
     }
 
-    /// F10: abre ou fecha o menu do Vitral (no trilho, ou no logo do modo recolhido).
-    pub(super) fn abrir_menu_vitral(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // O logo mora na fileira do alto da lista: com a lista na gaveta (ou recolhida sem caber
-        // ao lado), abre a gaveta primeiro, senão o menu não teria onde aparecer.
-        // O logo mora na barra de baixo (com a lista) ou no cabeçalho do painel 1 (sem ela): está
-        // sempre à vista, então é só abrir ou fechar.
-        let _ = window;
+    /// F10: abre ou fecha o menu do Vitral. O logo mora na barra de baixo (com a lista) ou no
+    /// cabeçalho do painel 1 (sem ela): está sempre à vista, então é só abrir ou fechar.
+    pub(super) fn abrir_menu_vitral(&mut self, cx: &mut Context<Self>) {
         let abrir = !self.menu_aberto;
         if abrir {
             self.so_um_flutuante(super::QualFlutuante::MenuVitral);
@@ -608,7 +606,7 @@ fn item_do_menu(
                 }),
             )
         }
-        NovoChatEmOutraPasta => menu.item(item(tr!("Chat em outra pasta…"), Lucide::FolderOpen, janela, |this, window, cx| this.dialogo_nova_conversa(window, cx))),
+        NovoChatEmOutraPasta => menu.item(item(tr!("Conversa em outra pasta…"), Lucide::FolderOpen, janela, |this, window, cx| this.dialogo_nova_conversa(window, cx))),
         // Importar é trazer do Claude Code: sem ele, o item não aparece.
         Importar if !crate::modelo::Agente::Claude.instalado() => menu,
         Importar => menu.item(item(tr!("Importar conversa…"), Lucide::Download, janela, |this, _, cx| {
@@ -648,7 +646,7 @@ mod testes {
         for e in [Espera::Pedido, Espera::Parada, Espera::Nova, Espera::Nova] {
             espera.somar(e, false);
         }
-        assert_eq!(dica_sino(&espera), "O que precisa de você\n1 pedido, 1 parada, 2 respostas novas");
+        assert_eq!(dica_sino(&espera), "O que precisa de você\n1 pedido, 1 interrompida, 2 respostas novas");
     }
 
     #[test]

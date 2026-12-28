@@ -389,7 +389,7 @@ impl Motor {
             return false;
         };
         let (_, instalado, no_limite) = self.revisor_do_chat(chat);
-        // "Só no botão" desliga a automática; "Todo turno" é o mínimo zero.
+        // "Manual" desliga a automática; "Toda resposta" é o mínimo zero.
         let quando = self.config.revisao_quando.as_str();
         let turno = Turno {
             ligada: self.config.revisar_edicoes && quando != "botao",
@@ -480,7 +480,7 @@ impl Motor {
         if let Some(c) = self.chat(chat_id) {
             let _ = self.dados.salvar_chat(c);
         }
-        // "Mandar ao agente sozinho": o achado vai ao agente do chat na hora (o cartão fica
+        // "Enviar achados direto": o achado vai ao agente do chat na hora (o cartão fica
         // marcado como mandado, como no clique).
         let achado = self
             .chat(chat_id)

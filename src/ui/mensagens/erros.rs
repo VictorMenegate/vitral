@@ -8,7 +8,7 @@
 use gpui_kit::Hsla;
 
 use crate::contas::limite::{Limite, Volta, limite_no_erro, volta_no_erro};
-use crate::modelo::{Agente, Item};
+use crate::modelo::{Agente, Item, com_maiuscula};
 use crate::motor::{falha_de_login, nome_curto_do_agente};
 use crate::tema::{Cores, Lucide};
 
@@ -160,7 +160,7 @@ pub(super) fn ler_erro(texto: &str, agente_do_chat: Agente, antes: Option<&str>)
             lido.titulo = crate::tr!("A conversa passou do tamanho que o modelo aceita").to_string();
             lido.frase = Some(match agente {
                 Agente::Claude => crate::tr!("Compacte a conversa e mande de novo.").to_string(),
-                _ => crate::tr!("Comece um chat novo ou mande uma mensagem mais curta.").to_string(),
+                _ => crate::tr!("Comece uma nova conversa ou mande uma mensagem mais curta.").to_string(),
             });
         }
         _ if do_processo => {
@@ -172,7 +172,7 @@ pub(super) fn ler_erro(texto: &str, agente_do_chat: Agente, antes: Option<&str>)
                 lido.titulo = crate::tr!("O {nome} fechou sem responder", nome = agente.programa()).to_string();
                 lido.cru = None;
             } else {
-                lido.titulo = crate::tr!("O {nome} fechou no meio do turno", nome = agente.programa()).to_string();
+                lido.titulo = crate::tr!("O {nome} fechou antes de terminar a resposta", nome = agente.programa()).to_string();
             }
         }
         _ => {
@@ -189,7 +189,7 @@ fn texto_do_vitral(texto: &str, agente_do_chat: Agente) -> Option<ErroLido> {
     let lido = if let Some(resto) = texto.strip_prefix(PASTA_SUMIU) {
         let pasta = resto.rfind(')').map_or(resto, |fim| &resto[..fim]);
         let frase = crate::tr!("{pasta} não existe mais; a mensagem não foi enviada.", pasta = pasta).to_string();
-        ErroLido::do_vitral(TipoDeErro::PastaSumiu, agente_do_chat, crate::tr!("A pasta deste chat sumiu").to_string(), Some(frase), texto)
+        ErroLido::do_vitral(TipoDeErro::PastaSumiu, agente_do_chat, crate::tr!("A pasta desta conversa sumiu").to_string(), Some(frase), texto)
     } else if texto.starts_with(SEM_CODEX) {
         let frase = texto.contains("não foi enviada").then(|| crate::tr!("A mensagem não foi enviada.").to_string());
         ErroLido::do_vitral(TipoDeErro::SemAgente, Agente::Codex, crate::i18n::traduzir(SEM_CODEX).into_owned(), frase, texto)
@@ -203,11 +203,11 @@ fn texto_do_vitral(texto: &str, agente_do_chat: Agente) -> Option<ErroLido> {
         lido.cru = (!detalhe.trim().is_empty()).then(|| detalhe.trim().to_string());
         lido
     } else if texto.starts_with(AGENTES) {
-        let frase = texto.split_once(": ").map(|(_, motivo)| maiuscula_inicial(motivo.trim()));
+        let frase = texto.split_once(": ").map(|(_, motivo)| com_maiuscula(motivo.trim()));
         ErroLido::do_vitral(TipoDeErro::Agentes, Agente::Claude, crate::i18n::traduzir(AGENTES).into_owned(), frase, texto)
     } else if texto.starts_with(ULTRACODE) || texto.starts_with(ULTRACODE_ANTIGO) {
         let titulo = if texto.starts_with(ULTRACODE) { crate::tr!("O Ultracode não ligou") } else { crate::tr!("Este Claude Code é antigo para o Ultracode") };
-        let frase = texto.split_once(": ").map(|(_, resto)| maiuscula_inicial(resto.trim()));
+        let frase = texto.split_once(": ").map(|(_, resto)| com_maiuscula(resto.trim()));
         ErroLido::do_vitral(TipoDeErro::Ultracode, Agente::Claude, titulo.to_string(), frase, texto)
     } else if texto.starts_with(CICLO) {
         ErroLido::do_vitral(TipoDeErro::Ciclo, agente_do_chat, crate::tr!("Conversa automática pausada").to_string(), Some(texto.to_string()), texto)
@@ -480,7 +480,7 @@ pub(super) fn aparencia(tipo: TipoDeErro) -> (Lucide, Option<Hsla>) {
         TipoDeErro::Login => (Lucide::KeyRound, Some(Cores::espera())),
         TipoDeErro::Rede => (Lucide::WifiOff, None),
         TipoDeErro::Sobrecarga => (Lucide::Clock, None),
-        TipoDeErro::Contexto => (Lucide::Minimize, Some(Cores::vermelho())),
+        TipoDeErro::Contexto => (Lucide::FoldVertical, Some(Cores::vermelho())),
         TipoDeErro::Processo => (Lucide::Unplug, Some(Cores::vermelho())),
         TipoDeErro::PastaSumiu => (Lucide::FolderX, Some(Cores::vermelho())),
         TipoDeErro::SemAgente => (Lucide::Download, Some(Cores::vermelho())),
@@ -533,7 +533,7 @@ pub(super) fn na_faixa(texto_da_execucao: &str, agente_do_chat: Agente) -> (Luci
         TipoDeErro::Login => (Lucide::KeyRound, Some(Cores::espera()), crate::tr!("Sem login no {nome}", nome = agente.programa()).to_string()),
         TipoDeErro::Rede => (Lucide::WifiOff, None, crate::tr!("Sem conexão").to_string()),
         TipoDeErro::Sobrecarga => (Lucide::Clock, None, crate::tr!("Serviço sobrecarregado").to_string()),
-        TipoDeErro::Contexto => (Lucide::Minimize, Some(Cores::vermelho()), crate::tr!("Conversa longa demais para o modelo").to_string()),
+        TipoDeErro::Contexto => (Lucide::FoldVertical, Some(Cores::vermelho()), crate::tr!("Conversa longa demais para o modelo").to_string()),
         // O resto não se classifica: a primeira linha do erro, curta, diz mais que "O último turno
         // falhou" (rodada de uso, item 3.2); o texto inteiro vai na dica da faixa.
         _ => (Lucide::CircleX, Some(Cores::vermelho()), primeira_linha_curta(texto)),
@@ -551,18 +551,9 @@ pub(super) fn tipo_da_execucao(texto: &str, agente_do_chat: Agente) -> (TipoDeEr
 
 /// A primeira linha com texto, em até 120 letras (a faixa ainda corta com reticências).
 pub(super) fn primeira_linha_curta(texto: &str) -> String {
-    let linha = texto.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| crate::tr!("O último turno falhou").to_string());
+    let linha = texto.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| crate::tr!("A última resposta falhou").to_string());
     let linha = linha.as_str();
     if linha.chars().count() > 120 { format!("{}…", linha.chars().take(119).collect::<String>().trim_end()) } else { linha.to_string() }
-}
-
-/// A primeira letra em maiúscula ("o processo caiu." vira "O processo caiu.").
-fn maiuscula_inicial(texto: &str) -> String {
-    let mut letras = texto.chars();
-    match letras.next() {
-        Some(primeira) => primeira.to_uppercase().chain(letras).collect(),
-        None => String::new(),
-    }
 }
 
 #[cfg(test)]
@@ -711,7 +702,7 @@ mod testes {
         assert_eq!(lido.frase.as_deref(), Some("Muitas mensagens seguidas entre a e b; esperando você."));
 
         let lido = ler_erro(
-            "A conta Pessoal perdeu o login no Claude Code. Entre nela de novo em Contas do Claude (menu do logo) e use Tentar de novo.",
+            "A conta Pessoal perdeu o login no Claude Code. Entre nela de novo em Configurações > Agentes > Claude Code e use Tentar de novo.",
             Agente::Claude,
             None,
         );
@@ -735,6 +726,7 @@ mod testes {
 
     #[test]
     fn dois_avisos_viram_um_cartao() {
+        // O aviso como ficou gravado nas conversas de antes de 28/12/2026.
         let antes = "A conta Pessoal perdeu o login no Claude Code. Entre nela de novo em Contas do Claude (menu do logo) e use Tentar de novo.";
         assert!(precede_o_erro(antes));
         let lido = ler_erro(&do_turno("Failed to authenticate. API Error: 401"), Agente::Claude, Some(antes));
@@ -797,7 +789,7 @@ mod testes {
         assert!(cor.is_some());
         assert_eq!(na_faixa("algo", Agente::Claude).2, "algo");
         assert_eq!(na_faixa("\n  Error: spawn ENOENT\nstack", Agente::Claude).2, "Error: spawn ENOENT");
-        assert_eq!(na_faixa("", Agente::Claude).2, "O último turno falhou");
+        assert_eq!(na_faixa("", Agente::Claude).2, "A última resposta falhou");
         assert_eq!(na_faixa("You've hit your limit · resets 3pm", Agente::Claude).2, "Limite do plano · volta às 15:00");
         assert_eq!(na_faixa("OAuth token revoked", Agente::Claude).2, "Sem login no Claude Code");
         assert_eq!(

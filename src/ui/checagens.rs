@@ -14,6 +14,8 @@
 //!   TS" do tsc, "Test Files" do vitest…), e sem sinal nenhum na saída a checagem fica de fora,
 //!   em vez de aparecer como "passou" sem ter passado.
 
+use gpui_kit::SharedString;
+
 use crate::modelo::Item;
 
 /// Uma checagem do turno: o nome ("cargo test", "tsc", "npm run build"), como a última execução
@@ -37,10 +39,19 @@ impl Checagem {
     }
 }
 
-/// O trecho de `texto` (o de uma checagem) que diz a falha, para a tela pôr em vermelho:
-/// "falhou" ou "falhou 2×".
+/// Quantas chamadas de `itens` falharam sem ser numa checagem (essas já dizem "tsc falhou").
+pub(super) fn falhas_fora_das_checagens<'a>(itens: impl Iterator<Item = &'a Item>) -> usize {
+    itens
+        .filter(|i| matches!(i, Item::Ferramenta { erro: true, .. }))
+        .filter(|i| checagens_do_turno(std::slice::from_ref(*i)).iter().all(|c| c.falhas == 0))
+        .count()
+}
+
+/// O trecho de `texto` (o de uma checagem, ou a conta das chamadas) que diz a falha, para a tela
+/// pôr em vermelho: "falhou", "falhou 2×" ou "falharam".
 pub(super) fn trecho_da_falha(texto: &str) -> Option<std::ops::Range<usize>> {
-    let inicio = texto.find(&format!(" {}", crate::tr!("falhou")))? + 1;
+    let achar = |palavra: SharedString| texto.find(&format!(" {palavra}")).map(|p| p + 1);
+    let inicio = achar(crate::tr!("falhou")).or_else(|| achar(crate::tr!("falharam")))?;
     let fim = texto[inicio..].find(',').map_or(texto.len(), |v| inicio + v);
     Some(inicio..fim)
 }
@@ -412,6 +423,8 @@ mod testes {
         let trecho = |texto: &str| trecho_da_falha(texto).map(|t| texto[t].to_string());
         assert_eq!(trecho("vitest falhou 2×, passou").as_deref(), Some("falhou 2×"));
         assert_eq!(trecho("cargo test falhou").as_deref(), Some("falhou"));
+        assert_eq!(trecho("· 1 falhou").as_deref(), Some("falhou"));
+        assert_eq!(trecho("· 3 falharam").as_deref(), Some("falharam"));
         assert_eq!(trecho("tsc passou"), None);
     }
 }

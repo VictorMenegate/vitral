@@ -245,11 +245,11 @@ impl Motor {
         // O começo de uma conversa trazida do Claude Code (e já continuada aqui) vem do arquivo dela.
         let trazida = origem.importada.as_ref().is_some_and(|i| i.continuada);
         if fim == 0 && !trazida {
-            return Err("não há conversa antes desta mensagem: um chat novo já começa assim".into());
+            return Err("não há nada antes desta mensagem: uma conversa nova já começa assim".into());
         }
         // O último turno ainda roda: a sessão gravada está no meio dele.
         if fim >= origem.itens.len() && self.processos.contains_key(chat_id) {
-            return Err("espere o turno terminar para continuar a partir da última resposta".into());
+            return Err("espere a resposta terminar para continuar a partir dela".into());
         }
         let bifurcacao = self.origem_da_bifurcacao(origem, fim);
         let visto = custo_visto(origem);

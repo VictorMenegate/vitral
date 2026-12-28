@@ -314,6 +314,17 @@ def montar(raiz):
                     "largura_lista": 250.0, "largura_direita": 260.0, "conversas": [], "divisoes": [], "maximizada": True},
         "rascunhos": {},
     })
+    # O Claude com login (de mentira) e o uso do plano: sem ele, a caixa avisa "Claude is signed
+    # out". Sem a permissão de ler o uso no token, o Vitral não vai à rede.
+    iso = lambda quando: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(quando))
+    gravar(os.path.join(raiz, ".claude", ".credentials.json"), {"claudeAiOauth": {"accessToken": "falso", "scopes": ["user:inference"]}})
+    gravar(os.path.join(raiz, ".claude.json"), {
+        "oauthAccount": {"planDisplayName": "Max 5x"},
+        "cachedUsageUtilization": {"fetchedAtMs": AGORA * 1000, "utilization": {
+            "five_hour": {"utilization": 42, "resets_at": iso(AGORA + 2 * HORA + 10 * MIN)},
+            "seven_day": {"utilization": 23, "resets_at": iso(AGORA + 4 * DIA)},
+        }},
+    })
     for pasta in ("cache", "bin", "state", "claude"):
         os.makedirs(os.path.join(raiz, pasta), exist_ok=True)
     print(raiz)

@@ -18,9 +18,10 @@ const CHAVE: &str = "rascunhos";
 const ESPERA: Duration = Duration::from_millis(1_200);
 
 /// Quantas conversas ficam com rascunho gravado e o tamanho máximo de cada um: o interface.json
-/// não é lugar para um texto sem fim.
+/// não é lugar para um texto sem fim. O tamanho é o de um registro inteiro colado: com 20 mil
+/// letras, o texto comprido voltava cortado, sem aviso.
 const MAX_CONVERSAS: usize = 60;
-const MAX_LETRAS: usize = 20_000;
+const MAX_LETRAS: usize = 200_000;
 
 /// Corta o rascunho no limite, sem partir uma letra no meio.
 fn cortado(texto: &str) -> String {
@@ -73,7 +74,8 @@ pub(super) fn a_gravar(
         let rascunho = Rascunho {
             // Uma caixa esvaziada apaga o texto guardado da mesma conversa.
             texto: if texto.trim().is_empty() { String::new() } else { cortado(texto) },
-            anexos: anexos.get(chat).cloned().unwrap_or_default(),
+            // Um nome fora do UTF-8 não cabe no JSON, e levaria junto os rascunhos das outras.
+            anexos: anexos.get(chat).into_iter().flatten().filter(|a| a.to_str().is_some()).cloned().collect(),
             citacao: citacoes.get(chat).cloned(),
         };
         if rascunho.vazio() {
@@ -113,10 +115,10 @@ pub(super) fn rotulo_do_rascunho(texto: Option<&str>, anexos: usize, citacao: bo
     match (linha, anexos, citacao) {
         (Some(linha), _, _) => {
             let curta: String = linha.chars().take(80).collect();
-            Some(format!("Rascunho: {curta}"))
+            Some(tr!("Rascunho: {texto}", texto = curta).to_string())
         }
-        (None, n, _) if n > 0 => Some(format!("Rascunho: {}", super::componentes::contagem(n, "anexo", "anexos"))),
-        (None, _, true) => Some("Rascunho: uma citação".to_string()),
+        (None, n, _) if n > 0 => Some(tr!("Rascunho: {texto}", texto = super::componentes::contagem(n, &tr!("anexo"), &tr!("anexos"))).to_string()),
+        (None, _, true) => Some(tr!("Rascunho: uma citação").to_string()),
         _ => None,
     }
 }
@@ -148,6 +150,11 @@ impl Janela {
     pub(super) fn gravar_agora(&mut self, cx: &mut Context<Self>) {
         let tudo = self.rascunhos_a_gravar(cx);
         self._gravar_rascunhos = None;
+        // O arquivamento automático pula as conversas com algo escrito.
+        if let Some(motor) = &self.motor {
+            let com_rascunho = tudo.keys().cloned().collect();
+            motor.update(cx, |m, _| m.com_rascunho = com_rascunho);
+        }
         super::gravar_interface(CHAVE, serde_json::to_value(tudo).unwrap_or_default(), cx);
     }
 
@@ -181,6 +188,14 @@ impl Janela {
                 self.citacoes.entry(chat).or_insert(citacao);
             }
         }
+    }
+
+    /// Há algo escrito e não enviado nesta conversa: na caixa, guardado, colado ou citado.
+    pub(super) fn tem_rascunho(&self, chat: &str, cx: &App) -> bool {
+        self.rascunhos.contains_key(chat)
+            || self.anexos.get(chat).is_some_and(|a| !a.is_empty())
+            || self.citacoes.contains_key(chat)
+            || self.paineis.iter().any(|p| p.chat.as_deref() == Some(chat) && !p.composer.read(cx).value().trim().is_empty())
     }
 
     /// O rascunho de uma conversa que não está à vista em nenhum painel, para a marca da lista e
@@ -241,6 +256,18 @@ mod testes {
         assert_eq!(tudo["a"].texto.chars().count(), MAX_LETRAS);
         let muitos: Vec<(String, String)> = (0..100).map(|n| (format!("c{n}"), format!("texto {n}"))).collect();
         assert_eq!(gravar(&HashMap::new(), &muitos).len(), 60);
+    }
+
+    /// Um anexo com o nome fora do UTF-8 não vira JSON: ele fica de fora, e os rascunhos vão.
+    #[cfg(unix)]
+    #[test]
+    fn o_anexo_ilegivel_nao_leva_os_rascunhos_junto() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let ilegivel = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/liga\xe7\xe3o.png"));
+        let anexos = HashMap::from([("a".to_string(), vec![ilegivel, PathBuf::from("/tmp/ok.png")])]);
+        let tudo = a_gravar(&guardados(&[("b", "texto")]), &[], &anexos, &HashMap::new());
+        assert_eq!(tudo["a"].anexos, [PathBuf::from("/tmp/ok.png")]);
+        assert!(serde_json::to_value(&tudo).is_ok_and(|v| v["b"]["texto"] == "texto"));
     }
 
     #[test]
