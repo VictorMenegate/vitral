@@ -130,6 +130,8 @@ pub struct ImageStyle {
     object_fit: ObjectFit,
     loading: Option<Box<dyn Fn() -> AnyElement>>,
     fallback: Option<Box<dyn Fn() -> AnyElement>>,
+    /// Vitral: the shortest time between two redraws of an animation.
+    frame_interval: Duration,
 }
 
 impl Default for ImageStyle {
@@ -139,6 +141,7 @@ impl Default for ImageStyle {
             object_fit: ObjectFit::Contain,
             loading: None,
             fallback: None,
+            frame_interval: Duration::from_millis(20),
         }
     }
 }
@@ -171,6 +174,13 @@ pub trait StyledImage: Sized {
     /// is still being loaded.
     fn with_loading(mut self, loading: impl Fn() -> AnyElement + 'static) -> Self {
         self.image_style().loading = Some(Box::new(loading));
+        self
+    }
+
+    /// Vitral: a animação pede um desenho no máximo a cada `intervalo`. Os quadros do meio são
+    /// pulados, e ela segue no tempo dela.
+    fn no_maximo_a_cada(mut self, intervalo: Duration) -> Self {
+        self.image_style().frame_interval = intervalo;
         self
     }
 }
@@ -257,12 +267,25 @@ struct ImgState {
     next_frame: Option<Task<()>>,
 }
 
-/// Vitral: o passo de uma animação. O quadro de agora está na tela há `mostrado` e fica `demora`.
-/// Na vez do seguinte, devolve há quanto tempo ele já devia ter entrado: quem ficou muito tempo sem
-/// se desenhar (a janela coberta) segue dali, sem correr atrás dos quadros perdidos.
-pub fn passo_da_animacao(mostrado: Duration, demora: Duration) -> Option<Duration> {
-    let sobra = mostrado.checked_sub(demora)?;
-    Some(if sobra < demora { sobra } else { Duration::ZERO })
+/// Vitral: o quadro que uma animação mostra agora, e há quanto tempo é a vez dele. O `quadro` do
+/// último desenho entrou há `mostrado`: os que já passaram da vez são pulados. Quem ficou mais de uma
+/// volta sem se desenhar (a janela coberta) segue de onde estava.
+pub fn quadro_de_agora(
+    imagem: &RenderImage,
+    quadro: usize,
+    mostrado: Duration,
+) -> (usize, Duration) {
+    let quadros = imagem.frame_count().max(1);
+    let mut mostrado = mostrado;
+    for passo in 0..quadros {
+        let agora = (quadro + passo) % quadros;
+        let demora = demora_do_quadro(imagem, agora);
+        if mostrado < demora {
+            return (agora, mostrado);
+        }
+        mostrado -= demora;
+    }
+    (quadro, Duration::ZERO)
 }
 
 /// Vitral: quanto um quadro fica na tela. A animação que não diz (o GIF com 0 ou 10 ms) anda a dez
@@ -346,21 +369,18 @@ impl Element for Img {
                                     && window.is_window_active()
                                 {
                                     let current_time = Instant::now();
-                                    let mut shown_at = last_frame_time.unwrap_or(current_time);
-                                    let late = passo_da_animacao(
-                                        current_time - shown_at,
-                                        demora_do_quadro(&data, state.frame_index),
-                                    );
-                                    if let Some(late) = late {
-                                        state.frame_index = (state.frame_index + 1) % frame_count;
-                                        shown_at = current_time - late;
-                                    }
-                                    state.last_frame_time = Some(shown_at);
+                                    let shown_for = last_frame_time
+                                        .map_or(Duration::ZERO, |shown_at| current_time - shown_at);
+                                    let (frame_index, shown_for) =
+                                        quadro_de_agora(&data, state.frame_index, shown_for);
+                                    state.frame_index = frame_index;
+                                    state.last_frame_time = Some(current_time - shown_for);
                                     // Vitral: a vista se refaz só na hora do quadro seguinte. O
                                     // original pedia um desenho a cada volta do monitor (60 a 144
                                     // por segundo) para um GIF que troca dez vezes.
-                                    let wait = demora_do_quadro(&data, state.frame_index)
-                                        .saturating_sub(current_time - shown_at);
+                                    let wait = demora_do_quadro(&data, frame_index)
+                                        .saturating_sub(shown_for)
+                                        .max(self.style.frame_interval);
                                     let current_view = window.current_view();
                                     state.next_frame =
                                         Some(window.spawn(cx, async move |cx| {

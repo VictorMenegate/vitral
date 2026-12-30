@@ -1564,9 +1564,12 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   um GIF pela metade prendia uma thread para sempre). O GIF e o WebP animado se mexem na conversa e no
   visor, menos com as animações reduzidas ou com a janela atrás de outra; o GPUI só anda a imagem que tem
   `id` (`figuras::do_disco`), e o daqui acorda a vista na hora do quadro seguinte, em vez de a cada volta
-  do monitor (`img.rs`, `passo_da_animacao`). No Windows, um caminho de outro computador
-  (`\\servidor\…`) que a IA escreveu não é aberto nem conferido, a não ser dentro da pasta da conversa
-  (`sistema::na_rede`): só olhar se ele existe já entrega ao servidor a senha embaralhada de quem usa.
+  do monitor (`img.rs`, `quadro_de_agora`). Na conversa ela troca de quadro até 12 vezes por segundo,
+  pulando os do meio (`PASSO_NA_CONVERSA`), porque cada troca refaz as mensagens do painel; no visor, no
+  passo do arquivo. Enquanto os quadros se abrem, o primeiro aparece parado. No Windows, um caminho de
+  outro computador (`\\servidor\…`) que a IA escreveu não é aberto nem conferido, a não ser dentro da
+  pasta da conversa (`sistema::na_rede`): só olhar se ele existe já entrega ao servidor a senha
+  embaralhada de quem usa.
   **O visor** (`src/ui/visor_imagem.rs`) passa por todas as imagens do chat com as setas ou pela
   tira de miniaturas embaixo, e o título da que veio do navegador é o passo dela ("Clicou em
   Comprar"), com o nome do arquivo embaixo. O **Tamanho real** fica desligado na imagem que já

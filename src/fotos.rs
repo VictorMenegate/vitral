@@ -621,17 +621,19 @@ mod testes {
 
     /// O GPUI daqui troca o quadro na hora dele, e não a cada volta do monitor.
     #[test]
-    fn a_animacao_segue_no_passo_dela() {
+    fn a_animacao_segue_no_tempo_dela() {
         let ms = Duration::from_millis;
-        assert_eq!(gpui_kit::passo_da_animacao(ms(99), ms(100)), None);
-        assert_eq!(gpui_kit::passo_da_animacao(ms(100), ms(100)), Some(ms(0)));
-        // O atraso pequeno se desconta do quadro seguinte; o grande (a janela coberta), não.
-        assert_eq!(gpui_kit::passo_da_animacao(ms(130), ms(100)), Some(ms(30)));
-        assert_eq!(gpui_kit::passo_da_animacao(ms(60_000), ms(100)), Some(ms(0)));
-        // O GIF que não diz quanto dura cada quadro anda a dez por segundo, como no navegador.
         let quadro = |demora| image::Frame::from_parts(image::RgbaImage::new(1, 1), 0, 0, image::Delay::from_numer_denom_ms(demora, 1));
+        // O GIF que não diz quanto dura cada quadro anda a dez por segundo, como no navegador.
         let imagem = gpui_kit::RenderImage::new(vec![quadro(0), quadro(10), quadro(40)]);
         assert_eq!([0, 1, 2].map(|i| gpui_kit::demora_do_quadro(&imagem, i)), [ms(100), ms(100), ms(40)]);
+        let agora = |quadro, mostrado| gpui_kit::quadro_de_agora(&imagem, quadro, ms(mostrado));
+        assert_eq!(agora(0, 99), (0, ms(99)));
+        // O atraso se desconta do quadro que entra, e o que já passou da vez é pulado.
+        assert_eq!(agora(0, 130), (1, ms(30)));
+        assert_eq!(agora(1, 150), (0, ms(10)));
+        // Mais de uma volta sem se desenhar (a janela coberta): segue de onde estava.
+        assert_eq!(agora(1, 60_000), (1, ms(0)));
     }
 
     /// O SVG que a IA (ou um site) mandou não traz outros arquivos do computador para a tela.

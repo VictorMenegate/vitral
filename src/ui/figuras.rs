@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use gpui_kit::component::{
@@ -162,6 +163,10 @@ impl Asset for Inteiras {
     }
 }
 
+/// De quanto em quanto tempo uma animação troca de quadro na conversa: cada troca refaz as mensagens do
+/// painel, e no passo do arquivo duas à vista tomavam um terço de um núcleo.
+pub(super) const PASSO_NA_CONVERSA: Duration = Duration::from_millis(80);
+
 /// A imagem inteira de um arquivo. A animação anda (o GPUI só mexe a imagem que tem `id`), menos com
 /// as animações reduzidas ou com a janela atrás de outra.
 pub(super) fn do_disco(caminho: &Path) -> Stateful<Img> {
@@ -189,18 +194,24 @@ fn reduzir(caminho: &Path, largura: u32, altura: u32) -> Option<Arc<RenderImage>
 pub(super) fn imagem(caminho: &Path, largura: f32, altura: f32, canto: impl Into<AbsoluteLength>) -> AnyElement {
     let canto: AbsoluteLength = canto.into();
     let lido = imagens::anexo(caminho);
-    let como_vem = lido.animada || caminho.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    let svg = caminho.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"));
     let quebrada = || div().size_full().flex().items_center().justify_center().text_color(Cores::apagado()).child(super::mensagens::icone_de(Lucide::ImageOff, 16.)).into_any_element();
-    if como_vem {
-        return na_moldura(do_disco(caminho)).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element();
+    let (arquivo, versao): (Arc<Path>, u64) = (caminho.into(), lido.versao);
+    let parada = move || {
+        let arquivo = arquivo.clone();
+        let fonte = ImageSource::Custom(Arc::new(move |window, cx| {
+            let real = |lado: f32| (r(lado).to_pixels(window.rem_size()).as_f32() * window.scale_factor()).round().max(1.) as u32;
+            let pedido = Pedido { caminho: arquivo.clone(), versao, largura: real(largura), altura: real(altura) };
+            window.use_asset::<Miniaturas>(&pedido, cx).map(|feita| feita.ok_or_else(|| ImageCacheError::Other(Arc::new(anyhow::anyhow!("a imagem não abriu")))))
+        }));
+        imagem_na_moldura(fonte).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element()
+    };
+    if !svg && !lido.animada {
+        return parada();
     }
-    let (caminho, versao): (Arc<Path>, u64) = (caminho.into(), lido.versao);
-    let fonte = ImageSource::Custom(Arc::new(move |window, cx| {
-        let real = |lado: f32| (r(lado).to_pixels(window.rem_size()).as_f32() * window.scale_factor()).round().max(1.) as u32;
-        let pedido = Pedido { caminho: caminho.clone(), versao, largura: real(largura), altura: real(altura) };
-        window.use_asset::<Miniaturas>(&pedido, cx).map(|feita| feita.ok_or_else(|| ImageCacheError::Other(Arc::new(anyhow::anyhow!("a imagem não abriu")))))
-    }));
-    imagem_na_moldura(fonte).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element()
+    let inteira = na_moldura(do_disco(caminho)).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada);
+    // Uma gravação de tela leva segundos para abrir todos os quadros: até lá, o primeiro, parado.
+    if svg { inteira } else { inteira.no_maximo_a_cada(PASSO_NA_CONVERSA).with_loading(parada) }.into_any_element()
 }
 
 /// Uma figura da conversa, que abre no visor.

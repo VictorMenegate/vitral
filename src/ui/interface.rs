@@ -666,7 +666,7 @@ impl VistaDaInterface {
         };
         let inteira = matches!(componente["fit"].as_str(), Some("contain" | "scaleDown" | "none"));
         let foto = if inteira {
-            super::componentes::na_moldura(figuras::do_disco(&caminho)).object_fit(ObjectFit::Contain).into_any_element()
+            super::componentes::na_moldura(figuras::do_disco(&caminho)).object_fit(ObjectFit::Contain).no_maximo_a_cada(figuras::PASSO_NA_CONVERSA).into_any_element()
         } else {
             figuras::imagem(&caminho, medidas.0.unwrap_or(720.), medidas.1, if variante == "avatar" { raio::PILULA } else { raio::controle() })
         };
