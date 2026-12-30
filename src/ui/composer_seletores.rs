@@ -619,6 +619,47 @@ fn em_grupos(grupos: Vec<(Option<String>, Vec<LinhaDeModelo>)>, marca: Marca, pa
     grupos.into_iter().map(|(titulo, linhas)| GrupoDeEscolha { titulo: titulo.map(Into::into), itens: itens_de_modelo(linhas, marca, padrao) }).collect()
 }
 
+/// De quem é uma linha do seletor e o modelo dela (vazio: o padrão do agente).
+fn agente_e_modelo(valor: &str) -> (Agente, String) {
+    match (valor.strip_prefix(DO_CODEX), agente_acp_da_chave(valor)) {
+        (Some(slug), _) => (Agente::Codex, slug.to_string()),
+        (_, Some((agente, modelo))) => (agente, modelo),
+        _ => (Agente::Claude, valor.to_string()),
+    }
+}
+
+/// O seletor de modelo do app do celular: cada agente com os modelos dele, os mesmos daqui.
+pub(crate) fn agentes_e_modelos(motor: &Motor, chat: &Chat) -> serde_json::Value {
+    abas_de_agente(chat)
+        .into_iter()
+        .map(|agente| {
+            let do_chat = agente == chat.agente;
+            let marcado = chave_do_modelo(chat, padrao_da_pasta(motor, chat), motor.modelo_do_padrao(chat.agente));
+            let modelos: Vec<serde_json::Value> = partes_do_seletor(motor, chat, agente)
+                .grupos
+                .into_iter()
+                .flat_map(|(_, linhas)| linhas)
+                .filter(|l| l.desabilitada.is_none())
+                .map(|l| {
+                    serde_json::json!({
+                        "marcado": do_chat && l.valor == marcado,
+                        "valor": l.valor,
+                        "nome": l.titulo,
+                        "versao": l.versao,
+                    })
+                })
+                .collect();
+            serde_json::json!({ "agente": agente.nome().to_lowercase(), "nome": agente.nome(), "modelos": modelos })
+        })
+        .collect()
+}
+
+/// A escolha de um modelo no celular (`agentes_e_modelos`), como o clique no seletor.
+pub(crate) fn escolher_modelo(motor: &mut Motor, chat: &str, valor: &str, cx: &mut gpui_kit::Context<Motor>) {
+    let (agente, modelo) = agente_e_modelo(valor);
+    motor.definir_agente(chat, agente, Some(modelo).filter(|v| !v.is_empty()), cx);
+}
+
 /// As partes da aba `aba` do seletor. Claude: as famílias, que é o que se usa no dia a dia, as
 /// versões exatas e a conta. Codex e Gemini: o padrão e o catálogo de cada um. Na aba que não é a
 /// do chat, nada aparece como escolhido nem em uso.
@@ -980,7 +1021,7 @@ fn corpo_do_esforco(d: &Rc<DadosEsforco>, window: &Window) -> impl IntoElement +
 }
 
 /// Como o modelo da conversa se chama na caixa.
-pub(super) struct NomesDoModelo {
+pub(crate) struct NomesDoModelo {
     /// Curto, no chip: a família no Claude ("Opus"), o modelo nos outros.
     pub no_chip: String,
     /// Inteiro, na dica: "Claude Opus 5.5".
@@ -989,7 +1030,7 @@ pub(super) struct NomesDoModelo {
     pub detalhe: String,
 }
 
-pub(super) fn nomes_do_modelo(motor: &Motor, chat: &Chat) -> NomesDoModelo {
+pub(crate) fn nomes_do_modelo(motor: &Motor, chat: &Chat) -> NomesDoModelo {
     let agente = chat.agente;
     // Antes da primeira resposta, o que o agente usou na conversa mais recente que também segue
     // o padrão: "Padrão" (ou o nome do agente) no chip não dizia com quem se ia falar.
@@ -1167,11 +1208,7 @@ impl Janela {
                                 }
                                 // A linha escolhida diz também quem responde: as do grupo do Codex
                                 // e do Gemini passam o chat para eles, as outras para o Claude.
-                                let (agente, modelo) = match (valor.strip_prefix(DO_CODEX), agente_acp_da_chave(&valor)) {
-                                    (Some(slug), _) => (Agente::Codex, slug.to_string()),
-                                    (_, Some((agente, valor))) => (agente, valor),
-                                    _ => (Agente::Claude, valor),
-                                };
+                                let (agente, modelo) = agente_e_modelo(&valor);
                                 let nome = match agente {
                                     Agente::Codex if modelo.is_empty() => "Codex".to_string(),
                                     Agente::Codex => agente_codex::nome_do_modelo(&modelo),

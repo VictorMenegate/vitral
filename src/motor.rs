@@ -69,6 +69,9 @@ enum Sinal {
     Mcp(Chamada),
     /// O clique numa notificação do sistema: abrir a conversa.
     Abrir(String),
+    /// O clique no aviso de que o Vitral continua com a janela fechada: `true` é encerrar, `false` é
+    /// abrir a janela (`ajustes::avisar_que_continua`).
+    SemJanela(bool),
     /// Um aviso do Windows (toast) a mostrar: o GPUI só mostra pela thread da janela.
     #[cfg(windows)]
     Aviso(gpui_kit::SystemNotification),
@@ -501,6 +504,11 @@ pub struct Motor {
     pub janela_ativa: bool,
     /// A conversa que o clique numa notificação pediu para abrir; a Janela consome.
     pub pedido_de_abrir: Option<String>,
+    /// O que se clicou no aviso de que o Vitral continua com a janela fechada: encerrar ou abrir a
+    /// janela. Quem atende é o `crate::sem_janela`.
+    pub pedido_sem_janela: Option<bool>,
+    /// Esse aviso já saiu nesta abertura do app.
+    avisou_que_continua: bool,
     /// O chat que acabou de pedir para você assumir a página dele no navegador
     /// (`navegador_pedir_ajuda`): a janela abre o navegador na aba dele.
     pub ajuda_a_mostrar: Option<String>,
@@ -518,6 +526,11 @@ pub struct Motor {
     /// Chats que algum painel aberto mostra (a Janela atualiza a cada quadro): o texto parcial
     /// dos outros não redesenha a janela.
     pub visiveis: HashSet<String>,
+    /// As conversas abertas num celular conectado (`crate::celular`): o texto delas também conta
+    /// como à vista.
+    pub no_celular: HashSet<String>,
+    /// O Celular pediu para o computador não suspender sozinho (`segurar_acordado`).
+    acordado: bool,
     /// As conversas com algo escrito e não enviado (quem sabe é a janela: `ui/rascunhos.rs`).
     pub com_rascunho: HashSet<String>,
     /// Os chats abertos cujo texto cresceu no lote de sinais em curso (ver `aviso_do_lote`).
@@ -582,7 +595,12 @@ impl Motor {
         {
             let envia = sinais.clone();
             cx.on_system_notification_response(move |resposta, _| {
-                let _ = envia.try_send(Sinal::Abrir(resposta.tag.to_string()));
+                let sinal = if resposta.tag == ajustes::MARCA_SEM_JANELA {
+                    Sinal::SemJanela(resposta.action_id.is_some_and(|a| a == ajustes::ENCERRAR))
+                } else {
+                    Sinal::Abrir(resposta.tag.to_string())
+                };
+                let _ = envia.try_send(sinal);
             });
         }
 
@@ -853,12 +871,16 @@ impl Motor {
             marcas_do_codex: HashMap::new(),
             janela_ativa: true,
             pedido_de_abrir: None,
+            pedido_sem_janela: None,
+            avisou_que_continua: false,
             ajuda_a_mostrar: None,
             paginas_com_voce: std::collections::HashSet::new(),
             chats_trazidos: Vec::new(),
             subconversa_do_mapa: None,
             avisos: Arc::default(),
             visiveis: HashSet::new(),
+            no_celular: HashSet::new(),
+            acordado: false,
             com_rascunho: HashSet::new(),
             texto_chegando: Vec::new(),
             servidor,
@@ -1727,6 +1749,12 @@ impl Motor {
     /// fechar a tampa ainda suspende (o logind ignora a trava na tampa). Ela morre junto com o
     /// Vitral (`tail --pid`), mesmo numa queda. No Windows é o `SetThreadExecutionState`
     /// (`segurar_a_suspensao`), com o mesmo efeito.
+    /// O Celular liga (na tomada, com a ponte no ar) e desliga a trava por conta própria.
+    pub fn segurar_acordado(&mut self, segurar: bool) {
+        self.acordado = segurar;
+        self.acertar_trava();
+    }
+
     fn acertar_trava(&mut self) {
         if !cfg!(any(target_os = "linux", windows)) {
             return;
@@ -1734,7 +1762,7 @@ impl Motor {
         // Só turno andando: o chat parado num pedido de permissão (ou com o processo vivo à toa)
         // não segura a suspensão de um notebook que ninguém está olhando.
         let trabalhando =
-            self.processos.keys().any(|chat| matches!(self.execucao_real(chat), Execucao::Rodando { .. }));
+            self.acordado || self.processos.keys().any(|chat| matches!(self.execucao_real(chat), Execucao::Rodando { .. }));
         if cfg!(windows) {
             #[cfg(windows)]
             segurar_a_suspensao(trabalhando);
@@ -1754,7 +1782,7 @@ impl Motor {
                 let pid = std::process::id().to_string();
                 let mut comando = crate::processos::novo_comando("systemd-inhibit");
                 comando
-                    .args(["--what=sleep", "--who=Vitral", "--why=Uma conversa está trabalhando", "--mode=block", "tail", "--pid", &pid, "-f", "/dev/null"])
+                    .args(["--what=sleep", "--who=Vitral", "--why=Uma conversa está trabalhando ou o celular pode chamar", "--mode=block", "tail", "--pid", &pid, "-f", "/dev/null"])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null());
@@ -1965,7 +1993,7 @@ impl Motor {
         for (_, mut processo) in self.processos.drain() {
             processo.matar();
         }
-        self.acertar_trava();
+        self.segurar_acordado(false);
         for (_, (mut processo, _)) in self.sugerindo.drain() {
             processo.matar();
         }
@@ -3676,7 +3704,8 @@ impl Motor {
                         return false;
                     }
                     if let Evento::TextoParcial(pedaco) = &evento {
-                        return match pedaco_de_texto(&mut self.parcial, &self.visiveis, &chat, pedaco) {
+                        let a_vista = if self.no_celular.contains(&chat) { &self.no_celular } else { &self.visiveis };
+                        return match pedaco_de_texto(&mut self.parcial, a_vista, &chat, pedaco) {
                             Pedaco::Nada => false,
                             Pedaco::Cresceu => {
                                 self.texto_chegando.push(chat);
@@ -3695,6 +3724,7 @@ impl Motor {
                 }
                 self.pedido_de_abrir = Some(chat);
             }
+            Sinal::SemJanela(encerrar) => self.pedido_sem_janela = Some(encerrar),
             #[cfg(windows)]
             Sinal::Aviso(aviso) => {
                 cx.show_system_notification(aviso);
@@ -5343,14 +5373,14 @@ fn titulo_gerado_para(chat: &Chat, titulos: &crate::importar::TitulosDaSessao) -
 }
 
 /// Até quantas letras do que o agente disse vão num aviso (o mesmo teto do Paseo).
-const MAX_DA_PREVIA: usize = 220;
+pub(crate) const MAX_DA_PREVIA: usize = 220;
 
 /// O que o agente disse, para caber num aviso do sistema e numa linha do "Enquanto você esteve
 /// fora": sem as marcas de markdown (as do começo da linha, as cercas de código, as réguas, os
 /// links, a ênfase e as crases), numa linha só e com até `limite` letras, cortado numa palavra. O
 /// título ganha dois pontos antes do que vem depois dele, e os itens de lista ficam separados por
 /// " · ". Antes ia a primeira linha crua, e o aviso saía "Terminou: ## Resumo".
-fn previa_da_resposta(resposta: &str, limite: usize) -> String {
+pub(crate) fn previa_da_resposta(resposta: &str, limite: usize) -> String {
     let mut previa = String::new();
     // O que a última linha aproveitada era.
     let (mut depois_de_titulo, mut depois_de_item) = (false, false);

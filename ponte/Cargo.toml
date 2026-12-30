@@ -1,0 +1,22 @@
+# A ponte entre o Vitral do computador e o do celular (src/lib.rs): a conexão cifrada de ponta a
+# ponta, o convite do QR code e os quadros. A mesma crate vai no app do PC e, pelo celular/nucleo,
+# na biblioteca nativa do Android, para os dois lados não discordarem.
+[package]
+name = "vitral-ponte"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/VictorMenegate/vitral"
+publish = false
+
+[dependencies]
+# async-channel: o canal que serve ao tokio daqui e ao executor do app (é o `smol::channel`).
+async-channel = "2"
+data-encoding = "2"
+flate2 = "1.1.10"
+# iroh: QUIC entre os dois aparelhos pela chave pública de cada um, direto quando a rede deixa e por
+# um relay (que só vê bytes cifrados) quando não deixa. Sem `metrics`: ninguém as lê.
+iroh = { version = "1.7.0", default-features = false, features = ["portmapper", "tls-ring-ml-kem"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.55", features = ["io-util", "macros", "rt", "sync", "time"] }

@@ -1,0 +1,20 @@
+# A biblioteca nativa do Vitral para Android: a ponte (../../ponte) com uma porta em JNI para o
+# Kotlin. Quem compila é o celular/nucleo.sh, com o NDK; fora do Android a crate fica vazia.
+[package]
+name = "vitral-celular-nucleo"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/VictorMenegate/vitral"
+publish = false
+
+[lib]
+name = "vitral_celular"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+# jni: a versão que o iroh já usa no Android (netdev).
+jni = "0.21.1"
+serde_json = "1.0.154"
+tokio = { version = "1.55", features = ["rt-multi-thread"] }
+vitral-ponte = { path = "../../ponte" }

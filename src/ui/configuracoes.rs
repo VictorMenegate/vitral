@@ -41,6 +41,7 @@ use crate::{
 };
 
 mod agentes_fora;
+mod celular;
 mod instrucoes;
 /// "100%": o rótulo de um tamanho em relação ao resto.
 const SUFIXO_DE_PORCENTO: &str = "%";
@@ -171,6 +172,8 @@ enum Parte {
     Bots,
     Revisao,
     Notificacoes,
+    /// As conversas daqui no app do Android (`celular`).
+    Celular,
     Memoria,
     Aparencia,
     Atalhos,
@@ -187,12 +190,13 @@ impl Parte {
     /// e o Gemini saíram da coluna para dentro de Agentes, que junta todas as IAs, com a versão, o
     /// Instalar e o Atualizar de cada uma (dono, 26/11/2026: "melhora nas configurações pra ter uma
     /// aba que junte todas"); a parte de cada uma abre por lá.
-    const TODAS: [Parte; 9] = [
+    const TODAS: [Parte; 10] = [
         Parte::Chats,
         Parte::Agentes,
         Parte::Bots,
         Parte::Revisao,
         Parte::Notificacoes,
+        Parte::Celular,
         Parte::Memoria,
         Parte::Aparencia,
         Parte::Atalhos,
@@ -224,6 +228,7 @@ impl Parte {
             Parte::Bots => "Bots",
             Parte::Revisao => "Revisão",
             Parte::Notificacoes => "Notificações",
+            Parte::Celular => "Celular",
             Parte::Memoria => "Memória",
             Parte::Aparencia => "Aparência",
             Parte::Atalhos => "Atalhos",
@@ -242,6 +247,7 @@ impl Parte {
             Parte::Bots => Lucide::Bot,
             Parte::Revisao => Lucide::Eye,
             Parte::Notificacoes => Lucide::Bell,
+            Parte::Celular => Lucide::Smartphone,
             Parte::Memoria => Lucide::Brain,
             Parte::Aparencia => Lucide::Sun,
             Parte::Atalhos => Lucide::Keyboard,
@@ -301,10 +307,12 @@ pub struct Configuracoes {
     microfones: Vec<crate::voz::EntradaDeAudio>,
     /// O diagnóstico acabou de ser copiado.
     diagnostico_copiado: bool,
+    celular: Entity<crate::celular::Celular>,
+    tela_do_celular: celular::TelaDoCelular,
     /// A parte acabou de trocar: ela entra deslizando do lado para onde se foi (o desenho seguinte
     /// leva, e zera).
     entra_de: Option<movimento::De>,
-    _observa: Subscription,
+    _observa: [Subscription; 3],
     _atualizacoes: Subscription,
     /// Aberta, o download conta o progresso (no máximo 2 vezes por segundo).
     _acompanhando: Option<Acompanhando>,
@@ -361,8 +369,13 @@ fn cor_de(cor: Hsla) -> Cor {
 static GRAVACAO_DO_TEMA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl Configuracoes {
-    pub fn new(motor: Entity<Motor>, janela: WeakEntity<super::Janela>, cx: &mut Context<Self>) -> Self {
-        let _observa = cx.observe(&motor, |_, _, cx| cx.notify());
+    pub fn new(motor: Entity<Motor>, celular: Entity<crate::celular::Celular>, janela: WeakEntity<super::Janela>, cx: &mut Context<Self>) -> Self {
+        let _observa = [
+            cx.observe(&motor, |_, _, cx| cx.notify()),
+            cx.observe(&celular, |_, _, cx| cx.notify()),
+            // O código da tela só vale com ela aberta.
+            cx.on_release(|este, cx| este.sair_do_celular(cx)),
+        ];
         let _atualizacoes = cx.observe_global::<Atualizacoes>(|_, cx| cx.notify());
         let _acompanhando = atualizacao::acompanhar_progresso(cx);
         // A linha do Claude Code mostra a versão instalada: ela pode ter mudado por fora (ou pelo
@@ -388,6 +401,8 @@ impl Configuracoes {
             teste_da_notificacao: None,
             microfones: Vec::new(),
             diagnostico_copiado: false,
+            celular,
+            tela_do_celular: celular::TelaDoCelular::default(),
             entra_de: None,
             _observa,
             _atualizacoes,
@@ -778,6 +793,7 @@ impl Configuracoes {
                 if p.na_coluna() == p { na_coluna } else { na_coluna + 1 }
             };
             self.entra_de = Some(movimento::lado_da_navegacao(posicao(self.parte), posicao(parte)));
+            self.sair_do_celular(cx);
         }
         self.parte = parte;
         self.ler_da_parte(cx);
@@ -2168,6 +2184,7 @@ impl Render for Configuracoes {
             Parte::Bots => self.bots.clone().map(IntoElement::into_any_element).into_iter().collect(),
             Parte::Revisao => revisao_grupos,
             Parte::Notificacoes => vec![notificacoes_grupo.into_any_element()],
+            Parte::Celular => self.grupos_do_celular(estreito, window, cx),
             Parte::Memoria => vec![memoria_grupo.into_any_element()],
             Parte::Aparencia => std::iter::once(self.grupo_da_lingua(window, cx).into_any_element())
                 .chain(std::iter::once(tamanho.into_any_element()))
@@ -2354,8 +2371,8 @@ mod testes {
         // Contas ficam dentro do Claude Code (são só do Claude).
         let nomes: Vec<&str> = Parte::TODAS.into_iter().map(Parte::nome).collect();
         // As IAs (Claude Code, Codex, Gemini) moram dentro de Agentes desde 26/11/2026.
-        // Os Bots entraram em 30/11/2026, depois dos Agentes.
-        assert_eq!(nomes, ["Conversas", "Agentes", "Bots", "Revisão", "Notificações", "Memória", "Aparência", "Atalhos", "Atualizações"]);
+        // Os Bots entraram em 30/11/2026, depois dos Agentes. O Celular, em 29/12/2026.
+        assert_eq!(nomes, ["Conversas", "Agentes", "Bots", "Revisão", "Notificações", "Celular", "Memória", "Aparência", "Atalhos", "Atualizações"]);
     }
 
     #[test]

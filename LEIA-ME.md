@@ -865,6 +865,8 @@ componentes do GPUI Kit.
   nela. `vitral --nova <pasta> [mensagem]` cria um chat novo na pasta (relativa à pasta de onde
   você chamou), já com a mensagem enviada; sem ela, o cursor na caixa; o que não é uma pasta só
   avisa.
+  `vitral --fundo` abre sem janela, para o celular, e `vitral --encerrar` fecha o que está aberto (ver
+  **No celular**).
 - **Quando os dados não abrem.** Estado ilegível (e o `.anterior` também), dados de uma versão mais
   nova, ou a migração adiada ou que falhou: a tela de recuperação, sem gravar nada por cima, com
   **Abrir a pasta de dados**, **Tentar de novo**, **Sair** e **Começar do zero**, que pergunta antes,
@@ -3452,6 +3454,119 @@ de voz não pegou direito"; não se sabe qual foi a causa lá, estes são os def
   nunca o texto) ficam em `voz/registro.txt`, nos dados, e entram no **Diagnóstico** que se copia em
   Configurações > Atualizações.
 
+## No celular (Android)
+
+O app do celular mostra e continua as conversas deste computador, de qualquer lugar (dono,
+29/12/2026: "faz ter como eu baixar no meu celular android o vitral e conseguir continuar os chats
+dele se o pc tiver ligado"). O agente roda aqui; o celular é uma janela para cá. Fica em
+Configurações › **Celular**, desligado de fábrica.
+
+**Ligar.** O interruptor abre a ponte, **Mostrar código** dá dois QR codes: o de baixar o app
+(`releases/latest/download/vitral-android.apk`, para a câmera do celular) e o de conectar (para o
+**Ler código** do app). O de conectar vale uma vez, por 10 minutos, e só com aquela tela aberta. Quem
+entrou aparece na lista, e **Remover** o tira na hora.
+
+**O que dá para fazer nele.** A lista como a daqui (o que roda, o que espera você, o resto), a busca,
+renomear, fixar e arquivar; ler a conversa com o trabalho, os arquivos mudados e as imagens; mandar
+mensagem com foto, print ou arquivo, na hora ou para depois da resposta de agora; parar, tentar de
+novo, continuar; permitir ou negar (o perigoso, segurando), aprovar o plano, responder a pergunta;
+trocar o modelo, o esforço e o modo; começar uma conversa numa das pastas que já têm conversa. O que
+ele não tem é o que só faz sentido na mesa: Bots, Ideias, o navegador, o editor.
+
+**Avisos.** Com o app fechado, ele avisa quando uma conversa termina, falha ou pede algo, com
+**Permitir** e **Negar** no próprio aviso. O **Permitir** só aparece no que o aviso mostra inteiro
+(`cabe_no_aviso`): o comando comprido ou perigoso, o arquivo fora da pasta e a ferramenta de um MCP se
+permitem com o app aberto. Com o celular bloqueado, **Permitir** e **Responder** pedem para
+desbloquear antes (até o Android 11, **Permitir** desbloqueia e abre a conversa com o pedido). **Na
+hora** mantém a conexão só enquanto algo roda (o Android mostra que o app está trabalhando), e larga
+em 5 minutos se o computador sumir; **De vez em quando** olha a cada 15 minutos; **Nunca**. Não há
+servidor de avisos no meio, como o do Google: quem avisa é o app, falando com o computador.
+
+### A conexão
+
+- **Sem servidor nosso.** Os dois lados falam pelo [iroh](https://github.com/n0-computer/iroh)
+  (QUIC, MIT/Apache-2.0): cada aparelho tem uma chave, e ela é o endereço dele. A conexão tenta ir
+  direto, na mesma rede ou furando o NAT. Quando as redes não deixam, ela passa por um dos relays
+  públicos que a n0 mantém.
+- **O que o relay vê.** O conteúdo vai cifrado de ponta a ponta (TLS 1.3, com a chave de cada
+  aparelho): nem o relay nem quem está no caminho lê. Ele vê os endereços IP dos dois, os horários e o
+  volume. O computador também publica no DNS da n0 em que relay está, pela chave pública e sem nome.
+  Os relays são gratuitos e sem garantia: fora do ar, só a mesma rede funciona.
+- **Quem entra.** Só quem está em `celulares.json`. O QR code leva a chave pública do computador e um
+  segredo de uso único; o celular prova que tem a chave dele em toda conexão. Quem entra manda nos
+  agentes como você: é o mesmo poder de sentar nesta mesa. Celular perdido: **Remover**, que também
+  descarta o que ele tinha acabado de mandar.
+- **Quem não é daqui.** Sem código na tela, o desconhecido é recusado no aperto de mãos. Com um, tem
+  10 segundos, um canal e 64 KB para mostrar o segredo, e são 32 ao mesmo tempo (`ponte/src/pc.rs`).
+- **Onde ficam as chaves.** Aqui, `celular.chave` (0600) e `celulares.json`, em `~/.config/vitral`. No
+  celular, a chave fica na área particular do app, que os outros apps não leem, e fora de qualquer
+  backup (`noBackupFilesDir`).
+- **O computador precisa estar acordado.** Com **Manter o computador acordado**, na tomada ele não
+  suspende sozinho (a mesma trava de `segurar_acordado`, a do turno longo); na bateria, suspende como
+  sempre.
+
+### Com a janela fechada
+
+Com o celular ligado, fechar a janela não encerra o Vitral (`src/sem_janela.rs`): as conversas seguem
+e o celular continua achando o computador. A pergunta "conversas estão trabalhando" não aparece,
+porque nada para. Na primeira vez em cada abertura, um aviso do sistema diz que ele continua, com o
+botão **Encerrar**. Abrir o Vitral de novo traz a janela como estava, e o clique num aviso também.
+
+- **Encerrar**: o botão do aviso, `vitral --encerrar`, ou desligar **Continuar com a janela fechada**
+  (aí fechar volta a encerrar).
+- **Começar com o computador** roda `vitral --fundo` ao ligar, sem janela: no Linux, um
+  `vitral-fundo.desktop` em `~/.config/autostart`; no Windows, um valor na chave `Run` do usuário. O
+  Hyprland, o sway e outros que se configuram num arquivo podem não ler essa pasta: a dica da opção
+  diz para pôr `vitral --fundo` na configuração deles.
+- **Por dentro.** O `QuitMode` do GPUI vira `Explicit` enquanto `sem_janela::segue` vale. O motor e o
+  `Celular` não são da Janela, e continuam sem ela; a Janela nova lê o arranjo que a de antes gravou.
+
+### Como os dois conversam
+
+- `ponte/` (crate `vitral-ponte`) é o caminho, usado dos dois lados: o aperto de mãos com a versão, o
+  convite, os quadros JSON com tamanho e os pedidos avulsos (imagens, o detalhe de um passo). Os
+  testes de `ponte/tests/dois_lados.rs` ligam um computador e um celular de verdade, na própria
+  máquina.
+- `src/celular.rs` é a entidade do lado de cá. **O celular não tem lógica**: a lista, a conversa e as
+  escolhas saem prontas de `src/ui/mensagens/celular.rs` (as mesmas funções que a janela usa para as
+  palavras, os grupos e os estados), na língua e nas cores daqui, e vão só com o que mudou
+  (`src/celular/sessao.rs`), no máximo uma vez a cada 220 ms (40 ms, a resposta a um toque). O que a
+  pessoa faz lá chega como um `DoCelular` (`src/celular/recados.rs`) e vira a mesma ação do motor que o
+  clique aqui daria.
+- `celular/` é o app: Kotlin e Compose, com a `ponte` embutida numa biblioteca nativa
+  (`celular/nucleo`, por JNI). A conversa que está aberta nele conta como à vista
+  (`Motor.no_celular`): o que chega já entra como lido.
+- Um recado que o celular repete (a rede caiu antes da resposta) não vale por dois: cada um tem número,
+  e os 200 últimos de cada aparelho ficam na memória. A mensagem escrita sem conexão espera nele e sai
+  quando o computador voltar.
+- **Versões.** O computador diz a dele ao conectar. Se for mais nova, o app oferece o APK daquela
+  versão; um bloco que ele não conhece aparece como texto, sem quebrar a conversa.
+
+### Compilar o app
+
+Precisa do JDK 17, do SDK do Android e do NDK (`ANDROID_HOME`, `ANDROID_NDK_HOME`) e dos três alvos
+do Rust (`rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`).
+
+```sh
+celular/nucleo.sh                                      # a biblioteca nativa, para os três processadores
+cd celular
+./gradlew :app:testDebugUnitTest                       # os testes; as fotos das telas saem em app/build/fotos
+./gradlew :app:assembleRelease                         # o APK, sem assinatura
+./assinar.sh app/build/outputs/apk/release/app-release-unsigned.apk vitral-android.apk
+```
+
+- **A versão** é a do `Cargo.toml` da raiz: os dois lados saem juntos, com o mesmo número.
+- **A chave do APK** fica em `~/.config/vitral/chaves` (`android.jks` e `android.senha`) e nos secrets
+  `ANDROID_KEYSTORE` (em base64) e `ANDROID_KEYSTORE_PASSWORD` do environment `release`. **Guarde uma
+  cópia fora do computador**: o Android só instala por cima um APK assinado com a mesma chave, e sem
+  ela todo mundo teria de desinstalar e conectar de novo. A impressão pública está em
+  `pacote/android.sha256`, e o `assinar.sh` recusa outra.
+- **Os desenhos** (os ícones, as marcas dos agentes, o V) saem dos do computador por
+  `celular/desenhos.py`; o resultado é versionado.
+- **Testar o R8.** Só o APK de release passa por ele, e é onde some o que só se chama por reflexão ou
+  pelo JNI (`proguard-rules.pro`): confira com o de release, não com o de debug.
+- `VITRAL_PONTE_LOCAL=1`, no binário de desenvolvimento, usa só endereços da máquina, sem relay.
+
 ## Línguas
 
 Português, inglês e espanhol (26/11/2026; dono: "faz várias línguas pra escolher"). A escolha fica
@@ -3776,6 +3891,10 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
   release em silêncio, confere a pasta, o atalho, o AppUserModelID e a escolha do lançador, abre o
   app pelo atalho e o zip direto, e desinstala conferindo o que sobrou
   (`ferramentas/instalador-windows.ps1`).
+- **O APK do celular** sai no mesmo Release, com o nome fixo `vitral-android.apk` (é o endereço do QR
+  code do app). Um job sem segredo nenhum compila a biblioteca nativa, testa e monta; o `publicar`
+  assina com o `celular/assinar.sh` e o põe no `SHA256SUMS`. No CI, o job `android` faz o mesmo sem
+  assinar.
 - **Assinatura**: minisign (Ed25519). A chave principal e a reserva, sem senha, ficam em
   `~/.config/vitral/chaves` (pasta 700, arquivos 600): a principal também vive no secret
   `MINISIGN_SECRET_KEY` do environment `release`; a reserva nunca vai ao GitHub. Guarde uma cópia
@@ -3907,6 +4026,10 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/dados.rs` | Pasta de dados global (`~/.local/share/vitral`, a configuração em `~/.config/vitral`): caminhos, gravação que aguenta queda de energia (temporário com fsync, `.anterior` por link duro, rename e fsync da pasta), o gravador em segundo plano (que guarda a gravação que falhou para tentar de novo), `carregar` com volta ao `.anterior` e a guarda do `estado.versao-N.json`, a `normalizar` (os dados das versões com projetos: só chats, cada um com a pasta dele), o `formato` dos dados e a `DADOS_GLOBAIS` |
 | `src/migracao.rs` | Migração do Vitral antigo (o `.vitral/` de cada pasta de trabalho) para os dados globais: uma vez só, no primeiro uso, sem escrever nada nas pastas antigas, com o `estado.json` gravado por último; adiada com o Vitral antigo aberto |
 | `src/instancia.rs` | Um Vitral só por usuário: a trava (`flock` em `~/.local/share/vitral.trava`), o socket (`$XDG_RUNTIME_DIR/vitral/vitral.sock`, pasta 0700) por onde uma segunda abertura entrega o pedido e sai, a `Abertura` (`vitral <pasta>`, `--nova <pasta>`) e a reexecução da tela de recuperação |
+| `src/sem_janela.rs` | O Vitral com a janela fechada, enquanto o celular está ligado: quando fechar encerra, abrir a janela de novo, `--fundo`, `--encerrar` e o que o computador abre ao ligar |
+| `src/celular.rs`, `src/celular/` | O lado do computador do app Android: a ponte, o convite, quem entra (`celular.rs`), o que cada celular tem na tela e só o que mudou (`sessao.rs`) e o que ele pede (`recados.rs`); a vista em JSON sai de `src/ui/mensagens/celular.rs` e a tela das Configurações é `src/ui/configuracoes/celular.rs` |
+| `ponte/` | A conexão cifrada entre o computador e o celular (iroh), usada dos dois lados, com os testes que ligam os dois de verdade |
+| `celular/` | O app Android (Kotlin e Compose), a biblioteca nativa dele (`nucleo/`, por JNI) e os scripts `nucleo.sh`, `assinar.sh` e `desenhos.py` |
 | `src/imagens_recebidas.rs` | As imagens que uma ferramenta devolve no resultado: o bloco em base64 (o da API do Claude e o do MCP) vira `ImagemRecebida`, que o motor grava em `imagens/<chat>/` com o hash do conteúdo no nome (`guardar`, `guardar_na_chamada`); os tetos por imagem, por chat e de todas (`podar`), e a faxina de quando o Vitral abre (`varrer`) |
 | `src/importar.rs` | Leitura das conversas do Claude Code (só leitura): a listagem com título, datas, mensagens e se está aberta (o `Filtro.desde` da vigia pula o que não mudou), o histórico como itens da conversa e o registro do que já veio; `importar/subagente.rs` acha e lê o arquivo que o Claude Code grava para cada subagente (`subagents/agent-<id>.jsonl`) |
 | `src/claude.rs` | Processo do Claude Code em `stream-json` (argumentos e ambiente do turno), leitura dos eventos, versão do Claude Code, conferência da sessão, os modelos que ele oferece (o `initialize`, em `atualizar_modelos_oferecidos`) e o detalhe de cada chamada de ferramenta (`detalhe_ferramenta`: o diff do Edit, o começo do Write, o comando do Bash, até 60 linhas de cada lado) |
@@ -3929,7 +4052,7 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/tema.rs` | Tokens da linguagem visual (cores do vidro e das partes pretas, medidas em rem com `r()` e `tam()`, tipografia, sombras e gradientes), tema do GPUI Kit, cores de sintaxe e ícones extras do Lucide |
 | `src/ui/` | O alto da lista (`trilho.rs`: o logo, o menu do Vitral e o sino), a lista (`lateral.rs`), os painéis (`conversa.rs` é a casca: as abas, o cabeçalho, o menu do painel, a doca e o popover de uso da conversa; `mensagens.rs` o que vai dentro, com o cartão de pedido de permissão, o do plano que ficou na conversa e a linha de estado da caixa, `pergunta.rs` o cartão da pergunta com opções (AskUserQuestion) e as respostas dele, e `mensagens/historico.rs` o histórico das conversas trazidas do Claude Code, lido em segundo plano, com paginação automática ao subir, e `mensagens/a_vista.rs` a conta de quais blocos da conversa são montados e as alturas guardadas dos outros, e `mensagens/no_fundo.rs` as linhas dos agentes em segundo plano e a do fim de cada um; `vista_mensagens.rs` as mensagens de cada painel e a lista como vistas com cache; `pilulas.rs` as pílulas da caixa; `fileira.rs` o que cabe na fileira dos controles dela; `checagens.rs` as checagens (teste, typecheck, lint, build) que o turno rodou, para a linha "Trabalhou…"; `paineis.rs` os painéis lado a lado, as abas de cada um e a soltura; `arranjo.rs` como a janela estava ao fechar), `links_arquivo.rs` (os caminhos de arquivo na resposta que viram links e abrem no painel da direita, na linha citada), `composer.rs` (a caixa de mensagem) e `composer_seletores.rs` (os chips, menus e popovers dela), `menus.rs` (o menu da conversa, igual em todo lugar), `dialogos.rs` (Novo chat e a paleta das pastas, renomear, contas, configurações, mencionar arquivo e conversa como contexto), `este_chat.rs` (a direita: onde o chat trabalha), `abas_direita.rs` (as abas da direita), `painel_arquivo.rs` (o arquivo aberto à direita, com a edição, a escolha de linhas e o Ctrl+F dentro do arquivo), `editor_arquivo.rs` (o editor do arquivo aberto: a conta com o disco, a gravação sozinha e o conflito quando o agente grava o mesmo arquivo), `previa_markdown.rs` (o frontmatter e os links da prévia de um .md), `edicao.rs` (a edição de uma chamada posta sobre o arquivo de agora: os dois formatos de diff, os trechos achados e as fileiras), `mencao.rs` (as menções de arquivo como texto e como pílula, no balão e na caixa), `caixa_entrada.rs` (o popover do sino e o Ctrl+G), `resumo.rs` (o freio de ciclo em Esperando você), `abertura.rs` (o que fazer com a pasta e o `--nova` de uma abertura, ao abrir e pelo socket), `recuperacao.rs` (a tela de quando os dados abrem só para leitura, com Começar do zero e Tentar de novo), `uso_plano.rs` (os anéis de uso no canto da janela e o popover deles), `atualizacao.rs` (a atualização: avisos, Novidades, o grupo das Configurações e os textos de cada estado), `fechar.rs` (a pergunta antes de fechar ou reiniciar), `busca_conversa.rs` (o Ctrl+F dentro da conversa: a barra, o índice das ocorrências e o realce), `fila.rs` (a lista das mensagens que esperam o turno, com o Entregar agora), `reenvio.rs` (corrigir e mandar de novo a última mensagem), `rascunhos.rs` (o que você escreveu e não enviou, guardado por conversa no `interface.json`), `imagens.rs` e `visor_imagem.rs` (as imagens do chat e o visor), `seletor_arquivos.rs` (os arquivos da pasta para mencionar com `@` e os ignorados da aba Arquivos), `atalhos.rs` (a tabela única das teclas, que vira os `KeyBinding` e o diálogo "Atalhos do teclado" do `?`), `zoom.rs`, `movimento.rs` (a única porta de animação: durações, curvas, teto de 60 quadros por segundo, entradas e transições, o laço do metal e o `Segurar` do pedido perigoso) |
 | `src/ui/componentes/` | Os componentes da linguagem visual (chip, botões, segmentado, popover, menus, alertas e avisos, cartões de lista, opções, lista de escolha, selos, abas, diálogos, caixa de código), os anéis com fenda e o anel que gira (`graficos.rs`), a moldura dupla, o azulejo e o botão de segurar (`controles.rs`), a placa de metal, o cabeçalho de objeto, a ficha do escolhido e a faixa do pé dos menus (`superficies.rs`), o metal líquido (`metal.rs`, o motor: a chapa da janela, as aberturas e o aro de metal; `malha.rs`, a conta da receita ponto a ponto e a malha do botão do menu), o estado único (o sinal de cada chat) e a vitrine (`--vitrine`) |
-| `pacote/` | `manifesto.py` (o `vitral-versao.json` do release), as chaves públicas (`vitral.pub` e `vitral-reserva.pub`), o `linux/instalar.sh` e o `windows/vitral.iss` (o instalador do Windows, Inno Setup 6) |
+| `pacote/` | `manifesto.py` (o `vitral-versao.json` do release), as chaves públicas (`vitral.pub` e `vitral-reserva.pub`), a impressão da chave do APK (`android.sha256`), o `linux/instalar.sh` e o `windows/vitral.iss` (o instalador do Windows, Inno Setup 6) |
 | `lancador/` | O lançador do Windows (`vitral-lancador`, só a std, o `Vitral.exe` da raiz da instalação): `escolha.rs` lê o `versoes.txt` e escolhe a `app-<versão>`; o `build.rs` põe o ícone, a versão e o manifesto. Fora do Windows o `main` só avisa e sai com 2 |
 | `ferramentas/logo/` | O logo: `v-do-dono.png` (o V que o dono mandou), `rasterizar.py` (tira o V dele e grava o `assets/vitral-v.png`), `icones.py` (o metal com o V por cima: os `assets/vitral-*.png`, o `vitral.ico` e os dois SVG com o PNG embutido) e `previa.py` (a conta do metal em Python, que o `icones.py` usa); ver **Logo**, em **Acabamento** |
 | `ferramentas/instalar-dev.sh` | Só desenvolvimento: compila e instala no layout do app como `<próxima>-dev.<commit>` |

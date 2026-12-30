@@ -109,6 +109,39 @@ jobs:
         shell: bash
         run: cargo test --locked
 
+  # O app do celular: a biblioteca nativa, os testes e o APK como no release (com o R8, que é onde
+  # some o que só se chama por reflexão ou pelo JNI).
+  android:
+    name: Testes (android)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust (versão do rust-toolchain.toml)
+        run: |
+          canal=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$canal" --profile minimal --no-self-update \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: celular
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Biblioteca nativa
+        run: celular/nucleo.sh
+
+      - name: Testes e APK
+        run: |
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          cd celular
+          # Um depois do outro: juntos, o R8 toma o processador dos testes.
+          ./gradlew --no-daemon --console=plain :app:testDebugUnitTest
+          ./gradlew --no-daemon --console=plain :app:assembleRelease
+
   # O cache criado num tag só serve àquele tag; quem aquece o do release é o main. Sem ele, cada
   # release compila do zero (uns 15 a 25 minutos).
   aquecer-release:

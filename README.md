@@ -9,7 +9,8 @@ on your computer. See every command and every edit they make. Put together a tea
 work to each other, run multi-step workflows, let agents use a built-in browser, and talk instead of
 typing.
 
-Free and open source (MIT). Linux and Windows. Interface in English, Portuguese and Spanish.
+Free and open source (MIT). Linux and Windows, with an [Android app](#your-chats-on-your-phone) to
+continue your chats from anywhere. Interface in English, Portuguese and Spanish.
 
 **Works with the coding agents you already use:** Claude Code, Codex CLI, Gemini (Antigravity CLI),
 GitHub Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi and Grok. Vitral uses each agent's own
@@ -92,6 +93,21 @@ to it through a private pipe, with no port open.
 
 ![A bot's chat on the left and, in the right panel, the page it opened as a thumbnail: a shop checkout where it applied a discount code](docs/imagens/navegador.png)
 
+### Your chats on your phone
+
+The Android app shows the chats on your computer and continues them from anywhere, as long as the
+computer is on. Read the answer and the work behind it, reply with a photo or a file, allow or deny
+a request, approve a plan, stop, or start a new chat in one of your folders. It tells you when a chat
+finishes or needs you, with **Allow** and **Deny** on the notification itself.
+
+Turn it on in **Settings › Phone** and scan the code. There is no account and no server of ours: the
+phone and the computer talk directly when the networks let them, and through a public
+[iroh](https://github.com/n0-computer/iroh) relay when they do not. What goes between them is
+encrypted end to end; the relay sees only IP addresses, times and volume. With it on, closing the
+window does not stop Vitral, so the phone still finds the computer.
+
+![The Android app: the chat list with what is running and what is waiting for you, an open chat with the work folded into one line, and a permission request with Allow and Deny](docs/imagens/celular.png)
+
 ### Voice
 
 Click the microphone and talk: the text appears in the message box while you speak, transcribed on
@@ -165,6 +181,17 @@ per user, **no administrator needed**.
 - There is a **portable** `.zip` too: run `vitral.exe` directly. It only tells you about new
   versions, with **Download**, which opens the release page.
 
+### Android 8 or later
+
+On the phone, open
+[`vitral-android.apk`](https://github.com/VictorMenegate/vitral/releases/latest/download/vitral-android.apk)
+and install it. Android asks once to allow installs from the browser. Then, on the computer, open
+**Settings › Phone**, turn it on, and scan **Show code** with the app.
+
+- The phone and the computer should have the same version. When the computer is ahead, the app offers
+  the matching APK.
+- Whoever connects can do what you can do in the app. Lost the phone? **Remove** it in the same place.
+
 ## Verify what you downloaded
 
 Every release file is listed in `SHA256SUMS`, which is signed with **minisign** (Ed25519). The public
@@ -210,7 +237,8 @@ Yes. Each chat works in its folder, and Vitral warns you when two chats edit the
 No. It uses the login and the plan of each agent you already have.
 
 **Does my code or my voice go anywhere new?**
-No. Code goes only where your agent already sends it, and voice is transcribed on your computer.
+No. Code goes only where your agent already sends it, and voice is transcribed on your computer. If you
+turn on the phone app, the chats also go to your phone, encrypted end to end.
 
 ## What Vitral is not
 
@@ -219,6 +247,7 @@ No. Code goes only where your agent already sends it, and voice is transcribed o
   spend more of them.
 - **Not a server.** There is no background service: closing the window leaves what was working
   paused, with **Resume** on the next launch, and workflows on a schedule run while Vitral is open.
+  With the phone app on, it keeps running without the window until you choose **Quit**.
 - **One per user.** Opening it again hands the request to the window that is already open.
 
 ## Building from source

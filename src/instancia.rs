@@ -17,7 +17,7 @@ use std::os::unix::{
 use std::{
     ffi::OsStr,
     fs, io,
-    io::{BufRead as _, BufReader, Write as _},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -34,6 +34,12 @@ pub struct Abertura {
     /// `--fluxo <nome> [entrada]`: roda um fluxo do time (o gatilho de fora, para script e cron).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fluxo: Option<(String, Option<String>)>,
+    /// `--fundo`: sem janela, para o celular (`sem_janela`). É o que o computador roda ao ligar.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fundo: bool,
+    /// `--encerrar`: fecha o Vitral aberto, também o que está sem janela.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encerrar: bool,
 }
 
 impl Abertura {
@@ -41,6 +47,12 @@ impl Abertura {
     /// `atual`; inválida, só avisa e fica de fora) e `--nova` leva a pasta do chat novo (também
     /// relativa a `atual`; a que não existe vai como veio, e a janela avisa) e, se vier, a mensagem.
     pub fn de_args(args: &[String], atual: &Path) -> Abertura {
+        // Estes dois vão sozinhos: não abrem nada.
+        for (opcao, abertura) in [("--fundo", Abertura { fundo: true, ..Abertura::default() }), ("--encerrar", Abertura { encerrar: true, ..Abertura::default() })] {
+            if args.iter().any(|a| a == opcao) {
+                return abertura;
+            }
+        }
         // `--fluxo <nome> [entrada]` vai sozinho: não abre pasta nem chat.
         if let Some(i) = args.iter().position(|a| a == "--fluxo") {
             let nome = args.get(i + 1).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
@@ -67,7 +79,7 @@ impl Abertura {
             };
             (!destino.is_empty()).then(|| (destino, args.get(i + 2).cloned().filter(|m| !m.trim().is_empty())))
         });
-        Abertura { pasta, nova, fluxo: None }
+        Abertura { pasta, nova, ..Abertura::default() }
     }
 
     pub fn vazia(&self) -> bool {
@@ -118,6 +130,38 @@ fn responder(linha: &str, senha: &str, envia: &Sender<Abertura>) -> Option<&'sta
     }
 }
 
+#[cfg(unix)]
+type Conexao = UnixStream;
+#[cfg(windows)]
+type Conexao = TcpStream;
+
+/// O maior pedido, e quanto quem abriu o canal tem para o dizer inteiro.
+const MAIOR_PEDIDO: usize = 1024 * 1024;
+const PRAZO_DO_PEDIDO: Duration = Duration::from_secs(2);
+
+/// A linha do pedido. Quem abre o canal e não diz nada, ou não para de dizer, não segura os outros.
+fn ler_linha(conexao: &Conexao, prazo: Duration) -> io::Result<String> {
+    let ate = Instant::now() + prazo;
+    let (mut linha, mut parte) = (Vec::new(), [0; 4096]);
+    loop {
+        let falta = ate.saturating_duration_since(Instant::now());
+        if falta.is_zero() || linha.len() > MAIOR_PEDIDO {
+            return Err(io::Error::other("o pedido não chegou inteiro"));
+        }
+        conexao.set_read_timeout(Some(falta))?;
+        let mut entrada = conexao;
+        let n = match entrada.read(&mut parte) {
+            Err(erro) if erro.kind() == io::ErrorKind::Interrupted => continue,
+            lido => lido?,
+        };
+        let fim = parte[..n].iter().position(|b| *b == b'\n');
+        linha.extend(&parte[..fim.unwrap_or(n)]);
+        if n == 0 || fim.is_some() {
+            return String::from_utf8(linha).map_err(io::Error::other);
+        }
+    }
+}
+
 /// Abre o socket (a pasta com 0700; um socket velho, de um Vitral que caiu, sai antes) e uma
 /// thread que recebe os pedidos e os guarda até alguém ler: a janela ainda nem existe.
 #[cfg(unix)]
@@ -135,11 +179,7 @@ pub fn ouvir(socket: &Path) -> io::Result<Receiver<Abertura>> {
     let (envia, recebe) = unbounded();
     std::thread::spawn(move || {
         for conexao in ouvinte.incoming().flatten() {
-            let _ = conexao.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut linha = String::new();
-            if BufReader::new(&conexao).read_line(&mut linha).is_err() {
-                continue;
-            }
+            let Ok(linha) = ler_linha(&conexao, PRAZO_DO_PEDIDO) else { continue };
             let Some(resposta) = responder(&linha, "", &envia) else { return };
             let _ = (&conexao).write_all(resposta.as_bytes());
         }
@@ -158,11 +198,7 @@ pub fn ouvir(arquivo: &Path) -> io::Result<Receiver<Abertura>> {
     let (envia, recebe) = unbounded();
     std::thread::spawn(move || {
         for conexao in ouvinte.incoming().flatten() {
-            let _ = conexao.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut linha = String::new();
-            if BufReader::new(&conexao).read_line(&mut linha).is_err() {
-                continue;
-            }
+            let Ok(linha) = ler_linha(&conexao, PRAZO_DO_PEDIDO) else { continue };
             let Some(resposta) = responder(&linha, &senha, &envia) else { return };
             let _ = (&conexao).write_all(resposta.as_bytes());
         }
@@ -277,7 +313,7 @@ mod testes {
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
         fs::write(&socket, "").unwrap();
         let pedidos = ouvir(&socket).unwrap();
-        let abertura = Abertura { pasta: Some(pasta.clone()), nova: Some(("loja".into(), Some("oi".into()))), fluxo: None };
+        let abertura = Abertura { pasta: Some(pasta.clone()), nova: Some(("loja".into(), Some("oi".into()))), ..Abertura::default() };
         entregar(&socket, &abertura, Duration::from_secs(5)).unwrap();
         assert_eq!(pedidos.recv_blocking().unwrap(), abertura);
         #[cfg(unix)]
@@ -292,10 +328,37 @@ mod testes {
         let _ = fs::remove_dir_all(&pasta);
     }
 
+    /// Quem abre o canal e fala pela metade, ou não para de falar, não segura quem vem depois.
+    #[cfg(unix)]
+    #[test]
+    fn a_linha_tem_prazo_e_tamanho() {
+        let (mut fala, ouve) = UnixStream::pair().unwrap();
+        fala.write_all("olá\nresto".as_bytes()).unwrap();
+        assert_eq!(ler_linha(&ouve, PRAZO_DO_PEDIDO).unwrap(), "olá");
+        // Um byte de vez em quando não estica o prazo.
+        let (mut fala, ouve) = UnixStream::pair().unwrap();
+        let pinga = std::thread::spawn(move || {
+            while fala.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let agora = Instant::now();
+        assert!(ler_linha(&ouve, Duration::from_millis(200)).is_err());
+        assert!(agora.elapsed() < Duration::from_secs(2));
+        drop(ouve);
+        pinga.join().unwrap();
+        // Sem fim, para no tamanho.
+        let (mut fala, ouve) = UnixStream::pair().unwrap();
+        let enche = std::thread::spawn(move || while fala.write_all(&[b'x'; 65536]).is_ok() {});
+        assert!(ler_linha(&ouve, Duration::from_secs(30)).is_err());
+        drop(ouve);
+        enche.join().unwrap();
+    }
+
     #[test]
     fn sem_a_senha_o_pedido_nao_entra() {
         let (envia, recebe) = unbounded();
-        let json = serde_json::to_string(&Abertura { pasta: None, nova: Some(("loja".into(), None)), fluxo: None }).unwrap();
+        let json = serde_json::to_string(&Abertura { nova: Some(("loja".into(), None)), ..Abertura::default() }).unwrap();
         assert_eq!(responder(&format!("abc {json}\n"), "abc", &envia), Some("ok\n"));
         assert_eq!(recebe.try_recv().unwrap().nova, Some(("loja".into(), None)));
         assert_eq!(responder(&format!("xyz {json}\n"), "abc", &envia), Some("?\n"));
@@ -321,7 +384,7 @@ mod testes {
         assert_eq!(Abertura::de_args(&args(&["nao-existe"]), &pasta), Abertura::default());
         assert_eq!(
             Abertura::de_args(&args(&["--nova", "site", "faça o rodapé"]), &pasta),
-            Abertura { pasta: None, nova: Some(("site".into(), Some("faça o rodapé".into()))), fluxo: None }
+            Abertura { nova: Some(("site".into(), Some("faça o rodapé".into()))), ..Abertura::default() }
         );
         // A pasta do `--nova` vale como a do argumento: relativa a `atual` e canônica.
         let loja = Abertura::de_args(&args(&["--nova", "loja"]), &pasta).nova;
@@ -333,12 +396,15 @@ mod testes {
         assert!(!gatilho.vazia() && Abertura::de_args(&args(&["--fluxo"]), &pasta).vazia());
         assert_eq!(Abertura::de_args(&args(&["--fluxo", "Relatório"]), &pasta).fluxo, Some(("Relatório".into(), None)));
         let os_dois = Abertura::de_args(&args(&["loja", "--nova", "loja", "oi"]), &pasta);
-        assert_eq!(os_dois, Abertura { pasta: Some(canonica), nova: Some((caminho.clone(), Some("oi".into()))), fluxo: None });
+        assert_eq!(os_dois, Abertura { pasta: Some(canonica), nova: Some((caminho.clone(), Some("oi".into()))), ..Abertura::default() });
         // A linha que vai pelo canal.
         let linha = serde_json::to_value(&os_dois).unwrap();
         assert_eq!(linha["nova"], serde_json::json!([caminho, "oi"]));
-        let so_destino = serde_json::to_value(Abertura { pasta: None, nova: Some(("x".into(), None)), fluxo: None }).unwrap();
+        let so_destino = serde_json::to_value(Abertura { nova: Some(("x".into(), None)), ..Abertura::default() }).unwrap();
         assert_eq!(so_destino, serde_json::json!({"pasta": null, "nova": ["x", null]}));
+        // O que o computador roda ao ligar e o que fecha o Vitral que está sem janela.
+        assert_eq!(Abertura::de_args(&args(&["--fundo"]), &pasta), Abertura { fundo: true, ..Abertura::default() });
+        assert_eq!(Abertura::de_args(&args(&["--encerrar"]), &pasta), Abertura { encerrar: true, ..Abertura::default() });
         let _ = fs::remove_dir_all(&pasta);
     }
 }

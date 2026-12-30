@@ -132,7 +132,7 @@ impl Faixa {
 
 /// Meia-noite, no fuso local, do dia de `instante`. Num dia em que o horário de verão começa à
 /// meia-noite, ela não existe e vale a 1h (como no `mktime`).
-fn meia_noite_local(instante: u64) -> u64 {
+pub(super) fn meia_noite_local(instante: u64) -> u64 {
     use chrono::{Local, TimeDelta};
     let dia = crate::modelo::no_fuso_local(instante as i64).date_naive().and_time(chrono::NaiveTime::MIN);
     let inicio = [dia, dia + TimeDelta::hours(1)].into_iter().find_map(|hora| hora.and_local_timezone(Local).earliest());
@@ -140,6 +140,11 @@ fn meia_noite_local(instante: u64) -> u64 {
         Some(inicio) if inicio >= 0 => inicio as u64,
         _ => instante - instante % 86_400,
     }
+}
+
+/// A faixa de data de uma conversa parada, pela posição dela na lista (`Faixa::TODAS`).
+pub(super) fn faixa(instante: u64, hoje: u64) -> u64 {
+    Faixa::de(instante, hoje) as u64
 }
 
 /// Uma conversa da lista e o que ela espera de você.
@@ -182,6 +187,12 @@ impl Causa {
             PendenciaDoMotor::Erro { texto, .. } => Causa::Erro(texto.clone()),
             PendenciaDoMotor::Nova { .. } => return None,
         })
+    }
+
+    /// O rótulo, na língua da interface, e o detalhe dele ("Permissão" e "Bash · ls").
+    pub(super) fn em_palavras(&self) -> (String, String) {
+        let (_, rotulo, detalhe) = self.partes();
+        (crate::i18n::traduzir(rotulo).into_owned(), detalhe)
     }
 
     /// O sinal, o rótulo e o detalhe que vem depois dele.

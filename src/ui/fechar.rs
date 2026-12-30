@@ -136,7 +136,12 @@ impl Janela {
         self.gravar_editor_ao_sair(cx);
         self.gravar_arranjo_ao_sair();
         if let Some(motor) = &self.motor {
-            motor.update(cx, |m, _| m.gravar_antes_de_fechar());
+            // Com o celular ligado, o motor continua sem a janela: não há o que ele largar.
+            if crate::sem_janela::segue(motor.read(cx)) {
+                motor.update(cx, |m, _| m.janela_fechou());
+            } else {
+                motor.update(cx, |m, _| m.gravar_antes_de_fechar());
+            }
         }
     }
 
@@ -158,7 +163,10 @@ impl Janela {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let n = self.motor.as_ref().map_or(0, |m| m.read(cx).trabalhando());
+        let n = self.motor.as_ref().map(|m| m.read(cx)).map_or(0, |m| {
+            // Fechar com o celular ligado não para conversa nenhuma.
+            if parar == Parar::Fechar && crate::sem_janela::segue(m) { 0 } else { m.trabalhando() }
+        });
         let em_risco = self.texto_do_editor_em_risco(cx);
         if n == 0 && em_risco.is_none() {
             return true;

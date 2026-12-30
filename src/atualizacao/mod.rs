@@ -118,6 +118,12 @@ pub fn sem_janela(argumentos: &[String]) -> Option<i32> {
     None
 }
 
+/// O que fica gravado para abrir o Vitral depois: o binário que o menu abre (o da versão instalada,
+/// que continua valendo quando ela se atualiza) ou, sem nada instalado, este.
+pub fn binario_do_menu() -> Option<PathBuf> {
+    instalador::Raiz::do_usuario().map(|raiz| raiz.binario_atual()).filter(|c| c.exists()).or_else(|| std::env::current_exe().ok())
+}
+
 /// O nome com a versão, na dica do cabeçalho do menu do logo.
 pub fn rotulo() -> String {
     format!("Vitral {VERSAO}")

@@ -1,0 +1,9 @@
+# O que o Gradle e o celular/nucleo.sh geram, e uma chave de assinatura (que nunca entra aqui).
+.gradle/
+.kotlin/
+build/
+app/build/
+app/src/main/jniLibs/
+local.properties
+*.jks
+*.keystore

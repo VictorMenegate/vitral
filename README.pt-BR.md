@@ -9,7 +9,9 @@ tempo, lado a lado, cada um trabalhando direto numa pasta do seu computador. Vej
 cada edição que eles fazem. Monte um time de bots que passam trabalho um para o outro, rode fluxos
 de várias etapas, deixe os agentes usarem um navegador embutido e fale em vez de digitar.
 
-Gratuito e de código aberto (MIT). Linux e Windows. Interface em português, inglês e espanhol.
+Gratuito e de código aberto (MIT). Linux e Windows, com um
+[app para Android](#as-suas-conversas-no-celular) para continuar as conversas de qualquer lugar.
+Interface em português, inglês e espanhol.
 
 **Funciona com os agentes que você já usa:** Claude Code, Codex CLI, Gemini (Antigravity CLI),
 GitHub Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi e Grok. O Vitral usa o login e o plano
@@ -93,6 +95,21 @@ Linux, o Vitral fala com ele por um cano privado, sem porta aberta.
 
 ![A conversa de um bot à esquerda e, no painel da direita, a página que ele abriu em miniatura: o pagamento de uma loja onde ele aplicou um cupom](docs/imagens/navegador.png)
 
+### As suas conversas no celular
+
+O app para Android mostra as conversas do seu computador e as continua de qualquer lugar, com o
+computador ligado. Leia a resposta e o trabalho por trás dela, responda com foto ou arquivo, permita
+ou negue um pedido, aprove um plano, pare, ou comece uma conversa numa das suas pastas. Ele avisa
+quando uma conversa termina ou precisa de você, com **Permitir** e **Negar** no próprio aviso.
+
+Ligue em **Configurações › Celular** e leia o código. Não há conta nem servidor nosso: o celular e o
+computador falam direto quando as redes deixam, e por um relay público do
+[iroh](https://github.com/n0-computer/iroh) quando não deixam. O que passa entre os dois vai cifrado
+de ponta a ponta; o relay vê só os endereços IP, os horários e o volume. Com ele ligado, fechar a
+janela não encerra o Vitral, e o celular continua achando o computador.
+
+![O app para Android: a lista de conversas com o que está rodando e o que espera você, uma conversa aberta com o trabalho dobrado numa linha, e um pedido de permissão com Permitir e Negar](docs/imagens/celular.png)
+
 ### Voz
 
 Clique no microfone e fale: o texto vai aparecendo na caixa enquanto você fala, transcrito no seu
@@ -165,6 +182,17 @@ instalação é por usuário, **sem administrador**.
 - Há também o `.zip` **portátil**: rode o `vitral.exe` direto. Ele só avisa das versões novas, com
   **Baixar**, que abre a página do release.
 
+### Android 8 ou mais novo
+
+No celular, abra o
+[`vitral-android.apk`](https://github.com/VictorMenegate/vitral/releases/latest/download/vitral-android.apk)
+e instale. O Android pede uma vez para liberar a instalação pelo navegador. Depois, no computador,
+abra **Configurações › Celular**, ligue, e leia o código de **Mostrar código** com o app.
+
+- O celular e o computador devem ter a mesma versão. Quando o do computador é mais novo, o app
+  oferece o APK certo.
+- Quem conecta pode fazer o que você faz no app. Perdeu o celular? **Remover**, no mesmo lugar.
+
 ## Conferir o que você baixou
 
 Todo arquivo do release está no `SHA256SUMS`, assinado com **minisign** (Ed25519). A chave pública
@@ -211,7 +239,8 @@ Dá. Cada conversa trabalha na pasta dela, e o Vitral avisa quando duas editam o
 Não. Usa o login e o plano de cada agente que você já tem.
 
 **O meu código ou a minha voz vão para algum lugar novo?**
-Não. O código só vai para onde o seu agente já manda, e a voz é transcrita no seu computador.
+Não. O código só vai para onde o seu agente já manda, e a voz é transcrita no seu computador. Com o
+app do celular ligado, as conversas também vão para o seu celular, cifradas de ponta a ponta.
 
 ## O que o Vitral não é
 
@@ -220,6 +249,7 @@ Não. O código só vai para onde o seu agente já manda, e a voz é transcrita 
   tempo gastam mais deles.
 - **Não é um servidor.** Não há serviço em segundo plano: fechar a janela deixa parado o que
   trabalhava, com **Retomar** na próxima abertura, e os fluxos com hora rodam com o Vitral aberto.
+  Com o celular ligado, ele segue sem a janela até você escolher **Encerrar**.
 - **Um por usuário.** Abrir de novo passa o pedido para a janela que já está aberta.
 
 ## Para desenvolver

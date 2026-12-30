@@ -367,7 +367,8 @@ impl Janela {
         // O caminho só na dica: no cabeçalho, ele não diz nada a quem usa.
         let dica: SharedString = tr!("Gravadas em {caminho}", caminho = com_til(&motor.read(cx).dados.arquivo_config()));
         let janela = cx.entity().downgrade();
-        let vista = cx.new(|cx| onde(Configuracoes::new(motor, janela, cx)));
+        let celular = self.celular.clone();
+        let vista = cx.new(|cx| onde(Configuracoes::new(motor, celular, janela, cx)));
         // Aberta direto numa parte, ela lê o que a parte mostra (as versões, a conta), como ao
         // entrar nela pela coluna.
         vista.update(cx, Configuracoes::ler_da_parte);

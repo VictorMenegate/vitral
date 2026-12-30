@@ -8,6 +8,7 @@ mod agente_acp;
 mod agente_codex;
 mod agente_gemini;
 mod atualizacao;
+mod celular;
 mod claude;
 mod cli_agentes;
 mod codex;
@@ -40,6 +41,7 @@ mod perfis;
 mod processos;
 mod prompts;
 mod queda;
+mod sem_janela;
 mod sistema;
 mod tema;
 mod ui;
@@ -52,7 +54,6 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 fn main() {
@@ -114,6 +115,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // `vitral --encerrar` sem nenhum aberto: não há o que fechar.
+    if abertura.encerrar {
+        return;
+    }
     // A versão nova que não abriu duas vezes nesta sessão do PC volta para a anterior, com os mesmos
     // argumentos (só na versão instalada). Depois da trava, para não contar a abertura que só entrega
     // o pedido ao Vitral aberto; antes da migração, para contar a que cai migrando. A volta só vai
@@ -184,16 +189,13 @@ fn main() {
             if tema::definir_paleta(&motor.read(cx).config.paleta) {
                 tema::reaplicar_cores(cx);
             }
-            let opcoes = WindowOptions {
-                // O tamanho de quando fechou (e maximizada, se estava); na primeira vez, 1440 por 920.
-                window_bounds: Some(ui::arranjo::limites_da_janela(cx)),
-                window_min_size: Some(size(px(ui::arranjo::TAMANHO_MINIMO.0), px(ui::arranjo::TAMANHO_MINIMO.1))),
-                // Já no nível guardado, para o primeiro quadro não sair com o fundo de outro.
-                window_background: fundo_inicial(motor.read(cx).config.transparencia),
-                window_decorations: Some(WindowDecorations::Client),
-                app_id: Some("vitral".into()),
-                ..TitleBar::window_options()
-            };
+            // Depois da língua e das cores: o celular recebe as palavras e as cores da janela.
+            let celular = cx.new(|cx| celular::Celular::new(motor.clone(), cx));
+            // `vitral --fundo` com o celular desligado: não há por que ficar.
+            let so_fundo = abertura.fundo;
+            if so_fundo && !sem_janela::segue(motor.read(cx)) {
+                return cx.quit();
+            }
             motor.update(cx, |m, cx| {
                 if let Some(relatorio) = &relatorio {
                     m.migracao_concluida(relatorio, cx);
@@ -206,14 +208,13 @@ fn main() {
                 m.importar_na_abertura(primeiro_uso, cx);
                 m.pedir_abertura(abertura, cx);
             });
+            sem_janela::iniciar(&motor, &celular, cx);
             // Os pedidos de outras aberturas, que esperaram a janela.
             if let Some(pedidos) = pedidos {
-                let motor = motor.downgrade();
+                let (motor, celular) = (motor.clone(), celular.clone());
                 cx.spawn(async move |cx| {
                     while let Ok(abertura) = pedidos.recv().await {
-                        if motor.update(cx, |m, cx| m.pedir_abertura(abertura, cx)).is_err() {
-                            break;
-                        }
+                        cx.update(|cx| sem_janela::atender(abertura, &motor, &celular, cx));
                     }
                 })
                 .detach();
@@ -228,14 +229,13 @@ fn main() {
                 })
                 .detach();
             }
-            gpui_kit::open_window(opcoes, cx, move |window, cx| {
-                window.set_window_title("Vitral");
-                // 10 s depois do primeiro quadro, a versão nova abriu direito.
-                window.on_next_frame(|_, cx| atualizacao::primeiro_quadro(cx));
-                cx.new(|cx| ui::Janela::new(motor, window, cx))
-            })
-            .expect("não abriu a janela");
-            cx.activate(true);
+            if so_fundo {
+                motor.update(cx, |m, _| m.sem_a_janela());
+                // Sem o primeiro quadro, é a esta altura que a versão nova abriu direito.
+                atualizacao::primeiro_quadro(cx);
+            } else {
+                sem_janela::mostrar(&motor, &celular, cx);
+            }
         });
 }
 

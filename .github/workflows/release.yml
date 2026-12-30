@@ -6,6 +6,8 @@
 # o -instalador.exe (Inno Setup, pacote/windows/vitral.iss), somados no SHA256SUMS e no manifesto
 # como os do Linux. Enquanto a variável WINDOWS_OBRIGATORIO não é true (a mesma do ci.yml), uma falha
 # do Windows não segura o release: ele sai só com o Linux, com um aviso.
+#
+# Celular: o vitral-android.apk (celular/), assinado com a chave própria dele no `publicar`.
 name: Release
 
 on:
@@ -244,12 +246,64 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # O app do celular: a biblioteca nativa dos três processadores e o APK, ainda sem assinatura. A
+  # chave só existe no environment do `publicar`, que assina.
+  android:
+    name: Compilar (android)
+    needs: versao
+    runs-on: ubuntu-24.04
+    env:
+      VERSAO: ${{ needs.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.versao.outputs.commit }}
+          persist-credentials: false
+
+      - name: Rust (versão do rust-toolchain.toml)
+        run: |
+          canal=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$canal" --profile minimal --no-self-update \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustc --version
+
+      # Quem salva é o ci.yml no main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: celular
+          save-if: false
+
+      - name: Biblioteca nativa
+        run: celular/nucleo.sh
+
+      - name: Testes e APK
+        run: |
+          set -euo pipefail
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          # Um depois do outro: juntos, o R8 toma o processador dos testes.
+          (cd celular && ./gradlew --no-daemon --console=plain :app:testDebugUnitTest)
+          (cd celular && ./gradlew --no-daemon --console=plain :app:assembleRelease)
+          mkdir -p dist
+          cp celular/app/build/outputs/apk/release/app-release-unsigned.apk dist/vitral-android-sem-assinatura.apk
+          # A versão que o celular compara com a do computador é a deste release.
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$aapt2" dump badging dist/vitral-android-sem-assinatura.apk > ficha.txt
+          grep -q "versionName='$VERSAO'" ficha.txt || { echo "::error::a versão do APK não é a $VERSAO"; head -1 ficha.txt; exit 1; }
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacote-android
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
   publicar:
     name: Assinar e publicar
-    needs: [versao, compilar]
+    needs: [versao, compilar, android]
     if: needs.versao.outputs.publicar == 'true'
     runs-on: ubuntu-24.04
-    environment: release # o secret da chave só existe aqui
+    environment: release # os secrets das chaves só existem aqui
     permissions:
       contents: write
     env:
@@ -274,6 +328,23 @@ jobs:
         run: |
           awk -v v="## $SECAO" '$0 == v {achou = 1; next} achou && /^## / {exit} achou {print}' NOVIDADES.md > notas.md
           grep -q '[^[:space:]]' notas.md || { echo "::error::a seção '## $SECAO' do NOVIDADES.md está vazia"; exit 1; }
+
+      # O nome é fixo: é o endereço que o QR code do computador mostra
+      # (releases/latest/download/vitral-android.apk).
+      - name: Assinar o APK
+        env:
+          CHAVE: ${{ secrets.ANDROID_KEYSTORE }}
+          SENHA: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CHAVE" ] || [ -z "$SENHA" ]; then
+            echo "::error::faltam os secrets ANDROID_KEYSTORE e ANDROID_KEYSTORE_PASSWORD no environment release"; exit 1
+          fi
+          export ANDROID_CHAVE="$RUNNER_TEMP/android.jks" ANDROID_SENHA="$RUNNER_TEMP/android.senha"
+          trap 'shred -u "$ANDROID_CHAVE" "$ANDROID_SENHA" 2>/dev/null || rm -f "$ANDROID_CHAVE" "$ANDROID_SENHA"' EXIT
+          (umask 077; printf '%s' "$CHAVE" | base64 -d > "$ANDROID_CHAVE"; printf '%s' "$SENHA" > "$ANDROID_SENHA")
+          celular/assinar.sh dist/vitral-android-sem-assinatura.apk dist/vitral-android.apk
+          rm dist/vitral-android-sem-assinatura.apk
 
       - name: Manifesto e somas
         run: |

@@ -101,6 +101,10 @@ use crate::{
 };
 use componentes::{Flutuante as _, TamanhoBotao, botao_icone, metal};
 
+/// O que o app do celular usa daqui (`crate::celular`): a vista em JSON e as escolhas da caixa.
+pub(crate) use composer::{escolher_modelo, esforco_existe, modo_existe};
+pub(crate) use mensagens::celular as vista_do_celular;
+
 actions!(vitral, [NovaConversa, Buscar, AlternarPainel, AlternarLista]);
 actions!(vitral, [IrParaPainel1, IrParaPainel2, IrParaPainel3, IrParaPainel4]);
 actions!(vitral, [FecharGaveta]);
@@ -554,6 +558,7 @@ pub enum Filtro {
 
 pub struct Janela {
     motor: Option<Entity<Motor>>,
+    celular: Entity<crate::celular::Celular>,
     selecionado: Option<String>,
     filtro: Filtro,
     busca: Entity<InputState>,
@@ -999,7 +1004,7 @@ fn linha_dos_quadros(quadros: u32, campo: Option<(u32, Duration)>) -> String {
 }
 
 impl Janela {
-    pub fn new(motor: Entity<Motor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(motor: Entity<Motor>, celular: Entity<crate::celular::Celular>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         iniciar_contador_de_quadros(cx);
         // As miniaturas do navegador ao vivo: confere 10 vezes por segundo se o vídeo de alguma
         // página à vista no painel mudou (02/12/2026). Sem navegador, sai na hora.
@@ -1158,6 +1163,7 @@ impl Janela {
             paginas_abertas: Vec::new(),
             flutuante: None,
             motor: None,
+            celular,
             selecionado: None,
             filtro: Filtro::Todos,
             busca,

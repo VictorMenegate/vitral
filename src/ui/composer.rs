@@ -36,7 +36,8 @@ use crate::{
 mod seletores;
 
 use seletores::Barra;
-pub(super) use seletores::{barras_do_esforco, descricao_do_codex, rotulo_com_gatilho};
+pub(crate) use seletores::escolher_modelo;
+pub(super) use seletores::{agentes_e_modelos, barras_do_esforco, descricao_do_codex, nomes_do_modelo, rotulo_com_gatilho};
 pub(super) use seletores::Abertos as AbertosDoModelo;
 
 /// (valor, nome, descrição) dos modos de permissão do Claude Code.
@@ -518,6 +519,16 @@ pub(super) fn completar(texto: &str, inicio: usize, valor: &str) -> String {
     format!("{}{valor} ", &texto[..inicio])
 }
 
+/// O valor é o de um modo de permissão?
+pub(crate) fn modo_existe(valor: &str) -> bool {
+    MODOS.iter().any(|(v, _, _)| *v == valor)
+}
+
+/// O valor é o de um esforço?
+pub(crate) fn esforco_existe(valor: &str) -> bool {
+    ESFORCOS.iter().any(|(v, _)| *v == valor)
+}
+
 pub fn nome_do_modo(valor: &str) -> &'static str {
     MODOS
         .iter()
@@ -535,7 +546,7 @@ fn descricao_do_modo(valor: &str) -> &'static str {
 }
 
 /// Posição do esforço em `ESFORCOS` (valor desconhecido conta como Auto).
-fn indice_esforco(valor: &str) -> usize {
+pub(super) fn indice_esforco(valor: &str) -> usize {
     ESFORCOS.iter().position(|(v, _)| *v == valor).unwrap_or(0)
 }
 
@@ -565,7 +576,7 @@ pub fn gastar_chave(armados: &mut HashSet<String>, chat: &str, texto: &str) -> b
 }
 
 /// O Haiku 4 não usa esforço: o Claude Code descarta o valor sozinho.
-fn usa_esforco(em_uso: Option<&str>) -> bool {
+pub(super) fn usa_esforco(em_uso: Option<&str>) -> bool {
     !em_uso.is_some_and(|m| m.starts_with("claude-haiku-4"))
 }
 
@@ -2449,8 +2460,9 @@ fn rotulo_modelo(escolhido: &str, em_uso: Option<&str>) -> String {
         return em_uso.unwrap_or_else(|| tr!("Padrão").to_string());
     }
     match MODELOS.iter().find(|(v, _)| *v == escolhido) {
+        // Só o apelido de volta não diz a versão: fica o nome da lista.
         Some((_, nome)) => em_uso
-            .filter(|m| m.to_lowercase().starts_with(escolhido))
+            .filter(|m| m != escolhido && m.to_lowercase().starts_with(escolhido))
             .unwrap_or_else(|| nome.to_string()),
         // Conversas antigas guardaram o nome completo do modelo, que não está na lista.
         None => nome_curto_modelo(escolhido),
@@ -2706,6 +2718,7 @@ mod testes_caixa {
         // Trocou para outro modelo e o turno ainda não rodou: o nome da lista.
         assert_eq!(rotulo_modelo("sonnet", Some("claude-opus-5-5")), "Sonnet");
         assert_eq!(rotulo_modelo("haiku", None), "Haiku");
+        assert_eq!(rotulo_modelo("opus", Some("opus")), "Opus");
         assert_eq!(rotulo_modelo("claude-sonnet-4-5-20250929", None), "Sonnet 4.5");
     }
 

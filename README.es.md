@@ -10,7 +10,9 @@ cada comando y cada edición que hacen. Arma un equipo de bots que se pasan el t
 ejecuta flujos de varias etapas, deja que los agentes usen un navegador integrado y habla en vez de
 escribir.
 
-Gratuito y de código abierto (MIT). Linux y Windows. Interfaz en español, inglés y portugués.
+Gratuito y de código abierto (MIT). Linux y Windows, con una
+[app para Android](#tus-conversaciones-en-el-móvil) para continuar tus conversaciones desde cualquier
+lugar. Interfaz en español, inglés y portugués.
 
 **Funciona con los agentes que ya usas:** Claude Code, Codex CLI, Gemini (Antigravity CLI), GitHub
 Copilot CLI, Cursor Agent, OpenCode, Qwen Code, Kimi y Grok. Vitral usa el inicio de sesión y el
@@ -96,6 +98,22 @@ privado, sin ningún puerto abierto.
 
 ![La conversación de un bot a la izquierda y, en el panel derecho, la página que abrió en miniatura: el pago de una tienda donde aplicó un código de descuento](docs/imagens/navegador.png)
 
+### Tus conversaciones en el móvil
+
+La app para Android muestra las conversaciones de tu computadora y las continúa desde cualquier
+lugar, con la computadora encendida. Lee la respuesta y el trabajo que hay detrás, responde con una
+foto o un archivo, permite o niega un pedido, aprueba un plan, detén, o empieza una conversación en
+una de tus carpetas. Te avisa cuando una conversación termina o te necesita, con **Permitir** y
+**Denegar** en el propio aviso.
+
+Actívala en **Configuración › Móvil** y lee el código. No hay cuenta ni servidor nuestro: el móvil y la
+computadora hablan directamente cuando las redes lo permiten, y por un relay público de
+[iroh](https://github.com/n0-computer/iroh) cuando no. Lo que pasa entre los dos va cifrado de extremo
+a extremo; el relay solo ve las direcciones IP, los horarios y el volumen. Con ella activada, cerrar
+la ventana no detiene Vitral, y el móvil sigue encontrando la computadora.
+
+![La app para Android: la lista de conversaciones con lo que se está ejecutando y lo que te espera, una conversación abierta con el trabajo plegado en una línea, y un pedido de permiso con Permitir y Denegar](docs/imagens/celular.png)
+
 ### Voz
 
 Haz clic en el micrófono y habla: el texto aparece en la caja mientras hablas, transcrito en tu
@@ -171,6 +189,18 @@ instalación es por usuario, **sin administrador**.
 - También hay un `.zip` **portátil**: ejecuta `vitral.exe` directamente. Solo avisa de las versiones
   nuevas, con **Descargar**, que abre la página de la versión.
 
+### Android 8 o más nuevo
+
+En el móvil, abre
+[`vitral-android.apk`](https://github.com/VictorMenegate/vitral/releases/latest/download/vitral-android.apk)
+e instálalo. Android pide una vez que permitas instalar desde el navegador. Después, en la
+computadora, abre **Configuración › Móvil**, actívalo y lee el código de **Mostrar código** con la app.
+
+- El móvil y la computadora deben tener la misma versión. Cuando la de la computadora es más nueva, la
+  app ofrece el APK correcto.
+- Quien se conecta puede hacer lo mismo que tú en la app. ¿Perdiste el móvil? **Quitar**, en el mismo
+  lugar.
+
 ## Comprobar lo que descargaste
 
 Cada archivo de la versión está en `SHA256SUMS`, firmado con **minisign** (Ed25519). La clave pública
@@ -219,7 +249,8 @@ Sí. Cada conversación trabaja en su carpeta, y Vitral te avisa cuando dos edit
 No. Usa la sesión y el plan de cada agente que ya tienes.
 
 **¿Mi código o mi voz van a algún lugar nuevo?**
-No. El código va solo a donde tu agente ya lo envía, y la voz se transcribe en tu computadora.
+No. El código va solo a donde tu agente ya lo envía, y la voz se transcribe en tu computadora. Si
+activas la app del móvil, las conversaciones también van a tu móvil, cifradas de extremo a extremo.
 
 ## Lo que Vitral no es
 
@@ -228,7 +259,7 @@ No. El código va solo a donde tu agente ya lo envía, y la voz se transcribe en
   gastan más de ellos.
 - **No es un servidor.** No hay servicio en segundo plano: cerrar la ventana deja en pausa lo que
   trabajaba, con **Reanudar** en la siguiente apertura, y los flujos con horario corren mientras
-  Vitral está abierto.
+  Vitral está abierto. Con el móvil activado, sigue sin la ventana hasta que eliges **Salir**.
 - **Uno por usuario.** Abrirlo de nuevo le pasa el pedido a la ventana que ya está abierta.
 
 ## Compilar desde el código

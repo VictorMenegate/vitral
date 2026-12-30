@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Onde o app de fotos grava a foto que vai na mensagem. -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+</paths>

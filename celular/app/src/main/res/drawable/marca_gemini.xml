@@ -1,0 +1,29 @@
+<!-- Gerado por celular/desenhos.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12 0C12 6.627 17.373 12 24 12C17.373 12 12 17.373 12 24C12 17.373 6.627 12 0 12C6.627 12 12 6.627 12 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="24"
+                android:endY="0"
+                android:startX="0"
+                android:startY="24"
+                android:type="linear">
+                <item
+                    android:color="#4796e3"
+                    android:offset="0" />
+                <item
+                    android:color="#9177c7"
+                    android:offset="0.55" />
+                <item
+                    android:color="#ca6673"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -78,6 +78,8 @@ Name: "{autodesktop}\Vitral"; Filename: "{app}\Vitral.exe"; WorkingDir: "{%USERP
 [Registry]
 ; O nome das notificações sem pacote (o GPUI grava o mesmo ao mostrar uma): é do programa, sai com ele.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\VictorMenegate.Vitral"; ValueType: string; ValueName: "DisplayName"; ValueData: "Vitral"; Flags: uninsdeletekey
+; O "Começar com o computador" (src/sem_janela.rs) é o app que grava; aqui só sai junto com ele.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Vitral"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\Vitral.exe"; Description: "{cm:LaunchProgram,Vitral}"; Flags: nowait postinstall skipifsilent

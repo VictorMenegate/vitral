@@ -929,6 +929,15 @@ pub struct Config {
     /// O aviso dentro do app, no canto de baixo à direita, quando um chat fora de vista precisa de
     /// você (pedido de permissão, plano, falha). Começa ligado (rodada de uso, item 3.1).
     pub avisos_no_app: bool,
+    /// As conversas deste computador no app do celular (`crate::celular`). Desligado de fábrica: é o
+    /// que abre a ponte.
+    pub celular: bool,
+    /// Com o Celular ligado e o computador na tomada, ele não suspende sozinho.
+    pub celular_acordado: bool,
+    /// Com o Celular ligado, fechar a janela não encerra o Vitral (`crate::sem_janela`).
+    pub celular_sem_janela: bool,
+    /// O Vitral começa com o computador, sem janela, à espera do celular.
+    pub celular_ao_ligar: bool,
     /// O tamanho da letra das mensagens em relação ao resto da interface, em % (100 é igual; os
     /// degraus são `tema::LETRAS_DA_CONVERSA`). O zoom geral continua valendo por cima.
     pub letra_da_conversa: u32,
@@ -1096,6 +1105,10 @@ impl Default for Config {
             paleta: crate::paleta::Paleta::default(),
             memoria_da_equipe: String::new(),
             avisos_no_app: true,
+            celular: false,
+            celular_acordado: true,
+            celular_sem_janela: true,
+            celular_ao_ligar: false,
             letra_da_conversa: 100,
             instrucoes: String::new(),
             perfis: Vec::new(),

@@ -751,6 +751,7 @@ gpui_kit::assets::icon_assets!(
         ShieldQuestionMark,
         Shuffle,
         Slash,
+        Smartphone,
         Sparkles,
         Square,
         SquareCheck,

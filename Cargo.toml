@@ -7,11 +7,20 @@ repository = "https://github.com/VictorMenegate/vitral"
 
 # O lançador do Windows (lancador/) é outra crate, só da std. Os dois por padrão: o `cargo test`
 # também testa a escolha do lançador, e o `cargo build` do Linux compila o dele, que só avisa.
+#
+# A ponte (ponte/) é a conexão entre o PC e o celular, usada pelos dois lados; os testes dela rodam
+# com os daqui. O núcleo do app Android (celular/nucleo) só se compila para o Android, pelo
+# celular/nucleo.sh, e por isso fica fora dos padrões.
 [workspace]
-members = ["lancador"]
-default-members = [".", "lancador"]
+members = ["lancador", "ponte", "celular/nucleo"]
+default-members = [".", "lancador", "ponte"]
 
 [dependencies]
+# A ponte com o app do celular (iroh). O async-channel é o canal dela, e o que o smol já trazia.
+vitral-ponte = { path = "ponte" }
+async-channel = "2.5.0"
+# qrcodegen: o QR code que conecta um celular (Configurações › Celular). Sem dependências.
+qrcodegen = "1.8.0"
 anyhow = "1.0.104"
 # chrono: as datas no fuso local (o kit já depende dele).
 chrono = "0.4.45"
@@ -55,8 +64,9 @@ libc = "0.2.191"
 [target.'cfg(windows)'.dependencies]
 # windows-sys: Job Objects, threads e a memória de cada processo (src/processos/windows.rs), o shell
 # (src/sistema/windows.rs), a junção e o hard link das contas extras (src/ligacoes.rs), a trava da
-# suspensão (src/motor.rs) e, no atualizador, o MoveFileExW, o espaço livre e o relógio desde o boot
-# (src/atualizacao). Já vinha no Cargo.lock pelo GPUI.
+# suspensão (src/motor.rs), o que abre com o computador (src/sem_janela.rs) e, no atualizador, o
+# MoveFileExW, o espaço livre e o relógio desde o boot (src/atualizacao). Já vinha no Cargo.lock pelo
+# GPUI.
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -66,6 +76,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
@@ -87,6 +98,13 @@ debug = false
 [profile.release]
 strip = true
 lto = "thin"
+
+# A biblioteca nativa do app Android (celular/nucleo.sh): cada processador leva uma cópia no APK, e o
+# tamanho conta mais que a velocidade.
+[profile.celular]
+inherits = "release"
+opt-level = "s"
+codegen-units = 1
 
 # Cópia do gpui-component com poucas mudanças, marcadas com "Vitral:": a borda da janela segue o
 # tema (a original desenha um contorno cinza fixo; ver vendor/gpui-component/src/window_border.rs),

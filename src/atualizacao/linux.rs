@@ -470,7 +470,7 @@ fn melhor_esforco(comando: &mut Command) {
 
 /// O caminho como argumento do `Exec` (especificação Desktop Entry): entre aspas se tem espaço ou
 /// caractere reservado, com `%` dobrado e as barras escapadas duas vezes (aspas e depois string).
-fn argumento_do_exec(caminho: &Path) -> String {
+pub fn argumento_do_exec(caminho: &Path) -> String {
     let texto = caminho.to_string_lossy().replace('%', "%%");
     if !texto.chars().any(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c)) {
         return texto;

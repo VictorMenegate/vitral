@@ -52,6 +52,7 @@ pub(super) mod historico;
 pub(super) mod no_fundo;
 
 use a_vista::{Assinatura, ChaveDoBloco, Medida, TipoDaChave, Vista};
+pub(crate) mod celular;
 mod diff;
 mod erros;
 mod revisao;
@@ -506,14 +507,8 @@ impl Janela {
         // Só os últimos itens são desenhados (ver `ITENS_NA_TELA`); com a busca aberta, todos, para
         // o Ctrl+F achar e rolar até qualquer um.
         let mostrar = if self.paineis[ix].busca.aberta { usize::MAX } else { self.paineis[ix].mostrar };
-        // O marco "O Vitral fechou durante a resposta" no fim, com a faixa logo abaixo dizendo
-        // "Parada · Vitral fechou" com o Retomar: o mesmo fato duas vezes antes da caixa. Sai o
-        // marco (só o último, só com essa faixa, e não com a busca aberta); o texto gravado fica
-        // (relatório de aparência, 16/11/2026, V15).
-        if !self.paineis[ix].busca.aberta
-            && visiveis.last().is_some_and(|(_, item)| matches!(item, Item::Aviso { texto, erro: false, .. } if texto.starts_with(VITRAL_FECHADO)))
-            && matches!(situacao_do_turno(motor, &chat.id), Some(Situacao::Parada { ref motivo, .. }) if motivo_curto(motivo) == "Vitral fechou")
-        {
+        // Com a busca aberta, o marco fica: o Ctrl+F pode ter parado nele.
+        if !self.paineis[ix].busca.aberta && marco_repetido(motor, &chat.id, visiveis.last().map(|(_, item)| *item)) {
             visiveis.pop();
         }
         let escondidos = visiveis.len().saturating_sub(mostrar);
@@ -5109,6 +5104,15 @@ pub(super) fn frase_da_chamada(nome: &str, resumo: &str, ao_vivo: bool) -> Strin
     if detalhe.is_empty() { verbo } else { format!("{verbo} {detalhe}") }
 }
 
+/// A frase de uma chamada na trilha: os passos do agente dizem a própria ("Criou 5 passos").
+fn frase_na_trilha(nome: &str, resumo: &str, ao_vivo: bool) -> String {
+    match linha_dos_passos(nome, resumo, ao_vivo) {
+        Some((verbo, detalhe)) if detalhe.is_empty() => verbo,
+        Some((verbo, detalhe)) => format!("{verbo} {detalhe}"),
+        None => frase_da_chamada(nome, resumo, ao_vivo),
+    }
+}
+
 /// O que vem depois do verbo: o detalhe do resumo ou, numa ferramenta MCP de fora, "srv · x".
 pub(super) fn detalhe_da_chamada(nome: &str, resumo: &str) -> String {
     if let Some(passo) = crate::navegacao::passo(nome) {
@@ -5136,6 +5140,15 @@ enum ClasseAvisoChat {
 /// O aviso do turno cortado ao fechar o Vitral (`motor::marcar_turnos_cortados`). O texto gravado
 /// não muda: o motor compara o texto exato para não avisar duas vezes.
 const VITRAL_FECHADO: &str = "O Vitral foi fechado";
+
+/// O marco "O Vitral fechou durante a resposta" no fim da conversa, com a faixa logo abaixo dizendo
+/// "Interrompida · Vitral fechou" ao lado do Continuar: o mesmo fato duas vezes antes da caixa. Sai o
+/// marco (só o último, só com essa faixa); o texto gravado fica (relatório de aparência, 16/11/2026,
+/// V15). `ultimo`: o último item à vista.
+fn marco_repetido(motor: &Motor, chat: &str, ultimo: Option<&Item>) -> bool {
+    matches!(ultimo, Some(Item::Aviso { texto, erro: false, .. }) if texto.starts_with(VITRAL_FECHADO))
+        && matches!(situacao_do_turno(motor, chat), Some(Situacao::Parada { ref motivo, .. }) if motivo.contains("Vitral"))
+}
 
 /// A troca da sessão do Claude Code por uma nova com resumo: as duas versões (a que "sumiu", gravada
 /// como erro, e a que "expirou") são um marco, porque o turno continuou.
@@ -5202,6 +5215,11 @@ fn notas_juntas(notas: &[(usize, &Item)]) -> AnyElement {
     }
     let juntas = rotulos.join(" · ");
     if nota_longa(&juntas) { nota_recolhida(juntas) } else { nota_da_conversa(juntas).into_any_element() }
+}
+
+/// O aviso é um erro, que tem o cartão dele.
+fn e_alerta(texto: &str, erro: bool) -> bool {
+    tipo_aviso(texto, erro) == ClasseAvisoChat::Alerta
 }
 
 /// O item é uma nota da conversa (um aviso que não é erro).
