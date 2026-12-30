@@ -640,6 +640,8 @@ class Ligacao(
 
     /** Espera uma mensagem chegar lá (a resposta escrita na notificação). Nulo: chegou. Senão, por que não. */
     suspend fun esperarASaida(n: String): String? {
+        // Depois do que já foi pedido ao fio: antes disso, não estar na fila não quer dizer que foi.
+        withContext(fio) {}
         val vista = withTimeoutOrNull(40.seconds) { vista.first { v -> v.carregada && v.porMandar.none { it.n == n && it.erro == null } } }
         return if (vista == null) app.getString(R.string.vai_quando_conectar) else vista.porMandar.find { it.n == n }?.erro
     }
