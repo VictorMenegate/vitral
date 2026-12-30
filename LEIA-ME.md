@@ -763,7 +763,8 @@ componentes do GPUI Kit.
   normal (a revisão volta a ser pedida no próximo fim); se já escreveu, a mensagem espera na fila.
   Na conversa, a revisão vira uma linha recolhida: "Memória revista · nada a guardar" ou "Memória:
   editou AGENTS.md", com o ícone que abre o arquivo; o clique mostra o que ela fez. O critério é
-  a ferramenta usada, não o texto da resposta.
+  a ferramenta usada, não o texto da resposta. O estado da memória e o **Arrumar** estão em
+  [Orquestração, Memória](#memória).
 - **Conversas do Claude Code.** Na primeira abertura (junto da migração), o Vitral traz as conversas
   da extensão do VS Code e do terminal (`~/.claude/projects/<pasta>/<sessão>.jsonl`, só lidos: nada lá
   é mudado). Depois disso uma **vigia** (`src/motor/importacao.rs`) olha de novo a cada abertura e a
@@ -798,8 +799,10 @@ componentes do GPUI Kit.
   `[de: …]` na frente; as do próprio Vitral, com `[Vitral]`. **Freio de ciclo:** depois de 6
   mensagens automáticas seguidas entre dois chats sem você no meio, a próxima fica guardada e os dois
   avisam "muitas mensagens seguidas entre X e Y; esperando você"; escrever para um dos dois zera. O
-  servidor MCP (`src/mcp.rs`) só tem essas três ferramentas e a `permissao`, a do cartão de pedido
-  de permissão (`--permission-prompt-tool mcp__vitral__permissao`, em todos os modos).
+  servidor MCP (`src/mcp.rs`) tem essas três, a `permissao`, que é a do cartão de pedido de permissão
+  (`--permission-prompt-tool mcp__vitral__permissao`, em todos os modos), as da
+  [orquestração](#orquestração) (`lista_ate_terminar`, `abrir_frente` e `buscar_conversas`), as do time
+  de bots, as do navegador e a das interfaces.
 - **Toda lista diz o que o chat respondeu** (`src/ui/falas.rs`, rodada de uso, item 3.3). No sino,
   a resposta nova mostra a primeira frase da última resposta, sem markdown e cortada na frase, e
   embaixo o que o turno fez ("3 editados · 12 comandos"), contado na hora a partir dos itens. No
@@ -2750,7 +2753,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   - **Geral:** o **Idioma** e o **Relógio** (24 h ou 12 h, no app todo). **Janela:** **Ao abrir**
     (como estava, a última conversa ou uma nova), **Seguir com a janela fechada** (as conversas e os
     bots continuam, como já era com o celular ligado) e **Perguntar ao fechar** (só com conversa
-    trabalhando). **Abrir com:** o **Editor** e o **Terminal**, entre os instalados
+    trabalhando, ou que ainda volta sozinha). **Abrir com:** o **Editor** e o **Terminal**, entre os instalados
     (`src/sistema/programas.rs`; no automático, o primeiro da lista). **Suas opções:** **Levar para
     outro computador** copia as opções trocadas e as instruções como texto, e o **Importar** do outro
     as lê da área de transferência; as contas, as pastas, o celular e o modo de permissão ficam de fora.
@@ -2815,15 +2818,15 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
     contas do Claude; Codex; Gemini), com a seta de voltar no cabeçalho. **Novas conversas:** o
     **Agente**, o
     **Modelo** dele, o **Esforço** e o **Modo** de permissão. **Trabalho longo:** **Agentes por vez**
-    (os de um fluxo do Ultracode) e **Avisar sem sinal** (quanto tempo calado até a conversa dizer que
-    o agente pode ter travado). **Versões:** **Buscar versão nova**, automático ou manual, que traz o
+    (os de um fluxo do Ultracode), **Frentes por vez** (ver [Frentes](#frentes)) e **Avisar sem sinal**
+    (quanto tempo calado até a conversa dizer que o agente pode ter travado). **Versões:** **Buscar versão nova**, automático ou manual, que traz o
     **Consultar agora**.
   - **Bots:** a lista e os campos de cada um (ver **Bots, canais e fluxos**).
   - **Revisão:** **Revisão automática** (ver **A revisão do turno pelo outro agente**), com **Quando**
-    (Com edições, Toda resposta ou Manual), o **Mínimo de linhas** e **Pular modo Planejar**; o
-    **Revisor** (a IA, o modelo, o foco e as instruções) e o **Resultado** (**Enviar achados direto**
-    e **Avisar sem achados**). Desligada, só fica o interruptor: as opções que não valem somem, em vez
-    de ficarem cinza.
+    (Com edições, Toda resposta ou Manual), o **Mínimo de linhas** e **Pular modo Planejar**; em **Até
+    terminar**, **Conferir no fim** (ver [Até terminar](#até-terminar)); o **Revisor** (a IA, o modelo, o
+    foco e as instruções) e o **Resultado** (**Enviar achados direto** e **Avisar sem achados**).
+    Desligada, só fica o interruptor: as opções que não valem somem, em vez de ficarem cinza.
   - **Memória:** as **Instruções** para todas as conversas (um texto seu, de até 4.000 caracteres, que
     entra no fim do prompt de sistema de cada uma, do Claude e do Codex, depois do que o Vitral manda;
     vale a partir da próxima mensagem; `prompts::com_instrucoes`), **Guardar aprendizados** (a revisão
@@ -3200,6 +3203,140 @@ navegador (recusado sem página; com uma página servida pelo próprio roteiro, 
 esperando você), as etapas juntas com campos e condição, o `vitral --fluxo` com entrada e a
 memória do bot. São 27 conferências. A
 tela se abre sozinha com `VITRAL_TELA=bots`, `bots:canal` ou `bots:fluxo`.
+
+## Orquestração
+
+Uma conversa que segue sozinha até acabar, e uma conversa que divide o trabalho com outras (30/12/2026;
+dono: "faz formas de melhorar o vitral pra ele ser um orquestrador de agentes também"). Nada disto
+existe de fábrica nem começa sozinho: ou você liga, ou pede na mensagem. As regras são funções puras
+(`src/ate_terminar.rs`, `src/frentes.rs`), com testes; quem abre resposta, avisa e agenda é o motor
+(`src/motor/ate_terminar.rs`, `src/motor/frentes.rs`); a tela é `src/ui/orquestra.rs`.
+
+### Até terminar
+
+Liga no "…" da caixa, ou pedindo na mensagem ("não pare até terminar"). A conversa mantém uma lista do
+que falta, e ao fim de cada resposta o Vitral olha a lista em vez de dizer "Terminou":
+
+| No fim da resposta | O que acontece |
+| --- | --- |
+| Há item aberto | O Vitral manda continuar, com os itens que faltam (uma linha tênue na conversa: "Até terminar: faltam 2 de 5") |
+| Ainda não há lista | Pede a lista, até duas vezes |
+| Tudo fechado, com item que ninguém conferiu | Outro agente confere (a troca da revisão do par: só lê, e o que ele faz some da conversa). O que faltou volta para quem fez; o que ele deixou sem veredito é conferido de novo. São até 3 rodadas |
+| Tudo fechado e conferido | A lista fecha, o Vitral avisa e a revisão da memória roda |
+| Bateu no limite do plano | Espera a hora em que o plano volta. A resposta que gasta a janela inteira quatro vezes seguidas sem acabar para |
+| Só falou, à espera de um bot ou de outra conversa | Espera a resposta deles, por até 30 minutos |
+| Outro erro | Tenta de novo depois de 1, 5, 15, 30 e 60 minutos; no sexto, para |
+| Três respostas sem trabalhar, dez sem fechar item, ou 50 sem você | Para e diz por quê |
+
+- **A prova.** O agente marca um item como feito (`lista_ate_terminar`) com o comando que rodou ou o
+  arquivo que existe, e o Vitral confere na hora: o comando tem de ter rodado **nesta** conversa e
+  passado; o arquivo tem de existir e não estar vazio. A prova só escrita passa, e quem a julga é o
+  outro agente. O texto e o critério de um item só mudam quando é você quem fala: no meio do trabalho,
+  quem faz não afrouxa o que tem de entregar.
+- **Com você.** O que só você pode fazer (senha, pagamento, uma escolha cara de desfazer) sai do
+  caminho como "com você", com o que falta de você escrito embaixo, nos Detalhes.
+- **Pedido de permissão.** Com a lista ligada, ou numa frente, um pedido espera 5 minutos por você (30
+  segundos, se um já venceu e você não voltou) e é recusado, para a conversa não ficar uma noite parada
+  num clique. O agente fica sabendo e marca o item como "com você". O plano (Planejar) nunca vence
+  sozinho.
+- **Parar** pausa a lista, também entre uma resposta e outra e enquanto o outro agente confere, e a sua
+  próxima mensagem a retoma; cancelar o "Continua sozinho" ou corrigir uma mensagem também a pausa. A aba
+  fechada não a para. O Vitral fechado no meio continua de onde estava ao abrir, com o que esperava na
+  fila; cortada duas vezes na mesma resposta, ela espera você. O computador não suspende nas 6 horas
+  antes de uma volta marcada.
+- **Fechar a janela** encerra o Vitral, e a lista só anda de novo quando ele abrir. Por isso ele pergunta
+  antes, também com ela só esperando a hora, a vez ou outra conversa (`Motor::quem_para`), e diz qual
+  opção a deixa seguir: **Seguir com a janela fechada**, em Configurações > Geral, desligada de fábrica.
+- **À vista.** Uma pílula na linha de estado da caixa ("Até terminar 2/5") e um grupo nos Detalhes, que
+  continua lá depois de fechar. A conferência pelo outro agente se desliga em Configurações > Revisão >
+  "Conferir no fim" (`Config.conferir_a_lista`); quem confere é o revisor escolhido ali.
+
+### Frentes
+
+Você pede para dividir ("divide em frentes"), e a conversa abre outras (`abrir_frente`), cada uma com o
+pedido inteiro e o combinado por escrito, em `pronto_quando`. A frente nasce com o "Até terminar"
+ligado e o combinado como lista; a de pesquisa (`so_ler`) não escreve nada e não tem lista.
+
+- **A vez.** Duas por vez (de 1 a 4, em Configurações > Agentes > "Frentes por vez",
+  `Config.frentes_por_vez`), e nunca duas escrevendo na mesma pasta ou uma dentro da outra: quem escreve
+  em pastas diferentes (um worktree para cada, por exemplo) anda junto. A que você acabou de parar segura
+  a pasta por 2 minutos, para dar tempo de você dizer o que mudar; a que já acabou e recebe outra mensagem
+  antes de a leva sair volta para a fila da vez. O Vitral não cria nem apaga worktree.
+  No máximo 8 abertas por conversa e 24 desde a sua última mensagem (cada leva que volta poderia abrir
+  outra, para sempre), e frente não abre frente.
+- **O resultado.** Cada frente devolve um repasse, a última resposta dela (Feito, Prova, Fora do pedido,
+  Falta), e o Vitral entrega a leva inteira numa mensagem só, quando a última acaba. A coordenadora
+  acorda uma vez, e não a cada frente. Se ela pedir mais a uma frente que já entregou, a frente volta para
+  a espera da vez.
+- **O que você para fica parado.** Com a leva toda parada por você (uma a uma, ou em "Parar todas"), ou a
+  coordenadora parada, o resultado entra só com a sua próxima mensagem; se você já falou com ela depois
+  de parar a frente, entra como os outros. A coordenadora só retoma a que você parou depois de você falar
+  com ela (`Motor::pedir_mais_a_frente`). O `/clear` da coordenadora arquiva as frentes e leva junto o
+  resultado que esperava na fila.
+- **Onde ficam.** Fora da lista da esquerda enquanto a coordenadora existir: na pílula "Frentes 1/3" e
+  nos Detalhes dela, e o clique abre a conversa. Com uma frente andando, a coordenadora aparece
+  trabalhando na lista, nas abas e no celular (`Motor::trabalha_desde`), com a caixa livre para você.
+  Escrever para uma frente vale: a leva espera por ela, e a que ainda não tem a vez guarda a mensagem
+  para quando chegar. Um pedido de permissão de uma frente aparece no sino como os outros e, no celular,
+  na lista enquanto espera por você.
+- **O que herdam.** A pasta, a permissão, a conta e o modelo da coordenadora, salvo o que o pedido disser.
+
+### Memória
+
+- **Buscar nas conversas** (`buscar_conversas`, `src/busca_nas_conversas.rs`): todo agente do Vitral
+  pode procurar no que já se conversou, por palavras, e ler uma conversa por partes. A conversa atual
+  também entra (`chat: "esta"`), para o que saiu do contexto ao compactar. A resposta diz a data e a
+  conversa de cada trecho, e o que tem cara de segredo sai coberto. É uma ferramenta que o agente chama
+  quando precisa: nada é posto no contexto sem ele pedir.
+- **Os outros agentes** (`memoria_do_projeto::ponteiro`): o Claude Code guarda a memória do projeto numa
+  pasta que só ele lê. O prompt do Codex, do Gemini e dos outros agora diz onde ela está. Vale com
+  **Guardar aprendizados** ligado.
+- **O estado da memória** (Detalhes, "Memória do projeto"): só aparece com o que arrumar, que é o índice
+  perto do limite (o Claude Code só põe numa conversa nova as primeiras 200 linhas ou 25 KB dele), nota
+  que nada aponta e link para nota que não existe. Sai dos arquivos, sem gastar plano. **Arrumar** abre
+  uma conversa em Planejar que propõe o que juntar, corrigir e tirar, com uma cópia da pasta guardada
+  antes em `memorias/` (as 5 últimas de cada projeto). Memória grande é arrumada por partes, até 40
+  notas por vez.
+- **O crivo** da revisão ao terminar (`CRIVO_DA_MEMORIA`) começa pelo que você corrigiu, manda procurar
+  a nota que já existe e emendá-la, e pede em cada uma como se sabe que é verdade.
+
+### De onde vieram as escolhas (pesquisa de 30/12/2026)
+
+- **Parar só com a condição cumprida, conferida por outro modelo**: o
+  [`/goal`](https://code.claude.com/docs/en/goal) do Claude Code. A diferença é que aqui o Vitral
+  confere a prova antes, sem gastar modelo.
+- **O contrato antes, e quem confere não conserta**: as [Missions da
+  Factory](https://factory.ai/news/missions-architecture), onde a conferência achou 81 problemas e
+  tomou 37% do tempo.
+- **Um repasse por frente, sem arquivo de estado dividido**: a [Cursor](https://cursor.com/blog/self-driving-codebases)
+  tentou um arquivo com travas, e 20 agentes renderam como 1 a 3; funcionou o planejador que não
+  programa.
+- **Poucas de cada vez**: no trabalho acoplado, dois escritores rendem menos que um
+  ([CooperBench](https://arxiv.org/abs/2601.13295)); os padrões da
+  [Anthropic](https://claude.com/blog/multi-agent-coordination-patterns) põem vários agentes em leitura
+  e conferência.
+- **Memória pequena e em dia**: no [estudo da Anthropic](https://www.anthropic.com/research/components-of-agent-memory),
+  9 notas boas renderam mais que 413 acumuladas, e o que mais ajudou foi guardar a regra com a prova. A
+  [GitHub](https://github.blog/ai-and-ml/github-copilot/building-an-agentic-memory-system-for-github-copilot/)
+  confere cada memória na hora de usar.
+- **Busca sob pedido, e não injetada**: em [Rekal](https://arxiv.org/html/2607.14390), achar trechos de
+  conversas antigas ajudou quando o agente pediu e atrapalhou quando entrou sozinho. Arquivo com busca
+  por palavra ficou à frente de um serviço de memória no teste da
+  [Letta](https://www.letta.com/blog/benchmarking-ai-agent-memory).
+- **Quem arruma não escreve por cima**: os [Dreams](https://platform.claude.com/docs/en/managed-agents/dreams)
+  da Anthropic nunca mudam a memória de entrada; aqui é o plano com cópia.
+
+**O aceite de ponta a ponta:** `ferramentas/aceite-da-orquestra.sh <binario> [parte ...]` abre um Vitral
+de verdade por parte, em compositores sem tela, com dados só do teste e os agentes de mentira. As
+partes: a lista (liga pela mensagem, continua, para quando não avança, recusa a prova que não aconteceu,
+passa pelo outro agente e fecha), as frentes (abrem, trabalham, voltam numa mensagem só, e a busca nas
+conversas não deixa sair uma senha), a vez (duas na mesma pasta não andam juntas, nem com alguém escrevendo
+para a que espera ou para a que já acabou), a parada (a frente que você parou não volta sem você, e o
+`/clear` leva o resultado que esperava), a queda (o Vitral morto no meio continua sozinho ao abrir, e a
+fila entra), o Parar (entre duas respostas, no meio de uma e durante a conferência), o limite do plano
+(marca a hora e volta sozinha; fechar a janela enquanto isso pergunta antes; sem login, para), a janela
+fechada (com a opção ligada, a lista segue sem ela) e a espera (por um bot, e pelo que chega durante a
+conferência). `FOTOS=<pasta>` guarda as telas.
 
 ## Interfaces na conversa (A2UI)
 
@@ -4099,6 +4236,12 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/motor.rs` | Os chats (criar com `novo_chat(pasta)`, a lista em `chats_da_lista`, renomear, fixar, arquivar, o que espera você), os turnos e a fila, contas, retomadas, Ultracode e agentes em segundo plano, os pedidos de permissão e a passagem de sessão |
 | `src/motor/pedidos_de_hook.rs` | O que os hooks `PreToolUse` do usuário mandaram perguntar: o motivo de cada um, do evento do hook até o pedido de permissão da chamada, e a regra de que esse pedido nunca passa pelo "Não perguntar de novo" |
 | `src/motor/conversas.rs` | O que liga as conversas umas às outras e ao usuário: `listar_chats`, `mensagem_para_chat` e `abrir_chat`, o freio de ciclo e a hora em que você saiu da janela |
+| `src/ate_terminar.rs` | As regras do "Até terminar", puras: a lista e a prova de cada item, o que fazer no fim de uma resposta (`decidir`), os limites, as esperas depois de um erro e o que se diz ao agente |
+| `src/motor/ate_terminar.rs` | O "Até terminar" no motor: a ferramenta `lista_ate_terminar`, o continuar, a conferência pelo outro agente, o pedido de permissão que vence, a queda e a hora de voltar |
+| `src/frentes.rs`, `src/motor/frentes.rs` | As frentes: as regras (quem pode andar junto, o que cada uma recebe, a leva) e o que o motor faz com elas (`abrir_frente`, a vez, a entrega à coordenadora) |
+| `src/busca_nas_conversas.rs` | `buscar_conversas`: a busca por palavras (BM25) nas falas das conversas gravadas, a leitura por partes e a cobertura do que tem cara de segredo |
+| `src/memoria_do_projeto.rs`, `src/motor/memoria_do_projeto.rs` | A memória do projeto: onde o Claude Code a guarda, o tamanho do índice, as notas soltas e os links quebrados, a cópia de antes e a conversa que arruma; o ponteiro para os outros agentes |
+| `src/ui/orquestra.rs` | Os grupos "Até terminar", "Frentes" e "Memória do projeto" dos Detalhes e as pílulas da linha de estado da caixa |
 | `src/motor/passos.rs` | A lista de passos do agente de cada chat (o `TodoWrite` e as ferramentas de tarefa do Claude Code) e a frase do que cada chamada mudou nela, para a trilha |
 | `src/motor/fundo.rs` | Os agentes em segundo plano de cada chat: a lista do `background_tasks_changed`, a chamada que abriu cada um, o fim do arquivo de cada um lido aos poucos (a última ação), e o item que marca o fim deles na conversa |
 | `src/motor/revisao_do_par.rs` | A revisão do turno pelo outro agente: quando roda sozinha (20 linhas ou mais, a opção ligada, o outro à mão), o revisor que entra como parceiro e sai no fim, o resultado (a linha ou o cartão) e a entrega da revisão ao agente do chat |
@@ -4118,7 +4261,7 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/ui/configuracoes.rs`, `src/ui/configuracoes/` | A tela das Configurações: a janela, as Cores e a Revisão (`configuracoes.rs`), o que cada parte mostra (`partes.rs`), a busca (`busca.rs`), a troca de atalho (`teclas.rs`), voltar ao padrão e levar a outro computador (`padrao.rs`), as instruções, o Codex e o Gemini (`agentes_fora.rs`) e o celular |
 | `src/importar.rs` | Leitura das conversas do Claude Code (só leitura): a listagem com título, datas, mensagens e se está aberta (o `Filtro.desde` da vigia pula o que não mudou), o histórico como itens da conversa e o registro do que já veio; `importar/subagente.rs` acha e lê o arquivo que o Claude Code grava para cada subagente (`subagents/agent-<id>.jsonl`) |
 | `src/claude.rs` | Processo do Claude Code em `stream-json` (argumentos e ambiente do turno), leitura dos eventos, versão do Claude Code, conferência da sessão, os modelos que ele oferece (o `initialize`, em `atualizar_modelos_oferecidos`) e o detalhe de cada chamada de ferramenta (`detalhe_ferramenta`: o diff do Edit, o começo do Write, o comando do Bash, até 60 linhas de cada lado) |
-| `src/mcp.rs` | Servidor MCP local com as ferramentas do Vitral (`listar_chats`, `mensagem_para_chat`, `abrir_chat` e `permissao`), uma rota por chat com o token da sessão |
+| `src/mcp.rs` | Servidor MCP local com as ferramentas do Vitral (as conversas, a orquestração, o time, o navegador e a `permissao`), uma rota por chat com o token da sessão |
 | `src/prompts.rs` | O texto que o Vitral põe no prompt de sistema de cada chat: onde ele trabalha (direto na pasta, Sem pasta ou continuando uma conversa do Claude Code) e as convenções `[de: …]` e `[Vitral]`; no fim dele, as instruções de quem usa (`com_instrucoes`) |
 | `src/perfis.rs` | Os perfis de agente guardados (`Config.perfis`); a tela e o seletor deles saíram na 0.11.0 |
 | `src/versoes_agentes.rs` | A mais nova publicada do Claude Code e do Codex (as etiquetas do pacote no npm, guardadas por uma hora), para o "há a X" das Configurações |

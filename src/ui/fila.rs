@@ -19,6 +19,7 @@ use gpui_kit::*;
 use super::{
     Janela,
     componentes::{FaixaCaixa, LarguraPainel, Selo, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, contagem, variante_fantasma},
+    mensagens::nome_de_quem_mandou,
 };
 use crate::{
     modelo::Entrada,
@@ -36,7 +37,7 @@ const LETRAS_DA_DICA: usize = 600;
 fn dica_da_linha(e: &Entrada) -> String {
     let mut partes = Vec::new();
     if let Some(de) = &e.de {
-        partes.push(tr!("De: {de}", de = de).to_string());
+        partes.push(tr!("De: {de}", de = nome_de_quem_mandou(de)).to_string());
     }
     if !e.anexos.is_empty() {
         partes.push(contagem(e.anexos.len(), &tr!("anexo"), &tr!("anexos")));
@@ -269,7 +270,7 @@ struct Linha {
 fn meta_da_linha(e: &Entrada) -> String {
     let mut partes = Vec::new();
     if let Some(de) = &e.de {
-        partes.push(tr!("De: {de}", de = de).to_string());
+        partes.push(tr!("De: {de}", de = nome_de_quem_mandou(de)).to_string());
     }
     if !e.anexos.is_empty() {
         partes.push(contagem(e.anexos.len(), &tr!("anexo"), &tr!("anexos")));
@@ -601,6 +602,9 @@ mod testes {
             ..Default::default()
         };
         assert_eq!(dica_da_linha(&entrada), "De: chat 3\n1 anexo\nprimeira\nsegunda");
+        // O código da conversa só serve aos agentes: na tela, o título.
+        let de_outra = Entrada { texto: "oi".into(), de: Some("chat a1b2c3 \"Cupom \"novo\"\"".into()), ..Default::default() };
+        assert_eq!(dica_da_linha(&de_outra), "De: Cupom \"novo\"\noi");
         let minha = Entrada { texto: "  só minha  ".into(), ..Default::default() };
         assert_eq!(dica_da_linha(&minha), "só minha");
         let longa = Entrada { texto: "á".repeat(700), ..Default::default() };

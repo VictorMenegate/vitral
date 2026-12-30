@@ -220,6 +220,7 @@ impl Parte {
                 "modelos_padrao",
                 "esforco_padrao",
                 "agentes_do_ultracode",
+                "frentes_por_vez",
                 "aviso_sem_sinal_min",
                 "consultar_versoes",
             ],
@@ -228,6 +229,7 @@ impl Parte {
                 "revisao_quando",
                 "revisao_minimo",
                 "revisao_pula_planejar",
+                "conferir_a_lista",
                 "revisao_agente",
                 "revisao_modelos",
                 "revisao_foco",
@@ -490,7 +492,7 @@ impl Configuracoes {
         if !segue {
             janela = janela.linha(t.liga(
                 linha("cfg-confirmar-fechar", tr!("Perguntar ao fechar"), &["confirmar_ao_fechar"])
-                    .info(tr!("Só com conversa trabalhando. Um arquivo com texto não salvo pergunta sempre.")),
+                    .info(tr!("Só com conversa por terminar. Um arquivo com texto não salvo pergunta sempre.")),
                 c.confirmar_ao_fechar,
                 |c, v| c.confirmar_ao_fechar = v,
             ));
@@ -1033,6 +1035,12 @@ impl Configuracoes {
                     .chaves("ultracode")
                     .info(tr!("Quantos agentes um fluxo do Ultracode roda ao mesmo tempo. Mais agentes terminam antes, e gastam o plano e a memória do computador mais depressa."))
                     .controle(contador("cfg-agentes-por-vez", &opcoes::AGENTES_POR_VEZ, c.agentes_do_ultracode, t.motor.clone(), |c, v| c.agentes_do_ultracode = v)),
+            )
+            .linha(
+                linha("cfg-frentes-por-vez", tr!("Frentes por vez"), &["frentes_por_vez"])
+                    .chaves(tr!("dividir paralelo orquestrar"))
+                    .info(tr!("Quando uma conversa divide o trabalho, quantas partes andam ao mesmo tempo. Duas que mexem na mesma pasta sempre esperam a vez."))
+                    .controle(contador("cfg-frentes-por-vez", &opcoes::FRENTES_POR_VEZ, c.frentes_por_vez, t.motor.clone(), |c, v| c.frentes_por_vez = v)),
             )
             .linha(t.valores(
                 linha("cfg-sem-sinal", tr!("Avisar sem sinal"), &["aviso_sem_sinal_min"]).chaves(tr!("travado parado demora")).info(tr!("Quanto tempo o agente fica calado até a conversa avisar que ele pode ter travado.")),

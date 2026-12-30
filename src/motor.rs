@@ -24,8 +24,13 @@ mod bots;
 pub use bots::VOLTA_DA_RESERVA;
 pub mod licenca;
 mod agendadas;
+mod ate_terminar;
+pub use ate_terminar::QuemPara;
+mod frentes;
+pub use frentes::FrenteNaTela;
 pub mod gasto;
 mod memoria;
+mod memoria_do_projeto;
 mod pedidos_de_hook;
 pub mod revisao_do_par;
 mod saidas;
@@ -502,6 +507,8 @@ pub struct Motor {
     /// Os chats cujo turno de agora é a revisão pelo outro agente (`motor/revisao_do_par.rs`): por
     /// fora contam como parados, como na revisão da memória, e a sua mensagem tem a vez.
     revisoes_do_par: HashMap<String, revisao_do_par::EmCurso>,
+    /// O que o "Até terminar" guarda só na memória (`motor/ate_terminar.rs`).
+    ate_terminar: ate_terminar::NaMemoria,
     /// A marca provisória da mensagem que abriu o turno do Codex de cada chat, até ele dizer o id
     /// do turno (`Evento::TurnoDoAgente`): aí ela vira `modelo::marca_do_codex`.
     marcas_do_codex: HashMap<String, String>,
@@ -687,6 +694,7 @@ impl Motor {
                     m.entregar_agendadas(cx);
                     m.retomar_na_hora(cx);
                     m.fluxos_da_hora(cx);
+                    m.cuidar_das_listas(cx);
                 });
                 if volta.is_err() {
                     break;
@@ -873,6 +881,7 @@ impl Motor {
             parados_por_voce: HashMap::new(),
             revisando: HashMap::new(),
             revisoes_do_par: HashMap::new(),
+            ate_terminar: Default::default(),
             marcas_do_codex: HashMap::new(),
             janela_ativa: true,
             pedido_de_abrir: None,
@@ -907,6 +916,7 @@ impl Motor {
         }
         // Quais contas têm o login guardado, já na abertura: o anel do Claude não pisca.
         motor.com_login = motor.contas.iter().filter(|c| busca::tem_login(c)).map(|c| c.id.clone()).collect();
+        motor.anotar_coordenadoras();
         motor.salvar();
         motor.dados.esperar_gravacoes();
         // O último uso do plano que o Claude Code guardou de cada conta e o do Codex.
@@ -1175,6 +1185,7 @@ impl Motor {
             self.dirigidos.remove(id);
             self.revisando.remove(id);
             self.revisoes_do_par.remove(id);
+            self.ate_terminar.esquecer(id);
             self.marcas_do_codex.remove(id);
             self.parados_por_voce.remove(id);
             self.turno_desde.remove(id);
@@ -1242,9 +1253,10 @@ impl Motor {
     }
 
     /// Os chats que a lista mostra (as arquivadas inclusive; quem as separa é a lista). Tudo o que
-    /// monta ou conta a lista passa por aqui: um filtro por pasta entra só neste lugar.
+    /// monta ou conta a lista passa por aqui: um filtro por pasta entra só neste lugar. A frente mora
+    /// na conversa que a abriu.
     pub fn chats_da_lista(&self) -> impl Iterator<Item = &Chat> {
-        self.chats.iter()
+        self.chats.iter().filter(|c| !self.e_frente_guardada(c))
     }
 
     /// O chat não tem pasta própria de verdade: a dele é uma pasta vazia em `avulsos/`.
@@ -1301,7 +1313,7 @@ impl Motor {
         // O usuário falou: os ciclos de mensagens automáticas desse chat recomeçam, e a oferta de
         // continuar depois do Esc some (item 6.2).
         self.ciclos.zerar(chat);
-        self.parados_por_voce.remove(chat);
+        self.voce_falou(chat);
         let mut entrada = entrada_do_usuario(texto, anexos, reforco);
         // Um comando (/compact) vai como está.
         if !entrada.texto.starts_with('/') {
@@ -1316,8 +1328,10 @@ impl Motor {
         // o que ele tinha feito some, e o chat volta ao agente dele.
         if self.revisoes_do_par.contains_key(chat) {
             if self.processos.contains_key(chat) {
-                self.filas.entry(chat.to_string()).or_default().push(entrada);
                 self.parar(chat, cx);
+                // É ela que abre a próxima resposta, e não o que mais esperava na fila.
+                entrada.apos_parar = true;
+                self.filas.entry(chat.to_string()).or_default().push(entrada);
                 self.salvar();
                 cx.notify();
                 return;
@@ -1368,9 +1382,12 @@ impl Motor {
     }
 
     pub fn parar(&mut self, chat: &str, cx: &mut Context<Self>) {
-        for entrada in self.filas.get_mut(chat).into_iter().flatten() {
-            entrada.apos_parar = false;
-        }
+        // A continuação da lista (ou da frente), ou o resultado das frentes, ainda esperava o processo
+        // anterior sair: não há resposta para interromper, e o Parar vale para ela do mesmo jeito.
+        let ia_seguir = !self.processos.contains_key(chat)
+            && self.a_abrir.get(chat).is_some_and(|esperando| {
+                self.segue_sozinha(chat) || self.trabalha_para_outra(chat) || esperando.iter().any(frentes::e_a_leva)
+            });
         // A fila fica guardada: entra junto com a próxima mensagem (ou em "Entregar agora").
         // Mensagem dirigida ainda engatilhada na fila interna do Claude Code: o `interrupt` não a
         // descarta (ele a rodaria como turno novo, depois do Parar). O Parar a tira de lá antes
@@ -1380,6 +1397,10 @@ impl Motor {
         // Um chat, um processo: o Parar alcança também o processo do turno anterior que ainda não
         // saiu (ou que ficou trabalhando por fora), e o turno que esperava por ele não abre mais.
         self.desistir_de_abrir(chat);
+        // O que você tinha escrito depois de um Parar anterior espera com o resto, também o que já ia abrir.
+        for entrada in self.filas.get_mut(chat).into_iter().flatten() {
+            entrada.apos_parar = false;
+        }
         if let Some((mut processo, geracao)) = self.sugerindo.remove(chat) {
             processo.matar();
             self.encerrando.guardar(chat, geracao, processo, true, std::time::Instant::now());
@@ -1415,6 +1436,9 @@ impl Motor {
                 json!({"behavior": "deny", "message": "O usuário interrompeu."}).to_string(),
             ));
         }
+        if ia_seguir {
+            self.parou_a_pedido(chat, cx);
+        }
         cx.notify();
     }
 
@@ -1440,7 +1464,7 @@ impl Motor {
     /// O turno que você parou acabou. Se você já escreveu depois do Parar, a mensagem entra agora;
     /// senão, a caixa oferece continuar.
     fn parou_a_pedido(&mut self, chat: &str, cx: &mut Context<Self>) {
-        self.avisar(chat, "Interrompido.", false);
+        self.avisar(chat, INTERROMPIDO, false);
         // O `/clear` que parou a resposta limpa antes: o que você escreveu depois dele já é da
         // conversa nova, e não sobrou de onde continuar.
         let limpou = self.limpar_se_pedido(chat, cx);
@@ -1448,6 +1472,25 @@ impl Motor {
             self.entregar_fila(chat, cx);
         } else if !limpou {
             self.parados_por_voce.insert(chat.to_string(), agora());
+            self.pausar_a_lista(chat, cx);
+        }
+    }
+
+    /// O turno do revisor foi cortado: ele sai sem deixar nada, e o que esperava na fila entra com o
+    /// agente do chat. A conferência da lista é trabalho da conversa: parada por você, a fila espera
+    /// como em qualquer Parar, e só entra o que você escreveu ao cortá-la.
+    fn revisao_do_par_cortada(&mut self, chat: &str, cx: &mut Context<Self>) {
+        let parou = self.conferindo_a_lista(chat) && self.lista_ligada(chat).is_some();
+        self.desfazer_revisao_do_par(chat);
+        let limpou = self.limpar_se_pedido(chat, cx);
+        let escreveu = escreveu_depois_de_parar(self.filas.get(chat));
+        if !(parou || limpou) || escreveu {
+            self.entregar_fila(chat, cx);
+        }
+        // Com uma mensagem sua, quem a cortou foi ela, e não um Parar: na frente que espera a vez, ela
+        // fica na fila até lá.
+        if !(limpou || escreveu || self.com_turno(chat)) {
+            self.pausar_a_lista(chat, cx);
         }
     }
 
@@ -1480,6 +1523,9 @@ impl Motor {
         mensagem: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(chat) = self.permissoes.iter().find(|p| p.id == id).map(|p| p.chat.clone()) {
+            self.voce_respondeu(&chat);
+        }
         // Codex e Gemini só recebem a decisão no protocolo de aprovação. A explicação do
         // cartão precisa ir como mensagem, com a mesma confirmação/fila do envio comum.
         let encaminhar = self.permissoes.iter().find(|p| p.id == id).and_then(|p| {
@@ -1553,6 +1599,7 @@ impl Motor {
         let pedido = self.permissoes.remove(posicao);
         let resposta = resposta_da_pergunta(&pedido.entrada, respostas);
         let _ = pedido.resposta.try_send(Resposta::ok(resposta.to_string()));
+        self.voce_respondeu(&pedido.chat);
         self.pedido_respondido(&pedido.chat, cx);
     }
 
@@ -1694,6 +1741,7 @@ impl Motor {
 
     fn tirar_do_vitral(&mut self, chat: &str, cx: &mut Context<Self>) {
         let cwd = self.chat_gravado(chat).map(|c| c.cwd.clone());
+        self.arquivar_as_frentes_de(chat);
         self.chats.retain(|c| c.id != chat);
         self.filas.remove(chat);
         self.esquecer(&[chat.to_string()]);
@@ -1731,6 +1779,8 @@ impl Motor {
             .filter(|c| !self.nao_lido(c) && self.na_fila(&c.id) == 0)
             // Aberta num painel ou com algo escrito e não enviado: ainda está em uso.
             .filter(|c| !self.visiveis.contains(&c.id) && !self.com_rascunho.contains(&c.id))
+            // Espera a hora de continuar ou o resultado das frentes: ainda trabalha.
+            .filter(|c| !self.segue_sozinha(&c.id) && !self.trabalha_para_outra(&c.id) && !self.tem_frente_aberta(&c.id))
             .filter(|c| {
                 self.execucao(&c.id) == Execucao::Parado
                     // Parou no meio (espera o Retomar).
@@ -1778,9 +1828,11 @@ impl Motor {
             return;
         }
         // Só turno andando: o chat parado num pedido de permissão (ou com o processo vivo à toa)
-        // não segura a suspensão de um notebook que ninguém está olhando.
-        let trabalhando =
-            self.acordado || self.processos.keys().any(|chat| matches!(self.execucao_real(chat), Execucao::Rodando { .. }));
+        // não segura a suspensão de um notebook que ninguém está olhando. A lista do "Até terminar"
+        // com hora de voltar segura: suspenso, a hora passaria sem ela.
+        let trabalhando = self.acordado
+            || self.processos.keys().any(|chat| matches!(self.execucao_real(chat), Execucao::Rodando { .. }))
+            || self.lista_com_hora_marcada();
         if cfg!(windows) {
             #[cfg(windows)]
             segurar_a_suspensao(trabalhando);
@@ -1915,6 +1967,14 @@ impl Motor {
                         cx.notify();
                     } else {
                         m.comecar_turno_com(&id, mensagens, true, cx);
+                        // A revisão que não abriu é desfeita por quem a pediu, mas aqui ele já foi: sem
+                        // isto o chat ficaria com o agente do revisor.
+                        if !m.com_turno(&id) {
+                            m.revisando.remove(&id);
+                            if m.revisoes_do_par.contains_key(&id) {
+                                m.fechar_revisao_do_par(&id, true, "o agente não abriu", cx);
+                            }
+                        }
                     }
                     false
                 });
@@ -2065,6 +2125,10 @@ impl Motor {
         if self.processos.contains_key(chat) || self.na_fila(chat) == 0 {
             return;
         }
+        // Uma revisão espera para abrir: o que chega de outra conversa não entra nela, e sim no fim dela.
+        if self.a_abrir.contains_key(chat) && (self.revisoes_do_par.contains_key(chat) || self.revisando.contains_key(chat)) {
+            return;
+        }
         if let Some(fila) = self.tirar_prontas(chat) {
             self.comecar_turno(chat, fila, cx);
         }
@@ -2179,8 +2243,9 @@ impl Motor {
     /// fica com o esforço dele até o fim. Sem processo, com a entrada fechada ou com o pedido
     /// recusado, nada acontece: a escolha vale no turno seguinte, que abre com ela.
     fn acertar_turno(&mut self, chat_id: &str) {
-        // A revisão pelo outro agente roda só lendo, seja qual for o modo da conversa.
-        if self.revisoes_do_par.contains_key(chat_id) {
+        // A revisão pelo outro agente e a frente de leitura rodam só lendo, seja qual for o modo da
+        // conversa.
+        if self.revisoes_do_par.contains_key(chat_id) || self.frente_so_le(chat_id) {
             return;
         }
         let Some(chat) = self.chat(chat_id).filter(|c| c.agente == Agente::Claude) else {
@@ -2344,8 +2409,9 @@ impl Motor {
         if self.com_turno(chat) {
             return;
         }
+        self.voce_retomou(chat);
         if let Some((_, mensagens)) = self.ultima_entrada.get(chat).cloned() {
-            self.avisar(chat, "Tentando de novo.", false);
+            self.avisar(chat, crate::ate_terminar::DE_NOVO, false);
             self.comecar_turno_com(chat, mensagens, false, cx);
         }
     }
@@ -2449,6 +2515,7 @@ impl Motor {
         self.ultima_entrada.remove(chat_id);
         self.parcial.remove(chat_id);
         self.execucao.insert(chat_id.to_string(), Execucao::Parado);
+        self.voce_corrige(chat_id, cx);
         if let Some(c) = self.chat_gravado(chat_id) {
             let _ = self.dados.salvar_chat(c);
         }
@@ -2523,6 +2590,7 @@ impl Motor {
         let Some(motivo) = self.parada(chat_id) else {
             return;
         };
+        self.voce_falou(chat_id);
         self.continuar(chat_id, format!("O turno anterior parou antes de terminar ({motivo}). Continue de onde parou."), cx);
         self.salvar();
         cx.notify();
@@ -2587,6 +2655,11 @@ impl Motor {
 
     /// A mensagem espera na fila, com o aviso de por quê uma vez só (na primeira que espera).
     fn esperar_na_fila(&mut self, chat: &str, mensagens: Vec<Entrada>, aviso: &str) {
+        // O pedido a quem revisa não espera: a revisão que não abre é desfeita por quem a pediu, e da
+        // fila ele iria para quem fez o trabalho.
+        if self.revisoes_do_par.contains_key(chat) {
+            return;
+        }
         let ja_esperava = self.na_fila(chat) > 0;
         // O "Entregar agora" de uma fila que ainda espera não repete o mesmo aviso.
         let repetido = self
@@ -2643,6 +2716,13 @@ impl Motor {
                 "A pasta deste chat não existe mais ({}); a mensagem ficou na fila. Restaure a pasta e use Entregar agora.",
                 conversas::com_til(&chat.cwd)
             ));
+            self.salvar();
+            cx.notify();
+            return;
+        }
+        // A frente que espera a vez não a fura por ter recebido algo: o que chegou entra com ela.
+        if !self.chegou_a_vez(chat_id, &mut mensagens) {
+            self.esperar_na_fila(chat_id, mensagens, frentes::ESPERA_A_VEZ);
             self.salvar();
             cx.notify();
             return;
@@ -2819,9 +2899,9 @@ impl Motor {
         let mut opcoes = self.opcoes(&chat, url);
         opcoes.pasta_conta = conta.pasta();
         opcoes.ambiente_codex = crate::contas_codex::ambiente(&self.conta_codex_para(&chat));
-        // A revisão pelo outro agente só lê: Planejar no Claude, que no Codex é o sandbox
-        // `read-only` (`agente_codex::sandbox_de`).
-        if self.revisoes_do_par.contains_key(chat_id) {
+        // A revisão pelo outro agente e a frente de leitura só leem: Planejar no Claude, que no Codex
+        // é o sandbox `read-only` (`agente_codex::sandbox_de`).
+        if self.revisoes_do_par.contains_key(chat_id) || self.frente_so_le(chat_id) {
             opcoes.permissao = "plan".into();
         }
         // No `-p` a palavra só injeta o lembrete; o esforço do turno sobe aqui, como no terminal.
@@ -2907,8 +2987,12 @@ impl Motor {
                     c.turno_aberto = false;
                 }
                 self.avisar(chat_id, &mensagem, true);
-                self.execucao.insert(chat_id.to_string(), Execucao::Erro(mensagem));
-                self.desistir(chat_id);
+                self.execucao.insert(chat_id.to_string(), Execucao::Erro(mensagem.clone()));
+                // A revisão que nem abriu não é a queda do trabalho: quem a pediu a desfaz.
+                let revisao = self.revisoes_do_par.contains_key(chat_id) || self.revisando.contains_key(chat_id);
+                if revisao || !self.queda_da_orquestra(chat_id, &mensagem, cx) {
+                    self.desistir(chat_id);
+                }
                 self.turno_do_time_morreu(chat_id, cx);
             }
         }
@@ -2983,6 +3067,16 @@ impl Motor {
         if let Some(do_time) = self.prompt_do_time(chat) {
             prompt_sistema.push_str("\n\n");
             prompt_sistema.push_str(&do_time);
+        }
+        // A memória do projeto é do Claude Code; os outros agentes ficam sabendo onde ela está.
+        if let Some(da_memoria) = self.ponteiro_da_memoria(chat) {
+            prompt_sistema.push_str("\n\n");
+            prompt_sistema.push_str(&da_memoria);
+        }
+        // O "Até terminar" e a frente: o que muda em como ele trabalha.
+        if let Some(da_orquestra) = self.prompt_da_orquestra(chat) {
+            prompt_sistema.push_str("\n\n");
+            prompt_sistema.push_str(&da_orquestra);
         }
         // Com a interface em outra língua, o agente responde nela (os pedidos do Vitral seguem em
         // português).
@@ -3091,7 +3185,8 @@ impl Motor {
             self.mudar_chat(chat_id, |c| c.modelo = modelo, cx);
             return true;
         }
-        if self.processos.contains_key(chat_id) {
+        // A revisão que ainda vai abrir também conta: o agente do chat agora é o revisor.
+        if self.processos.contains_key(chat_id) || self.revisoes_do_par.contains_key(chat_id) {
             self.avisar(chat_id, "Troque de IA quando esta resposta terminar.", false);
             cx.notify();
             return false;
@@ -3343,6 +3438,7 @@ impl Motor {
         if self.parados_por_voce.remove(chat).is_none() || self.com_turno(chat) {
             return;
         }
+        self.voce_falou(chat);
         let texto = "O turno anterior parou antes de terminar (você o parou). Continue de onde parou.".to_string();
         self.entregar(chat, Some("Vitral".into()), texto, cx);
         self.salvar();
@@ -3419,6 +3515,11 @@ impl Motor {
                 c.sessao = uuid::Uuid::new_v4().to_string();
                 c.contexto = None;
             }
+        }
+        // No turno do revisor, a sessão consertada serve à próxima revisão: a mensagem guardada é a do
+        // trabalho, e não o pedido dele.
+        if self.revisoes_do_par.contains_key(chat_id) {
+            return false;
         }
         if !existe {
             self.passagens.insert(chat_id.to_string(), MotivoPassagem::Expirou);
@@ -3654,6 +3755,14 @@ impl Motor {
             self.parar(chat, cx);
             return;
         }
+        // O que o próprio Vitral ia abrir (a lista, uma revisão, o resultado das frentes) era da conversa
+        // de antes; a sua mensagem que ainda esperava entra na nova.
+        if let Some(esperando) = self.a_abrir.get_mut(chat) {
+            esperando.retain(|e| e.de.as_deref() != Some("Vitral") && !frentes::e_a_leva(e));
+            if esperando.is_empty() {
+                self.desistir_de_abrir(chat);
+            }
+        }
         self.limpar_conversa(chat, cx);
     }
 
@@ -3669,6 +3778,8 @@ impl Motor {
         self.sugestoes.remove(chat);
         self.repetidos_sessao.remove(chat);
         self.parados_por_voce.remove(chat);
+        self.frente_terminou(chat, crate::frentes::Estado::Parada, cx);
+        self.soltar_as_frentes(chat, cx);
         self.avisar(chat, &format!("Conversa limpa: o {nome} começa do zero."), false);
         if let Some(c) = self.chat_gravado(chat) {
             let _ = self.dados.salvar_chat(c);
@@ -4205,8 +4316,8 @@ impl Motor {
             // (Aceitar edições, Sem perguntar: `modo_permite`), e a revisão pelo outro agente, que
             // só lê, tem tudo negado sem perguntar, como no Claude Code.
             Evento::Permissao { ferramenta, entrada, resposta, chamada } => {
-                if self.revisoes_do_par.contains_key(chat_id) {
-                    let negado = json!({"behavior": "deny", "message": "Esta é uma revisão só de leitura."});
+                if self.revisoes_do_par.contains_key(chat_id) || self.frente_so_le(chat_id) {
+                    let negado = json!({"behavior": "deny", "message": "Aqui você só lê: responda com o texto, sem mudar nada."});
                     let _ = resposta.try_send(Resposta::ok(negado.to_string()));
                     return;
                 }
@@ -4352,22 +4463,21 @@ impl Motor {
                 // usuário pode continuar a conversa).
                 if self.interrompidos.iter().any(|c| c == chat_id) {
                     self.interrompidos.retain(|c| c != chat_id);
-                    // O canal, a etapa ou o chat que esperava este turno fica sabendo que ele parou.
-                    self.turno_do_time_morreu(chat_id, cx);
                     self.parcial.remove(chat_id);
-                    let revisao = self.revisando.remove(chat_id);
-                    self.execucao.insert(chat_id.to_string(), Execucao::Parado);
                     // A revisão pelo outro agente, cortada pela sua mensagem: sai sem deixar nada,
                     // e a mensagem abre o turno dela com o agente do chat.
                     if self.revisoes_do_par.contains_key(chat_id) {
-                        self.desfazer_revisao_do_par(chat_id);
+                        self.revisao_do_par_cortada(chat_id, cx);
                         if let Some(c) = self.chat(chat_id) {
                             let _ = self.dados.salvar_chat(c);
                         }
-                        self.entregar_fila(chat_id, cx);
                         self.salvar();
                         return;
                     }
+                    // O canal, a etapa ou o chat que esperava este turno fica sabendo que ele parou.
+                    self.turno_do_time_morreu(chat_id, cx);
+                    let revisao = self.revisando.remove(chat_id);
+                    self.execucao.insert(chat_id.to_string(), Execucao::Parado);
                     match revisao {
                         // A revisão cortada por uma mensagem sua (item 6.1): sem "Interrompido",
                         // pedida de novo no próximo fim, e a mensagem abre o turno dela.
@@ -4376,6 +4486,7 @@ impl Motor {
                                 c.memoria_da_sessao = None;
                                 c.atualizado_em = c.atualizado_em.min(revisao.atualizado_antes.max(c.lido_em));
                             }
+                            self.limpar_se_pedido(chat_id, cx);
                             self.entregar_fila(chat_id, cx);
                         }
                         None => self.parou_a_pedido(chat_id, cx),
@@ -4505,8 +4616,7 @@ impl Motor {
                         // O processo do revisor caiu ou foi cortado: cortado pela sua mensagem,
                         // sai sem deixar nada; caído, deixa só a linha de que não terminou.
                         if interrompido {
-                            self.desfazer_revisao_do_par(chat_id);
-                            self.entregar_fila(chat_id, cx);
+                            self.revisao_do_par_cortada(chat_id, cx);
                         } else {
                             let motivo = if stderr.trim().is_empty() { "o processo fechou sem resposta".to_string() } else { stderr };
                             self.fechar_revisao_do_par(chat_id, true, &motivo, cx);
@@ -4521,6 +4631,7 @@ impl Motor {
                             }
                             c.atualizado_em = c.atualizado_em.min(revisao.atualizado_antes.max(c.lido_em));
                         }
+                        self.limpar_se_pedido(chat_id, cx);
                         self.entregar_fila(chat_id, cx);
                     } else if interrompido {
                         self.execucao.insert(chat_id.to_string(), Execucao::Parado);
@@ -4535,9 +4646,11 @@ impl Motor {
                             stderr
                         };
                         self.avisar(chat_id, &format!("Falhou: {detalhe}"), true);
-                        self.execucao.insert(chat_id.to_string(), Execucao::Erro(detalhe));
-                        self.desistir(chat_id);
-                self.turno_do_time_morreu(chat_id, cx);
+                        self.execucao.insert(chat_id.to_string(), Execucao::Erro(detalhe.clone()));
+                        if !self.queda_da_orquestra(chat_id, &detalhe, cx) {
+                            self.desistir(chat_id);
+                        }
+                        self.turno_do_time_morreu(chat_id, cx);
                     }
                     if let Some(c) = self.chat_gravado(chat_id) {
                         let _ = self.dados.salvar_chat(c);
@@ -4713,6 +4826,9 @@ impl Motor {
             && let Some(fila) = self.tirar_prontas(chat_id)
         {
             self.comecar_turno(chat_id, fila, cx);
+        } else if !self.turno_do_time(chat_id) && self.fim_da_orquestra(chat_id, erro, &texto, cx) {
+            // A lista do "Até terminar", uma frente ou quem espera as suas: a conversa segue por
+            // conta dela, e não há "Terminou" a dizer.
         } else if !erro && !do_time && self.pedir_revisao_do_par(chat_id, cx) {
             // O outro agente revê o turno por baixo, só lendo; o "Terminou" do turno de trabalho
             // sai agora, e a revisão da memória fica para depois dele.
@@ -4799,6 +4915,19 @@ impl Motor {
             }
             Err(chamada) => chamada,
         };
+        // A lista do "Até terminar" e as frentes (`motor/ate_terminar.rs`, `motor/frentes.rs`).
+        let orquestra = match self.ferramenta_da_lista(&chat, chamada, cx) {
+            Err(chamada) => self.ferramenta_da_frente(&chat, chamada, cx),
+            feito => feito,
+        };
+        let chamada = match orquestra {
+            Ok(()) => {
+                self.salvar();
+                cx.notify();
+                return;
+            }
+            Err(chamada) => chamada,
+        };
         // Uma interface (A2UI) na conversa (`motor/interfaces.rs`).
         if chamada.ferramenta == "mostrar_interface" {
             self.mostrar_interface(&chat, chamada.argumentos, chamada.resposta, cx);
@@ -4821,6 +4950,11 @@ impl Motor {
                         "behavior": "deny",
                         "message": "Esta é uma revisão só de leitura: responda com o texto da revisão, sem mudar nada e sem propor plano.",
                     });
+                    let _ = chamada.resposta.try_send(Resposta::ok(resposta.to_string()));
+                    return;
+                }
+                if self.frente_so_le(&chat.id) {
+                    let resposta = json!({ "behavior": "deny", "message": frentes::SO_LE });
                     let _ = chamada.resposta.try_send(Resposta::ok(resposta.to_string()));
                     return;
                 }
@@ -4953,9 +5087,15 @@ impl Motor {
         self.dados.esperar_gravacoes();
     }
 
-    /// Algo novo desde a última vez que o usuário abriu a conversa.
+    /// Algo novo desde a última vez que o usuário abriu a conversa. A frente não conta: quem lê o
+    /// que ela fez é a conversa que a abriu. E a que abriu frentes só tem novidade quando elas acabam.
     pub fn nao_lido(&self, chat: &Chat) -> bool {
-        chat.atualizado_em > chat.lido_em && !chat.itens.is_empty() && !self.execucao(&chat.id).rodando()
+        chat.atualizado_em > chat.lido_em
+            && !chat.itens.is_empty()
+            && !self.execucao(&chat.id).rodando()
+            && !self.e_frente_guardada(chat)
+            // As frentes dela ainda trabalham, ou alguém confere a lista: não é a resposta final.
+            && self.trabalha_desde(&chat.id).is_none()
     }
 
     // ---------- textos ----------
@@ -5148,6 +5288,9 @@ struct Revisao {
     atualizado_antes: u64,
 }
 
+/// O aviso da resposta que você parou.
+const INTERROMPIDO: &str = "Interrompido.";
+
 /// A linha que o Vitral põe na conversa ao pedir a revisão da memória (o crivo vai por baixo).
 pub const PEDIDO_DE_REVISAO: &str = "Antes de encerrar: reveja o que desta sessão vale guardar na memória e nas instruções.";
 
@@ -5173,14 +5316,20 @@ Passe esta sessão por este crivo. Se o projeto ou o usuário têm uma instruç�
 manter as instruções (por exemplo uma skill `manter-instrucoes`), siga-a e leia-a antes, se ainda \
 não leu nesta sessão.
 
-1. Algo aqui vira REGRA DURÁVEL? Só conta: armadilha que custou tempo, decisão do dono (com data \
-e motivo), premissa que se provou falsa, fato de API descoberto ao vivo, ou escolha deliberada que \
-parece erro. O que o código ou o git já dizem NÃO conta.
+1. Algo aqui vira REGRA DURÁVEL? Comece pelo que o usuário corrigiu em você: é o que mais vale. Só \
+conta também: armadilha que custou tempo, decisão do dono (com data e motivo), premissa que se provou \
+falsa, fato de API descoberto ao vivo, ou escolha deliberada que parece erro. O que o código ou o git \
+já dizem NÃO conta.
 2. Se sim, qual camada? O arquivo de instruções do projeto (AGENTS.md ou CLAUDE.md: regra de como \
 se trabalha ali), uma skill (procedimento repetível) ou a memória (fato da operação).
-3. Isso CONTRADIZ ou torna obsoleta alguma instrução existente? Corrija-a na mesma passada: \
-corrigir vale mais que acrescentar.
-4. Mostre o diff do que for gravar.
+3. Procure antes a nota que já fala disso. Achou: corrija-a na mesma passada, com um acréscimo pequeno, \
+em vez de abrir outra ou reescrever a nota inteira. Corrigir o que ficou obsoleto vale mais que \
+acrescentar.
+4. Escreva a regra, o porquê e como se sabe que é verdade: o que você conferiu (o comando, o arquivo, a \
+data) ou, sem ter conferido, \"só dito\". Quem ler depois confia tanto quanto a prova.
+5. O índice da memória entra em toda conversa nova, e só o começo dele: uma linha curta por nota, no \
+grupo do assunto. Perto do limite, junte ou tire antes de pôr mais.
+6. Mostre o diff do que for gravar.
 
 Se a resposta de (1) for não, responda apenas que não há nada a registrar e encerre. A maioria das \
 sessões é assim, e forçar registro é como o acervo apodrece.";
@@ -5353,6 +5502,11 @@ fn limpar(c: &mut Chat) {
     (c.sessao, c.sessao_criada, c.contexto) = (uuid::Uuid::new_v4().to_string(), false, None);
     c.bifurcado_de = None;
     c.revisao_do_par = None;
+    (c.ate_terminar, c.continua_em) = (None, None);
+    // O pedido que esperava a vez era da conversa de antes.
+    if let Some(f) = c.frente.as_mut() {
+        f.pedido.clear();
+    }
     if let Some(p) = c.parceiro.as_mut() {
         (p.sessao, p.sessao_criada, p.contexto) = (uuid::Uuid::new_v4().to_string(), false, None);
         p.bifurcado_de = None;

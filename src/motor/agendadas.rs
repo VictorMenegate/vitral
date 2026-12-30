@@ -123,6 +123,11 @@ impl Motor {
         prontas
     }
 
+    /// Há mensagem na fila para entrar agora: a nota e a que tem hora marcada para depois não contam.
+    pub(super) fn tem_pronta(&self, chat: &str) -> bool {
+        self.filas.get(chat).is_some_and(|fila| fila.iter().any(|e| !e.nota && !no_futuro(e, agora())))
+    }
+
     /// A rotina: os chats livres com mensagem na hora começam o turno dela. Ocupado, a mensagem
     /// entra quando o turno acabar.
     pub(super) fn entregar_agendadas(&mut self, cx: &mut Context<Self>) {
@@ -131,6 +136,8 @@ impl Motor {
         }
         for chat in vencidas(&self.filas, agora()) {
             if self.chat_livre(&chat) {
+                // A mensagem é sua, só escrita antes: a lista que tinha parado volta a seguir.
+                self.voce_falou(&chat);
                 self.entregar_fila(&chat, cx);
             }
         }
@@ -147,9 +154,11 @@ impl Motor {
         // nada (dono, 19/11/2026: "o entregar agora não vai"). Ele sai das Arquivadas, e o
         // desarquivar já entrega o que esperava.
         if self.chat_gravado(chat).is_some_and(|c| c.arquivado) {
+            self.voce_retomou(chat);
             self.alternar_arquivado(chat, cx);
             return;
         }
+        self.voce_retomou(chat);
         self.entregar_fila(chat, cx);
     }
 

@@ -1502,7 +1502,8 @@ impl Vitrine {
                 let mesmo_assim = |window: &mut Window, cx: &mut App| {
                     window.push_notification(aviso(Tom::Atencao, "Reiniciar mesmo assim (na vitrine, nada reinicia)"), cx)
                 };
-                confirmar(confirmacao_de_parar(2, Parar::Reiniciar), mesmo_assim, None, window, cx)
+                let duas = crate::motor::QuemPara { trabalhando: 2, ..Default::default() };
+                confirmar(confirmacao_de_parar(duas, Parar::Reiniciar), mesmo_assim, None, window, cx)
             }));
         let grupos = atualizacao_ui::vistas_de_exemplo(crate::modelo::agora()).into_iter().map(|(nome, vista)| {
             div()

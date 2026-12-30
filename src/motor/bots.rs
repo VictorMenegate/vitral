@@ -257,6 +257,10 @@ impl Motor {
     /// dele quando chega a hora em que o plano renova (a que o provedor informou; sem ela, a
     /// janela de 5 h). Na reserva, o chat fica como está.
     pub(super) fn acertar_bot_antes_do_turno(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        // No turno do revisor, o agente do chat é ele de propósito.
+        if self.revisoes_do_par.contains_key(chat_id) {
+            return;
+        }
         let Some((bot, agente, modelo)) = self.chat_gravado(chat_id).and_then(|c| self.bot_do_chat(c).map(|b| (b.clone(), c.agente, c.modelo.clone()))) else {
             return;
         };
@@ -441,6 +445,7 @@ impl Motor {
         }
         // O que este chat deve a quem pediu a ele espera a resposta do colega.
         self.esperas_do_time.entry(chat.id.clone()).or_default().faltam += 1;
+        self.ate_terminar.pediu(&chat.id, &destino);
         Resposta::ok(format!(
             "Pedido entregue ao bot \"{}\" (ou na fila dele, se estiver ocupado). A resposta dele chega para você como uma mensagem nova, [de: resposta de …]. \
              Se depende dela, encerre este turno agora com uma linha: a sua resposta a quem pediu a você só segue depois, no turno em que a do colega chegar.",
@@ -1102,9 +1107,12 @@ impl Motor {
         if erro || da_revisao || self.somente_leitura.is_some() {
             return;
         }
+        // Com a lista de "Até terminar" aberta, a próxima resposta já é da lista: a revisão fica para
+        // depois de ela fechar.
+        let ocupado = self.na_fila(chat_id) > 0 || self.esperas_do_time.contains_key(chat_id) || self.segue_sozinha(chat_id);
         let turnos = self.turnos_do_bot.entry(bot.clone()).or_default();
         *turnos += 1;
-        if *turnos < REVER_A_MEMORIA_A_CADA || self.na_fila(chat_id) > 0 || self.esperas_do_time.contains_key(chat_id) {
+        if *turnos < REVER_A_MEMORIA_A_CADA || ocupado {
             return;
         }
         self.turnos_do_bot.remove(&bot);
@@ -1127,6 +1135,17 @@ impl Motor {
         }
         self.entregar_devidas(chat_id, agora_saem, erro, texto, cx);
         true
+    }
+
+    /// O turno que roda (ou que acabou de acabar) deve resposta a um canal, a um fluxo ou a quem pediu.
+    pub(super) fn turno_do_time(&self, chat_id: &str) -> bool {
+        self.esperas_do_time.get(chat_id).is_some_and(|e| !e.devidas.is_empty())
+            || self.ultima_entrada.get(chat_id).is_some_and(|(_, entradas)| !devidas_das_entradas(entradas).0.is_empty())
+    }
+
+    /// Este chat pediu algo a um bot, e a resposta ainda não chegou.
+    pub(super) fn espera_um_bot(&self, chat_id: &str) -> bool {
+        self.esperas_do_time.contains_key(chat_id)
     }
 
     /// O turno de um chat acabou sem passar pelo fim: você o parou, o processo caiu. Quem esperava
@@ -1163,6 +1182,7 @@ impl Motor {
                         let corpo = if erro { format!("Não consegui fazer o que você pediu: {}", uma_linha(texto, 300)) } else { texto.trim().to_string() };
                         // A resposta a um pedido sempre chega (não vira nota): quem pediu a espera.
                         let _ = self.contar_ciclo(chat_id, volta);
+                        self.ate_terminar.respondeu(chat_id, volta);
                         let resposta = Entrada { de: Some(format!("resposta de \"{quem}\" (chat {chat_id})")), texto: corpo, remetente: Some(chat_id.to_string()), ..Default::default() };
                         self.entregar_entrada(volta, resposta, cx);
                     }
@@ -1196,7 +1216,7 @@ impl Motor {
     /// Quando o plano em que o chat roda renova, como o provedor informou: no Claude, o fim do
     /// limite da conta do turno (vem com a recusa); no Codex, a renovação da janela que encheu. Os
     /// outros agentes não dizem.
-    fn volta_do_plano(&self, chat: &Chat) -> Option<u64> {
+    pub(super) fn volta_do_plano(&self, chat: &Chat) -> Option<u64> {
         let renova = match chat.agente {
             Agente::Claude => {
                 let conta = self.conta_do_turno.get(&chat.id).cloned().unwrap_or_else(|| self.conta_para(chat).id.clone());
@@ -1219,7 +1239,8 @@ impl Motor {
         let Some(chat) = self.chat_mut(chat_id).map(Chat::copia_sem_itens) else {
             return false;
         };
-        if !erro_de_limite(erro) {
+        // O limite que o revisor bateu não é o do bot.
+        if !erro_de_limite(erro) || self.revisoes_do_par.contains_key(chat_id) {
             return false;
         }
         let Some((id, nome, reserva, ja_estava)) = self.bot_do_chat(&chat).and_then(|b| {

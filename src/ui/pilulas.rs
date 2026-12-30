@@ -1,7 +1,8 @@
 //! As pílulas de cada painel: o que acontece naquele chat. Os passos do agente e o que o turno
-//! mudou ficam na fileira dos controles da caixa de mensagem, ao lado do relógio. Os comandos que o
-//! agente deixou no fundo e os subagentes por estado, que são poucos os turnos que têm, abrem a
-//! linha de estado (dentro da moldura, embaixo do campo; `Janela::linha_de_estado`).
+//! mudou ficam na fileira dos controles da caixa de mensagem, ao lado do relógio. O "Até terminar"
+//! ligado, as frentes, os comandos que o agente deixou no fundo e os subagentes por estado, que são
+//! poucas as conversas que têm, abrem a linha de estado (dentro da moldura, embaixo do campo;
+//! `Janela::linha_de_estado`).
 //! Referência: as "tracks" do Paseo (23/11/2026); o dono as quis embaixo, na caixa (24/11/2026).
 
 use gpui_kit::component::{
@@ -17,6 +18,7 @@ use super::{
     mapa_agentes::{Estado, agentes_do_chat, e_agente, meta_do_agente, ponto},
     mensagens::{icone_de, linhas_da_edicao_gravada, nome_curto, texto_dos_passos},
     movimento::{self, De},
+    orquestra::{self, NaLista, NasFrentes},
 };
 use crate::{
     modelo::{Chat, Item, agora},
@@ -27,7 +29,7 @@ use crate::{
 /// A altura de uma pílula: a da linha de estado da caixa.
 const ALTURA_DA_PILULA: f32 = 22.;
 
-/// O estado de um subagente na pílula.
+/// O estado de um subagente, ou de uma frente, na pílula.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NaPilula {
     Trabalhando,
@@ -39,6 +41,10 @@ pub(super) enum NaPilula {
 /// O que as pílulas de um chat mostram agora. Tudo vazio: não há pílula.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Pilulas {
+    /// O "Até terminar" ligado nesta conversa.
+    pub lista: Option<NaLista>,
+    /// As conversas que fazem partes do trabalho desta.
+    pub frentes: Option<NasFrentes>,
     /// Os comandos que o agente deixou rodando no fundo: o id da tarefa e a descrição.
     pub comandos: Vec<(String, String)>,
     /// Os subagentes do turno por estado, na ordem: trabalhando, esperando você, falhou. Só os
@@ -54,7 +60,7 @@ impl Pilulas {
     /// Nada a mostrar.
     #[cfg(test)]
     pub fn vazia(&self) -> bool {
-        self.comandos.is_empty() && self.agentes.is_empty() && self.passos.is_none() && self.mudancas.is_none()
+        *self == Self::default()
     }
 }
 
@@ -106,6 +112,9 @@ pub(super) fn montar(rodando: bool, comandos: &[(String, String)], esperando: &[
     }
     let feitos = passos.iter().filter(|p| p.estado == EstadoDoPasso::Feito).count();
     Pilulas {
+        // Não saem da conversa: quem as sabe é o motor (`pilulas_do_chat`).
+        lista: None,
+        frentes: None,
         comandos: comandos.to_vec(),
         agentes,
         passos: (rodando && !passos.is_empty()).then_some((feitos, passos.len())),
@@ -127,7 +136,11 @@ pub(super) fn pilulas_do_chat(motor: &Motor, chat: &Chat) -> Pilulas {
     }
     let rodando = motor.execucao(&chat.id).rodando();
     let esperando = if rodando { motor.subagentes_esperando(&chat.id) } else { Vec::new() };
-    montar(rodando, motor.comandos_no_fundo(&chat.id), &esperando, motor.passos(&chat.id), &chat.itens, agora())
+    Pilulas {
+        lista: orquestra::na_lista(motor, &chat.id),
+        frentes: orquestra::nas_frentes(motor, &chat.id),
+        ..montar(rodando, motor.comandos_no_fundo(&chat.id), &esperando, motor.passos(&chat.id), &chat.itens, agora())
+    }
 }
 
 /// A linha de baixo de um subagente na lista da pílula: o que ele faz agora, com as mesmas
@@ -174,13 +187,18 @@ pub(super) fn rotulo_das_mudancas((arquivos, entram, saem): (usize, usize, usize
     if linhas.is_empty() { contagem(arquivos, &tr!("arquivo"), &tr!("arquivos")) } else { linhas.join(" ") }
 }
 
-/// As pílulas que abrem a linha de estado, na ordem em que ela as desenha: os comandos no fundo e os
-/// subagentes, que têm o que parar ou abrir.
+/// As pílulas que abrem a linha de estado, na ordem em que ela as desenha: o "Até terminar", as
+/// frentes, os comandos no fundo e os subagentes, que têm o que parar ou abrir.
 pub(super) fn na_linha(pilulas: &Pilulas) -> Vec<&'static str> {
-    [("comandos", !pilulas.comandos.is_empty()), ("agentes", !pilulas.agentes.is_empty())]
-        .into_iter()
-        .filter_map(|(tipo, ha)| ha.then_some(tipo))
-        .collect()
+    [
+        ("lista", pilulas.lista.is_some()),
+        ("frentes", pilulas.frentes.is_some()),
+        ("comandos", !pilulas.comandos.is_empty()),
+        ("agentes", !pilulas.agentes.is_empty()),
+    ]
+    .into_iter()
+    .filter_map(|(tipo, ha)| ha.then_some(tipo))
+    .collect()
 }
 
 /// As pílulas da fileira dos controles: os passos (só com o turno rodando) e o que ele mudou. Fora
@@ -216,8 +234,11 @@ pub(super) fn linha_existe(pilulas: &Pilulas) -> bool {
     !na_linha(pilulas).is_empty()
 }
 
+/// Quantas pílulas cabem na linha do painel estreito com a lista e as frentes pelo nome.
+const COM_NOME: usize = 2;
+
 /// Uma pílula: o botão baixo e redondo, com a dica. Serve de gatilho de popover.
-fn pilula(id: impl Into<ElementId>, dica: impl Into<SharedString>, conteudo: impl IntoElement, cx: &App) -> Button {
+pub(super) fn pilula(id: impl Into<ElementId>, dica: impl Into<SharedString>, conteudo: impl IntoElement, cx: &App) -> Button {
     Button::new(id)
         .custom(variante_fantasma(cx))
         .h(r(ALTURA_DA_PILULA))
@@ -227,19 +248,20 @@ fn pilula(id: impl Into<ElementId>, dica: impl Into<SharedString>, conteudo: imp
         .child(h_flex().gap(esp::E4).metadado().text_color(Cores::texto()).child(conteudo))
 }
 
-/// A marca de um estado na pílula dos subagentes: o anel girando de quem trabalha, o ponto azul-claro
-/// de quem espera você e o vermelho de quem falhou.
-fn marca_do_estado(estado: NaPilula, painel: u64) -> AnyElement {
+/// A marca de um estado na pílula dos subagentes e na das frentes: o anel girando de quem trabalha, o
+/// ponto azul-claro de quem espera você e o vermelho de quem falhou.
+/// `chave`: a do anel, única na tela (`componentes::vista_viva`).
+pub(super) fn marca_do_estado(estado: NaPilula, chave: String) -> AnyElement {
     let ponto = |cor: Hsla| div().flex_none().size(r(7.)).rounded_full().bg(cor).into_any_element();
     match estado {
-        NaPilula::Trabalhando => AnelGirando::new(11.).cor(Cores::destaque_texto()).vivo(format!("pilula-agentes-{painel}")).into_any_element(),
+        NaPilula::Trabalhando => AnelGirando::new(11.).cor(Cores::destaque_texto()).vivo(chave).into_any_element(),
         NaPilula::EsperandoVoce => ponto(Cores::espera()),
         NaPilula::Falhou => ponto(Cores::vermelho()),
     }
 }
 
 /// O título de um popover da linha.
-fn titulo_do_popover(texto: impl Into<SharedString>, conta: Option<String>) -> Div {
+pub(super) fn titulo_do_popover(texto: impl Into<SharedString>, conta: Option<String>) -> Div {
     h_flex()
         .gap(esp::E6)
         .child(div().rotulo().text_color(Cores::forte()).child(texto.into()))
@@ -256,14 +278,18 @@ impl Janela {
         if tipos.is_empty() {
             return None;
         }
+        // A lista e as frentes dizem o nome enquanto couber: um placar ao lado do outro não diz qual é qual.
+        let sem_nome = curto && tipos.len() > COM_NOME;
         let filhos: Vec<AnyElement> = tipos
             .into_iter()
-            .map(|tipo| {
+            .filter_map(|tipo| {
                 let pilula = match tipo {
+                    "lista" => self.pilula_da_lista(pilulas.lista.as_ref()?, chat, painel_id, sem_nome, cx),
+                    "frentes" => self.pilula_das_frentes(pilulas.frentes.as_ref()?, chat, painel_id, sem_nome, cx),
                     "comandos" => self.pilula_dos_comandos(&pilulas.comandos, chat, painel_id, curto, cx),
                     _ => self.pilula_dos_agentes(&pilulas.agentes, chat, painel_id, curto, cx),
                 };
-                self.pilula_que_entra(tipo, painel_id, linha_nova, De::Baixo, pilula)
+                Some(self.pilula_que_entra(tipo, painel_id, linha_nova, De::Baixo, pilula))
             })
             .collect();
         Some(h_flex().flex_none().gap(esp::E6).children(filhos).into_any_element())
@@ -359,7 +385,7 @@ impl Janela {
         let dica = tr!("Subagentes desta resposta: {estados}\nClique para ver cada um e abrir a conversa dele", estados = rotulo_dos_agentes(agentes, false));
         let segmentos: Vec<Div> = agentes
             .iter()
-            .map(|(estado, n)| h_flex().gap(esp::E4).child(marca_do_estado(*estado, painel)).child(rotulo_do_estado(*estado, *n, curto)))
+            .map(|(estado, n)| h_flex().gap(esp::E4).child(marca_do_estado(*estado, format!("pilula-agentes-{painel}"))).child(rotulo_do_estado(*estado, *n, curto)))
             .collect();
         let gatilho = pilula(("pilula-agentes", painel as usize), dica, h_flex().gap(esp::E8).children(segmentos), cx);
         let (motor, janela, chat) = (self.motor.clone(), cx.entity().downgrade(), chat.to_string());
@@ -483,6 +509,7 @@ mod testes {
     use crate::{
         modelo::{Item, Mudanca},
         motor::{EstadoDoPasso, Passo},
+        ui::orquestra::{NaLista, NasFrentes, Seguindo},
     };
 
     fn chamada(id: &str, nome: &str, resumo: &str, resultado: Option<&str>, erro: bool, mudanca: Option<Mudanca>) -> Item {
@@ -698,6 +725,11 @@ mod testes {
         assert!(linha_existe(&parado));
         assert_eq!(na_fileira(&parado, false), ["mudancas"]);
         assert!(na_fileira(&Pilulas::default(), true).is_empty());
+        // O "Até terminar" e as frentes vêm primeiro na linha, e bastam para ela existir.
+        let lista = NaLista { seguindo: Seguindo::Sim, fechados: 0, total: 0 };
+        let orquestra = Pilulas { lista: Some(lista), frentes: Some(NasFrentes { acabaram: 0, total: 2, marca: None }), ..tudo };
+        assert_eq!(na_linha(&orquestra), ["lista", "frentes", "comandos", "agentes"]);
+        assert!(linha_existe(&Pilulas { lista: Some(lista), ..Pilulas::default() }));
     }
 
     /// Quanto cada pílula pede na fileira: a casca (33) e o texto dela, com 7 px por letra na conta.

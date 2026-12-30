@@ -1,7 +1,8 @@
 //! Painel da direita, aba do chat: "Detalhes" no jeito do Linear (25/11/2026), em grupos com um
 //! rótulo pequeno e linhas de 26, sem cartões: Agora (o estado, o modelo, o modo, o esforço e a
-//! conta), Pasta (onde ele trabalha e o ramo), Passos, Nesta conversa, Mudanças, Na pasta e
-//! Revisão.
+//! conta), Pasta (onde ele trabalha e o ramo), a orquestração quando há (Até terminar e Frentes, em
+//! `orquestra.rs`), Passos, Nesta conversa, Mudanças, Na pasta, Revisão e, só com o que arrumar, a
+//! Memória do projeto.
 
 use gpui_kit::component::{
     ElementExt as _, Icon, h_flex, scroll::ScrollableElement as _, tooltip::{ManagedTooltipExt as _, Tooltip},
@@ -15,7 +16,7 @@ use super::{
     componentes::{AnelGirando, Marca, Reflexo as _, Selo, Simbolo, icone_do_modo, sinal_do_chat},
 };
 use crate::{
-    modelo::{Agente, Chat, Execucao},
+    modelo::{Agente, Chat},
     motor::Motor,
     tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, linear, r, raio},
 };
@@ -104,6 +105,7 @@ impl Janela {
         if let Some(chat) = chat {
             grupos.push(self.grupo_agora(motor, chat, window));
             grupos.push(self.grupo_pasta(motor, chat, window, cx));
+            grupos.extend(self.grupos_da_orquestra(motor, chat, window, cx));
             if !motor.passos(&chat.id).is_empty() {
                 grupos.push(passos(motor.passos(&chat.id), window));
             }
@@ -112,6 +114,7 @@ impl Janela {
             grupos.extend(mudancas(chat, window));
             grupos.extend(self.secao_git(chat, window, cx));
             grupos.push(self.grupo_revisao(motor, chat, window, cx));
+            grupos.extend(self.grupo_da_memoria(motor, chat, window, cx));
         }
         // Ao trocar de chat, o painel volta ao topo, e os grupos do chat novo entram um depois do
         // outro, subindo 8 px com o fade (dono, 27/11/2026: "coloca animações no Este chat pra
@@ -202,14 +205,14 @@ impl Janela {
     fn grupo_agora(&self, motor: &Motor, chat: &Chat, window: &Window) -> AnyElement {
         let mut linhas: Vec<AnyElement> = Vec::new();
         let id = |nome: &str| SharedString::from(format!("este-chat-{nome}-{}", chat.id));
-        match motor.execucao(&chat.id) {
-            Execucao::Rodando { desde } => linhas.push(
+        match motor.trabalha_desde(&chat.id) {
+            Some(desde) => linhas.push(
                 linha_da_direita(id("estado"))
                     .child(simbolo_da_linha(AnelGirando::new(15.).cor(Cores::destaque()).vivo(format!("este-chat-{}", chat.id))))
                     .child(div().min_w_0().truncate().child(tr!("Trabalhando · {tempo}", tempo = super::duracao(desde))))
                     .into_any_element(),
             ),
-            _ => {
+            None => {
                 if let Some(sinal) = sinal_do_chat(motor, chat) {
                     let rotulo = match sinal {
                         super::componentes::Sinal::Erro => tr!("Falhou"),

@@ -295,7 +295,7 @@ def ate_o_limite():
         time.sleep(3)
         ultimos = turnos()[n:]
         # A recusa da Principal se perdeu com o Vitral fechado: ela é tentada e o turno segue na Trabalho.
-        pediu = espera(lambda: "O limite do plano renovou. Continue de onde parou." in chats().get(d, ""), 10)
+        pediu = espera(lambda: "O que parou a resposta anterior (o limite do plano, ou um erro) já deve ter passado. Continue de onde parou." in chats().get(d, ""), 10)
         confere("reaberto, ele continua sozinho na hora", pediu and [x for x, *_ in ultimos] == ["Principal", "Trabalho"], [x for x, *_ in ultimos])
         confere("e a volta agendada sai do chat", no_estado(d).get("continua_em") is None, no_estado(d).get("continua_em"))
 
@@ -320,8 +320,8 @@ escrever("/conta principal")
 teclas(ENTER)
 time.sleep(1)
 teclas(ENTER)
-espera(lambda: any("Principal está sem login, e este chat continua" in x for x in avisos(e)), 15)
-confere("/conta numa conta sem login não finge que trocou", no_estado(e).get("conta") is None and any("Principal está sem login, e este chat continua" in x for x in avisos(e)), [no_estado(e).get("conta"), avisos(e)])
+espera(lambda: any("Principal está sem login, e esta conversa continua" in x for x in avisos(e)), 15)
+confere("/conta numa conta sem login não finge que trocou", no_estado(e).get("conta") is None and any("Principal está sem login, e esta conversa continua" in x for x in avisos(e)), [no_estado(e).get("conta"), avisos(e)])
 foto("10-barra-conta")
 
 # 11: o seletor. Ctrl+Shift+M abre os modelos; a busca acha a linha da conta.

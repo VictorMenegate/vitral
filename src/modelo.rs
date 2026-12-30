@@ -610,6 +610,12 @@ pub struct Chat {
     /// (`mostrar_interface`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<crate::a2ui::Superficie>,
+    /// "Até terminar": a lista que a conversa fecha sozinha (`crate::ate_terminar`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ate_terminar: Option<crate::ate_terminar::AteTerminar>,
+    /// Esta conversa é uma frente de outra (`crate::frentes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frente: Option<crate::frentes::Frente>,
     /// As cópias das fotos que a IA mandou, nas respostas e nas interfaces (`fotos.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fotos: Vec<crate::fotos::Foto>,
@@ -672,6 +678,8 @@ impl Chat {
             importada: None,
             bifurcado_de: None,
             interfaces: Vec::new(),
+            ate_terminar: None,
+            frente: None,
             fotos: Vec::new(),
             fotos_vindo: Vec::new(),
             resto: Default::default(),
@@ -997,6 +1005,11 @@ pub struct Config {
     pub consultar_versoes: bool,
     /// A caixa de mensagem usa também a letra da conversa.
     pub letra_na_caixa: bool,
+    /// Com a lista do "Até terminar" toda fechada, outro agente confere os itens antes de a conversa
+    /// parar (o mesmo da revisão, `motor/revisao_do_par.rs`).
+    pub conferir_a_lista: bool,
+    /// Quantas frentes trabalham ao mesmo tempo, no Vitral inteiro (`crate::frentes`).
+    pub frentes_por_vez: u32,
 
     // ---------- as opções de 30/12/2026 (`crate::escolhas`) ----------
     // O padrão de cada uma é o que o Vitral fazia antes de ela existir.
@@ -1222,6 +1235,8 @@ impl Default for Config {
             anel_gemini: true,
             consultar_versoes: true,
             letra_na_caixa: false,
+            conferir_a_lista: true,
+            frentes_por_vez: 2,
             ao_abrir: AoAbrir::default(),
             segundo_plano: false,
             confirmar_ao_fechar: true,

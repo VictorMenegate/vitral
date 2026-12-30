@@ -46,6 +46,7 @@ mod mencao;
 mod mensagens;
 mod menus;
 pub mod movimento;
+mod orquestra;
 mod painel_contas;
 mod pilulas;
 mod fechar;
@@ -677,6 +678,8 @@ pub struct Janela {
     este_chat_rolado: Option<String>,
     /// O que o git vê mudado na pasta do chat dos Detalhes (a seção "Na pasta").
     git_da_pasta: git_da_pasta::GitDaPasta,
+    /// O estado da memória do projeto do chat dos Detalhes (o grupo "Memória do projeto").
+    memoria_na_tela: orquestra::MemoriaNaTela,
     /// "Sumário", nos Detalhes: a mensagem marcada, a que o clique realçou e a rolagem.
     sumario: sumario::Sumario,
     painel: bool,
@@ -1227,6 +1230,7 @@ impl Janela {
             rolagem_este_chat: ScrollHandle::new(),
             este_chat_rolado: None,
             git_da_pasta: Default::default(),
+            memoria_na_tela: Default::default(),
             sumario: Default::default(),
             // Fechado até você pedir (Ctrl+J, ou um arquivo citado na conversa): a conversa fica com a
             // largura toda. O que você escolheu fica lembrado no interface.json.
@@ -1324,7 +1328,7 @@ impl Janela {
             .get(self.ativo)
             .and_then(|p| p.chat.clone())
             .zip(self.motor.clone())
-            .filter(|(chat, motor)| motor.read(cx).execucao(chat).rodando());
+            .filter(|(chat, motor)| motor.read(cx).da_para_parar(chat));
         match rodando {
             Some((chat, _)) if !self.foco_lista.is_focused(window) => self.esc_no_turno(&chat, cx),
             // Painel maximizado, sem turno para parar: o Esc devolve o arranjo.

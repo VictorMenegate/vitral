@@ -1203,7 +1203,9 @@ impl Janela {
         let (ligada, rodando, custa_caro, agentes) = {
             let m = motor.read(cx);
             (
-                m.config.fechar_aba_para_o_chat,
+                // A frente e a conversa em "Até terminar" seguem sem ninguém olhando: é para isso
+                // que servem, e a aba delas é só uma espiada.
+                m.config.fechar_aba_para_o_chat && !m.fica_rodando_sem_aba(chat),
                 matches!(m.execucao(chat), crate::modelo::Execucao::Rodando { .. }),
                 m.parar_custa_caro(chat),
                 m.agentes_no_fundo(chat),

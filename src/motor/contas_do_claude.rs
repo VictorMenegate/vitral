@@ -18,7 +18,7 @@ const FOLGA_DA_RETOMADA: u64 = 30;
 
 /// A mensagem da continuação agendada depois de o Vitral ter sido fechado (o turno que parou não
 /// está mais na memória para ser repetido).
-const CONTINUE_DO_LIMITE: &str = "O limite do plano renovou. Continue de onde parou.";
+const CONTINUE_DO_LIMITE: &str = "O que parou a resposta anterior (o limite do plano, ou um erro) já deve ter passado. Continue de onde parou.";
 
 /// Abaixo disto numa leitura nova, a janela não está mais no limite: a recusa guardada caiu (o
 /// plano renovou antes da hora, ou a conta mudou de plano).
@@ -368,8 +368,12 @@ impl Motor {
         false
     }
 
-    /// O próximo turno do chat iria noutra conta que não `atual`, e ela pode rodar agora.
+    /// O próximo turno do chat iria noutra conta que não `atual`, e ela pode rodar agora. O turno do
+    /// revisor não se repete: a mensagem guardada é a do trabalho, e não o pedido dele.
     fn pode_noutra_conta(&self, chat: &Chat, atual: &str) -> bool {
+        if self.revisoes_do_par.contains_key(&chat.id) {
+            return false;
+        }
         let nova = self.escolhida_para(chat);
         nova.id != atual && self.situacao_da_conta(&nova.id, &self.modelo_no_plano(chat)).is_some_and(|s| s.pode())
     }
@@ -474,6 +478,7 @@ impl Motor {
             c.conta = Some(conta.to_string());
         }
         self.avisar(chat_id, &format!("A conta {antiga} chegou ao limite do plano; continuando na conta {}.", self.nome_da_conta(conta)), false);
+        self.voce_retomou(chat_id);
         self.repetir_na_conta_que_pode(chat_id, cx);
         self.salvar();
         cx.notify();
@@ -494,6 +499,7 @@ impl Motor {
     pub fn continuar_parados(&mut self, chats: &[String], cx: &mut Context<Self>) {
         let ainda = self.parados_pela_conta();
         for chat in chats.iter().filter(|c| ainda.contains(c)) {
+            self.voce_retomou(chat);
             self.repetir_na_conta_que_pode(chat, cx);
         }
     }
@@ -509,14 +515,17 @@ impl Motor {
     /// gravada no chat e a rotina de 15 s a confere: fechar o Vitral ou suspender o computador no
     /// meio não a perde.
     pub fn agendar_retomada(&mut self, chat: &str, quando: u64, cx: &mut Context<Self>) {
+        self.voce_retomou(chat);
         self.mudar_retomada(chat, Some(quando), cx);
     }
 
     pub fn cancelar_retomada(&mut self, chat: &str, cx: &mut Context<Self>) {
         self.mudar_retomada(chat, None, cx);
+        // Com a lista ligada, a rotina a acordaria mesmo sem hora marcada.
+        self.pausar_a_lista(chat, cx);
     }
 
-    fn mudar_retomada(&mut self, chat: &str, quando: Option<u64>, cx: &mut Context<Self>) {
+    pub(super) fn mudar_retomada(&mut self, chat: &str, quando: Option<u64>, cx: &mut Context<Self>) {
         let Some(c) = self.chat_mut(chat).filter(|c| c.continua_em != quando) else {
             return;
         };
@@ -546,7 +555,11 @@ impl Motor {
                 continue;
             }
             if self.pode_tentar_de_novo(&id) {
-                self.tentar_de_novo(&id, cx);
+                // Sozinho, sem o Ultracode: um fluxo inteiro outra vez é só com o seu clique.
+                if let Some(mensagens) = self.entrada_para_repetir(&id) {
+                    self.avisar(&id, crate::ate_terminar::DE_NOVO, false);
+                    self.comecar_turno_com(&id, mensagens, false, cx);
+                }
             } else {
                 // O Vitral foi fechado no meio: o turno não está mais na memória, e a conversa
                 // está na sessão do agente.

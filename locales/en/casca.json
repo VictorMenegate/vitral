@@ -935,7 +935,7 @@
  "segundo plano bandeja minimizar encerrar": "background tray minimize quit",
  "As conversas e os bots seguem trabalhando depois que a janela fecha. Abra o Vitral de novo para vê-la; para encerrar de vez, use o botão do aviso que sai ao fechar.": "Chats and bots keep working after the window closes. Open Vitral again to see it; to quit for good, use the button in the notification shown on close.",
  "Perguntar ao fechar": "Ask before closing",
- "Só com conversa trabalhando. Um arquivo com texto não salvo pergunta sempre.": "Only while a chat is working. A file with unsaved text always asks.",
+ "Só com conversa por terminar. Um arquivo com texto não salvo pergunta sempre.": "Only with a chat still to finish. A file with unsaved text always asks.",
  "Abrir com": "Open with",
  "Editor": "Editor",
  "Onde abrem os arquivos e as pastas do “Abrir no editor”.": "Where “Open in editor” opens files and folders.",

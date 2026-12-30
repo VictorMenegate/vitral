@@ -35,6 +35,7 @@ use super::{
     },
     dialogos::{com_til, nome_da_pasta},
     duracao, menus,
+    mensagens::nome_de_quem_mandou,
     movimento::{self, De},
     paineis::ArrastoChat,
     sem_arrastar, tempo_relativo,
@@ -523,13 +524,13 @@ fn recorte(texto: &str, busca: &str) -> Option<(String, Range<usize>)> {
 }
 
 /// Onde a busca casou numa conversa cujo título não casa: a fala mais recente com o termo ("Você:
-/// …", "chat a1b2 “Cupons”: …" numa mensagem de outro chat).
+/// …", ou o título da outra conversa numa mensagem que veio dela).
 fn achado_na_conversa(chat: &Chat, busca: &str) -> Option<(String, Range<usize>)> {
     let (ix, texto) = fala_com_o_termo(chat, busca)?;
     let (pedaco, faixa) = recorte(texto, busca)?;
     let prefixo = match &chat.itens[ix] {
         Item::Usuario { .. } => format!("{}: ", tr!("Você")),
-        Item::Entrega { de, .. } => format!("{de}: "),
+        Item::Entrega { de, .. } => format!("{}: ", nome_de_quem_mandou(de)),
         _ => String::new(),
     };
     let deslocar = prefixo.len();
@@ -1881,7 +1882,8 @@ impl Janela {
             self.busca_preparada.borrow_mut().retain(|id, _| vivos.contains(id.as_str()));
         }
         let combina = |c: &Chat| casa_com_a_busca(&self.busca_preparada, c, &palavras);
-        let rodando = |c: &Chat| motor.execucao(&c.id).rodando();
+        // A que espera as frentes dela, ou a conferência da lista, também trabalha.
+        let rodando = |c: &Chat| motor.execucao(&c.id).rodando() || motor.trabalha_desde(&c.id).is_some();
 
         let mostrar_arquivados = self.filtro == Filtro::Arquivados;
         let geral = !mostrar_arquivados;
@@ -2236,15 +2238,16 @@ impl Janela {
         });
         // Rodando, o tempo de agora aparece sempre; parada, é o que se escolheu ("Tempo").
         let tempo = na_tela().tempo_na_lista;
-        let com_hora = tempo != TempoNaLista::Nada || motor.execucao(&chat.id).rodando();
-        let (hora, dica_da_hora) = match motor.execucao(&chat.id) {
-            Execucao::Rodando { desde } => (
+        let trabalha_desde = motor.trabalha_desde(&chat.id);
+        let com_hora = tempo != TempoNaLista::Nada || trabalha_desde.is_some() || motor.execucao(&chat.id).rodando();
+        let (hora, dica_da_hora) = match trabalha_desde {
+            Some(desde) => (
                 hora_do_cartao()
                     .text_color(if selecionado { Cores::texto() } else { Cores::destaque_texto() })
                     .child(duracao(desde)),
                 tr!("Rodando há {tempo}", tempo = duracao(desde)).to_string(),
             ),
-            _ => {
+            None => {
                 let quando = tempo_relativo(chat.atualizado_em);
                 let dica = if quando == "agora" { tr!("Atualizado agora").to_string() } else { tr!("Atualizado há {quando}", quando = quando).to_string() };
                 // Tênue em repouso e texto na selecionada: o apagado ficava abaixo de 3:1

@@ -406,10 +406,22 @@ impl Motor {
         self.comecar_revisao_do_par(chat_id, cx)
     }
 
-    /// Abre o turno do revisor: ele entra na vez, recebe o que o outro fez (`o_que_o_outro_fez`,
-    /// no começo do turno) e o pedido de revisão, que não aparece na conversa. O turno roda em
-    /// Planejar (`comecar_turno_com` vê a revisão em curso), que no Codex é o sandbox `read-only`.
+    /// O outro agente pode conferir este chat agora: está instalado e fora do limite do plano.
+    pub(super) fn tem_quem_confira(&self, chat: &Chat) -> bool {
+        let (_, instalado, no_limite) = self.revisor_do_chat(chat);
+        instalado && !no_limite
+    }
+
     fn comecar_revisao_do_par(&mut self, chat_id: &str, cx: &mut Context<Self>) -> bool {
+        let (foco, instrucoes) = (self.config.revisao_foco.clone(), self.config.revisao_instrucoes.clone());
+        self.comecar_revisao_com(chat_id, |principal| pedido_de_revisao(principal, &foco, &instrucoes), cx)
+    }
+
+    /// Abre o turno do revisor: ele entra na vez, recebe o que o outro fez (`o_que_o_outro_fez`,
+    /// no começo do turno) e o `pedido`, que não aparece na conversa. O turno roda em Planejar
+    /// (`comecar_turno_com` vê a revisão em curso), que no Codex é o sandbox `read-only`. O "Até
+    /// terminar" abre por aqui a conferência da lista, com o pedido dele.
+    pub(super) fn comecar_revisao_com(&mut self, chat_id: &str, pedido: impl FnOnce(Agente) -> String, cx: &mut Context<Self>) -> bool {
         let Some(revisor) = self.chat(chat_id).map(|c| self.revisor_para(c)) else {
             return false;
         };
@@ -422,7 +434,7 @@ impl Motor {
         self.revisoes_do_par.insert(chat_id.to_string(), em_curso);
         let entrada = Entrada {
             de: Some("Vitral".into()),
-            texto: pedido_de_revisao(principal, &self.config.revisao_foco, &self.config.revisao_instrucoes),
+            texto: pedido(principal),
             // Fica fora da conversa: o que aparece é a linha de estado e, no fim, o resultado.
             registrada: true,
             ..Entrada::default()
@@ -440,10 +452,23 @@ impl Motor {
     /// A revisão sai sem deixar nada (a sua mensagem chegou, ou ela nem abriu): o que o revisor
     /// tinha feito some e o chat volta ao agente dele.
     pub(super) fn desfazer_revisao_do_par(&mut self, chat_id: &str) {
-        let Some(em_curso) = self.revisoes_do_par.remove(chat_id) else {
-            return;
-        };
+        self.esquecer_conferencia(chat_id);
+        self.tirar_o_revisor(chat_id, "");
+    }
+
+    /// O revisor sai da conversa com tudo o que fez nela, e o chat volta ao agente dele. Devolve
+    /// quem era e o que ele disse por último (`fim`, sem fala nenhuma).
+    pub(super) fn tirar_o_revisor(&mut self, chat_id: &str, fim: &str) -> Option<(Agente, String)> {
+        let em_curso = self.revisoes_do_par.remove(chat_id)?;
+        let mut dito = fim.trim().to_string();
         if let Some(c) = self.chat_mut(chat_id) {
+            let dele = &c.itens[em_curso.desde_item.min(c.itens.len())..];
+            if let Some(fala) = dele.iter().rev().find_map(|i| match i {
+                Item::Assistente { texto, .. } if !texto.trim().is_empty() => Some(texto.trim().to_string()),
+                _ => None,
+            }) {
+                dito = fala;
+            }
             fechar(c, &em_curso, None);
             c.turno_aberto = false;
             c.atualizado_em = c.atualizado_em.min(em_curso.atualizado_antes.max(c.lido_em));
@@ -451,12 +476,17 @@ impl Motor {
         self.parcial.remove(chat_id);
         self.execucao.insert(chat_id.to_string(), Execucao::Parado);
         self.chats_sujos.insert(chat_id.to_string());
+        Some((em_curso.revisor(), dito))
     }
 
     /// O turno do revisor terminou: o resultado entra na conversa no lugar do que ele fez, e o
     /// chat volta ao agente dele. Só o achado deixa o chat como não lido. Em seguida, o que
     /// esperava: a fila, ou a revisão da memória.
     pub(super) fn fechar_revisao_do_par(&mut self, chat_id: &str, erro: bool, fim: &str, cx: &mut Context<Self>) {
+        // Era a conferência da lista do "Até terminar": o veredito vai aos itens, sem cartão.
+        if self.fechar_conferencia(chat_id, erro, fim, cx) {
+            return;
+        }
         let Some(em_curso) = self.revisoes_do_par.remove(chat_id) else {
             return;
         };

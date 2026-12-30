@@ -15,6 +15,7 @@ pub const LINHAS_DA_CAIXA: [u32; 4] = [6, 12, 20, 30];
 pub const CONTEXTOS_DO_DIFF: [u32; 4] = [1, 3, 10, 0];
 pub const DESCANSOS_DA_ABA: [u32; 4] = [5, 15, 60, 0];
 pub const AGENTES_POR_VEZ: [u32; 6] = [1, 2, 3, 4, 6, 8];
+pub const FRENTES_POR_VEZ: [u32; 4] = [1, 2, 3, 4];
 pub const SEM_SINAL: [u32; 4] = [5, 10, 30, 0];
 /// Segundos de resposta a partir dos quais o "Terminou" avisa.
 pub const ESPERAS_DO_FIM: [u32; 4] = [0, 30, 120, 300];
@@ -253,6 +254,7 @@ mod testes {
         assert!(CONTEXTOS_DO_DIFF.contains(&c.contexto_do_diff));
         assert!(DESCANSOS_DA_ABA.contains(&c.navegador_descansa_min));
         assert!(AGENTES_POR_VEZ.contains(&c.agentes_do_ultracode));
+        assert!(FRENTES_POR_VEZ.contains(&c.frentes_por_vez));
         assert!(SEM_SINAL.contains(&c.aviso_sem_sinal_min));
         assert!(ESPERAS_DO_FIM.contains(&c.avisar_fim_apos));
     }

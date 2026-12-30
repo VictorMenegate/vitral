@@ -65,6 +65,32 @@ PASSOS = re.compile(r"\[passos ([^\]]+)\]")
 SAIDA = threading.Lock()
 
 
+def conferir_a_lista(pedido, quem):
+    """A conferência do "Até terminar" (30/12/2026): uma linha por item do pedido. O item cujo texto
+    leva `[confere-falta]` volta na primeira vez e passa nas seguintes; o com `[confere-pula]` fica sem
+    veredito na primeira; com `[confere-demora]` em algum, a conferência leva 8 s."""
+    if "[confere-demora]" in pedido:
+        time.sleep(8)
+
+    def primeira_vez(marca, texto):
+        arquivo = os.path.join(os.environ.get("XDG_STATE_HOME", "/nao-existe"), f"falso-{marca}")
+        if f"[confere-{marca}]" not in texto or os.path.exists(arquivo):
+            return False
+        try:
+            open(arquivo, "w").close()
+        except OSError:
+            pass
+        return True
+
+    linhas = []
+    for n, texto in re.findall(r"^(\d+)\. (.*)$", pedido, re.M):
+        if primeira_vez("pula", texto):
+            continue
+        falta = primeira_vez("falta", texto)
+        linhas.append(f"{n}: " + (f"falta, ({quem}) o que a marca do item pediu" if falta else "ok"))
+    return "\n".join(linhas) or "Não vi item nenhum."
+
+
 def emitir(evento):
     with SAIDA:
         print(json.dumps(evento, ensure_ascii=False), flush=True)
@@ -234,7 +260,8 @@ def servidor():
         # A revisão do turno do outro agente (Vitral 0.9.6): só lê. As ferramentas citadas no que
         # o outro fez não são dele: em vez delas, olha o diff da pasta, por 2 s.
         revisando = "responda só: Nada a acrescentar" in pedido
-        ferramentas = [("Bash", "git diff --stat", "2")] if revisando else FERRAMENTA.findall(pedido)
+        conferindo = "[Vitral] Conferência." in pedido
+        ferramentas = [("Bash", "git diff --stat", "2")] if revisando or conferindo else FERRAMENTA.findall(pedido)
         achados = PASSOS.search(pedido)
         passos = [p.strip() for p in achados.group(1).split(";") if p.strip()] if achados else []
 
@@ -319,6 +346,8 @@ def servidor():
                      "2. **Faltou teste** para o cupom vencido.")
         elif revisando:
             texto = "Nada a acrescentar."
+        elif conferindo:
+            texto = conferir_a_lista(pedido, "codex falso")
         if not interrompido:
             item({"id": "resposta", "type": "agentMessage", "text": texto}, True)
             usar()

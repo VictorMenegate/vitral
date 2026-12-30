@@ -168,6 +168,11 @@ impl Dados {
         self.pasta.join("avulsos").join(chat)
     }
 
+    /// As cópias da memória de um projeto, de antes de cada arrumação (`memoria_do_projeto`).
+    pub fn pasta_memorias(&self) -> PathBuf {
+        self.pasta.join("memorias")
+    }
+
     pub fn pasta_exportadas(&self) -> PathBuf {
         self.pasta.join("exportadas")
     }

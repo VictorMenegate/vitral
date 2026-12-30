@@ -1222,7 +1222,8 @@ const FOCOS_DA_REVISAO: [&str; 5] = ["Bugs", "Segurança", "Testes", "Desempenho
 
 impl Configuracoes {
     /// Revisão (protótipo Linear, 25/11/2026): a automática (ligada, quando, o mínimo de linhas e
-    /// o Planejar), o revisor (o foco e as suas instruções) e o resultado.
+    /// o Planejar), a conferência do "Até terminar", o revisor (o foco e as suas instruções) e o
+    /// resultado.
     fn grupos_da_revisao(&self, t: &Tela, cx: &Context<Self>) -> Vec<Bloco> {
         let c = t.config;
         let quando = match c.revisao_quando.as_str() {
@@ -1314,6 +1315,13 @@ impl Configuracoes {
             t.window,
             cx,
         );
+        let da_lista = GrupoDeOpcoes::new(Some(tr!("Até terminar"))).linha(t.liga(
+            linha("cfg-conferir-lista", tr!("Conferir no fim"), &["conferir_a_lista"])
+                .chaves(tr!("conferência lista prova"))
+                .info(tr!("Com a lista toda fechada, o revisor confere item por item antes de a conversa parar, só lendo. Gasta o plano dele.")),
+            c.conferir_a_lista,
+            |c, v| c.conferir_a_lista = v,
+        ));
         let motor = t.motor.clone();
         let revisor = GrupoDeOpcoes::new(Some(tr!("Revisor")))
             .linha(t.menu(linha("cfg-revisao-agente", tr!("IA"), &["revisao_agente"]).chaves("claude codex gemini"), quem, &chave, |c, v| c.revisao_agente = v))
@@ -1332,7 +1340,7 @@ impl Configuracoes {
                 |c, v| c.revisao_manda_sozinha = v,
             ))
             .linha(t.liga(linha("cfg-revisao-nada", tr!("Avisar sem achados"), &["revisao_mostra_nada"]), c.revisao_mostra_nada, |c, v| c.revisao_mostra_nada = v));
-        vec![automatica.into(), revisor.into(), resultado.into()]
+        vec![automatica.into(), da_lista.into(), revisor.into(), resultado.into()]
     }
 
     /// As contas do Codex (26/11/2026, no jeito do Zerosub): cada uma com o login (ou o Entrar), a

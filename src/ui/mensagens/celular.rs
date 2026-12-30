@@ -19,7 +19,7 @@ use crate::{
     i18n::traduzir,
     modelo::{Agente, Chat, Execucao, Item, agora},
     motor::{Espera, Motor, PedidoPermissao},
-    ui::{acentos, checagens, componentes, composer, edicao::LinhaDoDiff, imagens::{self, Album}, interface, lateral, pergunta},
+    ui::{acentos, checagens, componentes, composer, edicao::LinhaDoDiff, imagens::{self, Album}, interface, lateral, orquestra, pergunta},
 };
 
 /// Quantas conversas paradas a lista leva (as que esperam você, as que rodam e as fixadas vão
@@ -73,7 +73,7 @@ pub fn secoes() -> Vec<String> {
 pub fn lista(motor: &Motor, aberta: Option<&str>) -> Vec<(String, Value)> {
     let pendencias: HashMap<String, crate::motor::Pendencia> = motor.pendencias().into_iter().map(|p| (p.chat().to_string(), p)).collect();
     let hoje = lateral::meia_noite_local(agora());
-    let mut chats: Vec<&Chat> = motor.chats_da_lista().filter(|c| !c.arquivado && c.bot.is_none()).collect();
+    let mut chats: Vec<&Chat> = motor.chats_da_lista().chain(motor.frentes_que_esperam_voce()).filter(|c| !c.arquivado && c.bot.is_none()).collect();
     chats.sort_by_key(|c| std::cmp::Reverse(c.atualizado_em));
     let mut paradas = 0;
     chats
@@ -110,7 +110,7 @@ pub fn achadas(motor: &Motor, busca: &str, arquivadas: bool) -> Vec<Value> {
 
 fn linha_da_lista(motor: &Motor, c: &Chat, pendencia: Option<&crate::motor::Pendencia>, aberta: Option<&str>, hoje: u64) -> Value {
     let espera = motor.espera_do_chat(c).filter(|e| !(*e == Espera::Nova && aberta == Some(c.id.as_str())));
-    let rodando = matches!(motor.execucao(&c.id), Execucao::Rodando { .. });
+    let rodando = motor.trabalha_desde(&c.id).is_some();
     let secao = match (espera, rodando) {
         // A resposta nova só sobe se a pessoa quer (Lista › Respostas novas no alto).
         (Some(e), _) if e != Espera::Nova || motor.config.novas_no_alto => 1,
@@ -163,7 +163,13 @@ fn linha_da_lista(motor: &Motor, c: &Chat, pendencia: Option<&crate::motor::Pend
         }
         None if rodando => {
             linha["tom"] = json!("roda");
-            linha["faz"] = json!(cortar(&m::atividade_do_turno(motor, c, motor.dirigidas_no_turno(&c.id)), 160));
+            let faz = match motor.execucao(&c.id) {
+                Execucao::Rodando { .. } => Some(m::atividade_do_turno(motor, c, motor.dirigidas_no_turno(&c.id))),
+                // Já respondeu: quem trabalha é o agente que confere a lista dela, ou as frentes.
+                _ if motor.conferindo_a_lista(&c.id) => m::turno_na_fileira(motor, c).map(|t| t.atividade),
+                _ => orquestra::nas_frentes(motor, &c.id).map(|f| orquestra::rotulo_das_frentes(&f, false)),
+            };
+            linha["faz"] = json!(cortar(&faz.unwrap_or_default(), 160));
         }
         None => {}
     }
@@ -382,8 +388,9 @@ fn bloco(motor: &Motor, chat: &Chat, indice: usize, item: &Item) -> Option<Value
                 "anexos": anexos.iter().map(|a| anexo(a)).collect::<Vec<_>>(),
             })
         }
+        Item::Entrega { de, texto, .. } if crate::ate_terminar::e_da_lista(de, texto) => nota(indice, texto.clone()),
         Item::Entrega { de, texto, em } => {
-            json!({ "b": "de", "k": format!("i{indice}"), "de": de, "texto": cortar(texto, MAIOR_TEXTO), "em": em })
+            json!({ "b": "de", "k": format!("i{indice}"), "de": m::nome_de_quem_mandou(de), "texto": cortar(texto, MAIOR_TEXTO), "em": em })
         }
         Item::Assistente { texto, .. } if texto.trim().is_empty() => return None,
         Item::Assistente { texto, em } => {
@@ -743,7 +750,10 @@ pub fn fila(motor: &Motor, chat: &str) -> Vec<Value> {
     motor
         .fila_do_chat(chat)
         .into_iter()
-        .map(|(i, e)| json!({ "i": i, "texto": cortar(&m::sem_marcacao(&e.texto), 200), "anexos": e.anexos.len(), "de": e.de }))
+        .map(|(i, e)| {
+            let de = e.de.as_deref().map(m::nome_de_quem_mandou);
+            json!({ "i": i, "texto": cortar(&m::sem_marcacao(&e.texto), 200), "anexos": e.anexos.len(), "de": de })
+        })
         .collect()
 }
 

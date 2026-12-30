@@ -34,13 +34,14 @@ pub(super) fn chave_do_aviso(p: &Pendencia) -> Option<String> {
     }
 }
 
-/// O turno do chat foi começado por outro chat (uma entrega que não é do Vitral): esse nunca avisa.
+/// O turno do chat foi começado por outro chat (uma entrega que não é do Vitral): esse nunca avisa. O
+/// que as frentes entregam volta para quem as abriu a seu pedido, e o fim desse trabalho é seu.
 pub(super) fn turno_de_outro_chat(chat: &Chat) -> bool {
     chat.itens
         .iter()
         .rev()
         .find(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. }))
-        .is_some_and(|i| matches!(i, Item::Entrega { de, .. } if de != "Vitral"))
+        .is_some_and(|i| matches!(i, Item::Entrega { de, .. } if de != "Vitral" && de != crate::frentes::REMETENTE))
 }
 
 /// A pendência entra no canto: pedido, plano ou falha, de chat fora de vista, que você não

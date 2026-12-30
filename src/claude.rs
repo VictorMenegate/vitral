@@ -2670,6 +2670,26 @@ fn resumo_do_vitral(nome: &str, entrada: &Value) -> Option<String> {
         "navegador_navegar" => campo("para"),
         "navegador_ler" | "navegador_captura" | "navegador_medir" => campo("site"),
         "navegador_pedir_ajuda" => campo("motivo"),
+        // A lista do "Até terminar" e as frentes: o item que mudou, o nome da frente e o que se procura.
+        "lista_ate_terminar" => {
+            let itens = entrada["itens"].as_array()?;
+            match itens.as_slice() {
+                [] => None,
+                [um] => um["texto"].as_str().map(str::to_string).or_else(|| {
+                    let n = um["n"].as_u64()?;
+                    let estado = match um["estado"].as_str().unwrap_or_default() {
+                        "feito" => ": feito",
+                        "com_voce" => ": com você",
+                        "falta" => ": falta",
+                        _ => "",
+                    };
+                    Some(format!("item {n}{estado}"))
+                }),
+                varios => Some(format!("{} itens", varios.len())),
+            }
+        }
+        "abrir_frente" => campo("titulo"),
+        "buscar_conversas" => campo("texto").or_else(|| chat("chat")),
         "pedir_ao_bot" => campo("bot"),
         "falar_no_canal" => campo("canal"),
         "criar_bot" | "criar_fluxo" => campo("nome"),

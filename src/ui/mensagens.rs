@@ -1512,6 +1512,9 @@ impl Janela {
             Item::Assistente { texto, .. } => {
                 (Bloco::Texto, self.texto_assistente(contexto, indice, &chave, texto, item.em(), window, cx))
             }
+            // O Vitral mandando a conversa seguir pela lista do "Até terminar": uma linha, como os
+            // avisos. O pedido inteiro vai só ao agente.
+            Item::Entrega { de, texto, .. } if crate::ate_terminar::e_da_lista(de, texto) => nota_que_se_acha(contexto, indice, &chave, texto, false),
             Item::Entrega { de, texto, .. } => {
                 (Bloco::Recebida, self.mensagem_recebida(contexto, indice, &chave, de, texto, item.em(), window, cx))
             }
@@ -1519,12 +1522,7 @@ impl Janela {
             Item::Aviso { texto, erro, .. } if tipo_aviso(texto, *erro) == ClasseAvisoChat::Alerta => {
                 (Bloco::Alerta, self.cartao_de_erro(contexto, &chave, indice, texto, None, window, cx))
             }
-            Item::Aviso { texto, erro, .. } => {
-                let realce = contexto.busca.realce(indice, Campo::Texto);
-                let (bloco, elemento) = aviso_do_chat(texto, *erro, &realce);
-                let rolar = RolarAoAchado::novo(format!("rolar-{chave}").into(), &realce, contexto.rolagem, elemento);
-                (bloco, rolar.into_any_element())
-            }
+            Item::Aviso { texto, erro, .. } => nota_que_se_acha(contexto, indice, &chave, texto, *erro),
             Item::Cartao { id, .. } => aviso_do_chat(&crate::tr!("Cartão #{id}", id = id), false, &Realce::default()),
             Item::Vez { agente, .. } => (Bloco::Marco, marca_da_vez(*agente)),
             Item::FimDoAgente { .. } => (Bloco::Log, self.fim_do_agente(contexto, indice, item, cx)),
@@ -2187,10 +2185,11 @@ impl Janela {
         let realce = contexto.busca.realce(indice, Campo::Texto);
         let aberto = self.expandidos.contains(chave);
         let grupo = SharedString::from(format!("msg-{chave}"));
-        let (quem, nome) = remetente(contexto.motor, de);
+        let (quem, nome) = remetente(de);
         // O chat que mandou: "Abrir o chat" nas ações.
         let de_chat = chat_que_mandou(contexto.motor, de);
         let avatar = match quem {
+            _ if de == crate::frentes::REMETENTE => icone_de(Lucide::GitFork, 15.).text_color(Cores::tenue()).into_any_element(),
             Some(papel) => papel.circulo(16.).into_any_element(),
             None => img(LOGO.clone()).flex_none().size(r(16.)).into_any_element(),
         };
@@ -2825,6 +2824,9 @@ fn sem_marcacao_aberta(texto: &str) -> String {
 /// dela ou da última antes; fora dela, o do chat. `None` quando nada responde ainda (nem o turno
 /// roda). A marca colada na mensagem não se desenha: o nome mora sempre na linha do balão, no mesmo
 /// lugar com um agente ou com dois.
+///
+/// Sem marca antes, a primeira que vem depois é a que fecha a vez de quem respondia até ali. Sem isso,
+/// enquanto outro agente revê ou confere, a conversa inteira aparecia assinada por ele (30/12/2026).
 fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, rodando: bool) -> Option<crate::modelo::Agente> {
     let depois = itens.get(indice + 1..).unwrap_or_default();
     let respondeu = depois
@@ -2838,11 +2840,13 @@ fn quem_responde(itens: &[Item], indice: usize, do_chat: crate::modelo::Agente, 
     if let Some(Item::Vez { agente, .. }) = depois.first() {
         return Some(*agente);
     }
-    // `get`: o índice do histórico trazido do Claude Code (de 2^40 em diante) fica fora de `itens`.
-    Some(itens.get(..indice).unwrap_or_default().iter().rev().find_map(|i| match i {
+    let da_marca = |i: &Item| match i {
         Item::Vez { agente, .. } => Some(*agente),
         _ => None,
-    }).unwrap_or(do_chat))
+    };
+    // `get`: o índice do histórico trazido do Claude Code (de 2^40 em diante) fica fora de `itens`.
+    let antes = itens.get(..indice).unwrap_or_default().iter().rev().find_map(da_marca);
+    Some(antes.or_else(|| depois.iter().find_map(da_marca)).unwrap_or(do_chat))
 }
 
 /// A mensagem do índice `indice` é a última sua (ou entregue) do chat. O histórico trazido do
@@ -2900,7 +2904,7 @@ fn copiar(chave: &str, texto: &str) -> BotaoCopiar {
 }
 
 /// Abre o chat (Ctrl+clique, ao lado), sem abrir ou fechar a linha de baixo.
-fn abrir_chat(chat: String, cx: &Context<Janela>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+pub(super) fn abrir_chat(chat: String, cx: &Context<Janela>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this, evento: &ClickEvent, window, cx| {
         cx.stop_propagation();
         if evento.modifiers().control {
@@ -3206,7 +3210,7 @@ fn previa(texto: &str) -> String {
 /// Quem mandou uma mensagem entregue: o círculo e o nome; `None` é o próprio Vitral. As conversas
 /// antigas guardam mensagens do Mestre, do coordenador e dos ajudantes (o "#7"), cada uma com o
 /// círculo de quem era.
-fn remetente(motor: &Motor, de: &str) -> (Option<Quem>, String) {
+fn remetente(de: &str) -> (Option<Quem>, String) {
     if de == "Vitral" {
         return (None, "Vitral".into());
     }
@@ -3216,12 +3220,25 @@ fn remetente(motor: &Motor, de: &str) -> (Option<Quem>, String) {
     if de == "Mestre" {
         return (Some(Quem::Mestre), "Mestre".into());
     }
-    if chat_que_mandou(motor, de).is_some() {
-        return (Some(Quem::Avulso), sem_marcacao(de));
+    if de == crate::frentes::REMETENTE {
+        return (Some(Quem::Avulso), crate::tr!("Frentes").to_string());
+    }
+    let titulo = nome_de_quem_mandou(de);
+    if titulo != de {
+        return (Some(Quem::Avulso), sem_marcacao(titulo));
     }
     let (nome, _) = nome_e_id(de);
     let papel = if nome.starts_with('#') { Quem::Trabalhador } else { Quem::Avulso };
     (Some(papel), sem_marcacao(nome))
+}
+
+/// `chat a1b2c3 "Título"` sem o código, que só serve aos agentes: o título.
+pub(super) fn nome_de_quem_mandou(de: &str) -> &str {
+    de.strip_prefix("chat ")
+        .and_then(|resto| resto.split_once(' '))
+        .and_then(|(_, titulo)| titulo.strip_prefix('"')?.strip_suffix('"'))
+        .filter(|titulo| !titulo.trim().is_empty())
+        .unwrap_or(de)
 }
 
 /// O chat de `chat a1b2c3 "Título"` (como os chats assinam o que mandam uns aos outros).
@@ -5064,6 +5081,9 @@ fn icone_da_ferramenta(nome: &str) -> Lucide {
         "sugerir_projeto" => Lucide::FolderPlus,
         "lembrar" | "esquecer" => Lucide::Brain,
         "abrir_chat" => Lucide::MessageSquarePlus,
+        "abrir_frente" => Lucide::GitFork,
+        "lista_ate_terminar" => Lucide::ListTodo,
+        "buscar_conversas" => Lucide::TextSearch,
         "listar_bots" | "pedir_ao_bot" | "criar_bot" => Lucide::Bot,
         "falar_no_canal" => Lucide::MessagesSquare,
         "criar_fluxo" | "responder_etapa" => Lucide::Workflow,
@@ -5130,6 +5150,9 @@ fn verbos_conhecidos(curto: &str) -> Option<(&'static str, &'static str)> {
         "lembrar" => ("Lembrou", "Lembrando"),
         "esquecer" => ("Esqueceu", "Esquecendo"),
         "abrir_chat" => ("Abriu uma conversa", "Abrindo uma conversa"),
+        "abrir_frente" => ("Abriu a frente", "Abrindo a frente"),
+        "lista_ate_terminar" => ("Atualizou a lista", "Atualizando a lista"),
+        "buscar_conversas" => ("Buscou nas conversas", "Buscando nas conversas"),
         "listar_bots" => ("Listou os bots", "Listando os bots"),
         "pedir_ao_bot" => ("Pediu ao bot", "Pedindo ao bot"),
         "falar_no_canal" => ("Falou no canal", "Falando no canal"),
@@ -5260,6 +5283,14 @@ fn tipo_aviso(texto: &str, erro: bool) -> ClasseAvisoChat {
     } else {
         ClasseAvisoChat::Info
     }
+}
+
+/// A nota de um item da conversa, com o realce da busca e a rolagem até ela.
+fn nota_que_se_acha(contexto: &Contexto, indice: usize, chave: &str, texto: &str, erro: bool) -> (Bloco, AnyElement) {
+    let realce = contexto.busca.realce(indice, Campo::Texto);
+    let (bloco, elemento) = aviso_do_chat(texto, erro, &realce);
+    let rolar = RolarAoAchado::novo(format!("rolar-{chave}").into(), &realce, contexto.rolagem, elemento);
+    (bloco, rolar.into_any_element())
 }
 
 fn aviso_do_chat(texto: &str, erro: bool, realce: &Realce) -> (Bloco, AnyElement) {
@@ -5498,7 +5529,10 @@ pub(super) fn turno_na_fileira(motor: &Motor, chat: &Chat) -> Option<TurnoNaFile
     let por_baixo = if motor.revendo_memoria(&chat.id) {
         Some(crate::tr!("Revendo a memória…"))
     } else {
-        motor.revisando_o_par(&chat.id).map(|revisor| crate::tr!("{nome} revisando a resposta…", nome = revisor.nome()))
+        motor.revisando_o_par(&chat.id).map(|revisor| match motor.conferindo_a_lista(&chat.id) {
+            true => crate::tr!("{nome} conferindo a lista…", nome = revisor.nome()),
+            false => crate::tr!("{nome} revisando a resposta…", nome = revisor.nome()),
+        })
     };
     if let Some(texto) = por_baixo {
         return Some(TurnoNaFileira { relogio: None, atividade: texto.to_string(), dica: texto.to_string() });
@@ -6571,9 +6605,13 @@ fn texto_atividade(itens: &[Item], escrevendo: bool, dirigidas: usize) -> String
         "ExitPlanMode" => crate::tr!("Esperando a sua aprovação…").to_string(),
         "mensagem_para_chat" => crate::tr!("Mandando mensagem a outra conversa…").to_string(),
         "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "listar_tarefas" | "listar_chats" | "anotar_decisao"
-        | "informar_progresso" => {
+        | "informar_progresso" | "lista_ate_terminar" => {
             format!("{verbo}…")
         }
+        "abrir_frente" | "buscar_conversas" => match detalhe {
+            Some(d) => format!("{verbo}: {d}…"),
+            None => format!("{verbo}…"),
+        },
         outro => match outro.strip_prefix("mcp__") {
             Some(resto) => crate::tr!("Usando {ferramenta}…", ferramenta = resto.rsplit("__").next().unwrap_or(resto)).to_string(),
             None => format!("{}…", resumo.trim_end_matches('…')),
@@ -7370,6 +7408,16 @@ mod testes {
         let sem_resposta = vec![usuario("faz"), Item::Vez { agente: Agente::Codex, em: 0 }];
         assert_eq!(quem_responde(&sem_resposta, 0, Agente::Claude, false), None);
         assert_eq!(quem_responde(&sem_resposta, 0, Agente::Claude, true), Some(Agente::Codex));
+        // O Codex confere (a marca fecha a vez do Claude, e a do Codex abre): o que veio antes segue
+        // assinado pelo Claude.
+        let conferindo = vec![
+            usuario("faz"),
+            assistente("ok"),
+            Item::Vez { agente: Agente::Claude, em: 0 },
+            Item::Vez { agente: Agente::Codex, em: 0 },
+            assistente("1: ok"),
+        ];
+        assert_eq!(quem_responde(&conferindo, 0, Agente::Codex, true), Some(Agente::Claude));
     }
 
     #[test]

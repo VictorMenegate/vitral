@@ -33,6 +33,11 @@ do Vitral.",
         "\n\nNão deixe comandos rodando em segundo plano: o seu processo termina no fim de cada vez. Responda em \
 português do Brasil, sem emojis.",
     );
+    // A memória que ninguém precisou escrever (pesquisa de 30/12/2026): sob demanda, e não um anexo.
+    texto.push_str(
+        "\n\nO que já foi dito em outras conversas do Vitral se acha com buscar_conversas: use quando o usuário citar algo que você \
+não reconhece, e antes de perguntar o que ele já pode ter respondido.",
+    );
     texto.push_str("\n\n");
     texto.push_str(IMAGENS);
     if memoria_da_equipe {

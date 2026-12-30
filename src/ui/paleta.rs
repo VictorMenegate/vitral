@@ -488,7 +488,7 @@ impl Janela {
                 agente: c.agente,
                 outro_instalado: c.agente.outro().instalado(),
                 com_sessao: c.sessao_criada,
-                rodando: m.execucao(&c.id).rodando(),
+                rodando: m.da_para_parar(&c.id),
                 // Também com um pedido de permissão aberto: aí o Enter responde a ele, e a fila
                 // é a outra escolha.
                 dirige: m.turno_recebe_mensagem(&c.id) || m.enviar_responde_pedido(&c.id),
@@ -526,7 +526,7 @@ impl Janela {
         };
         let m = motor.read(cx);
         let ativa = self.paineis.get(self.ativo).and_then(|p| p.chat.as_deref());
-        let mut chats: Vec<&crate::modelo::Chat> = m.chats.iter().filter(|c| Some(c.id.as_str()) != ativa).collect();
+        let mut chats: Vec<&crate::modelo::Chat> = m.chats_da_lista().filter(|c| Some(c.id.as_str()) != ativa).collect();
         chats.sort_by_key(|c| std::cmp::Reverse(c.atualizado_em));
         chats
             .into_iter()

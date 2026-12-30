@@ -601,7 +601,7 @@ struct FatosDoSinal {
     /// Parou e precisa de Retomar (a parada por você não conta).
     parada: bool,
     nova: bool,
-    /// Processo ativo.
+    /// Trabalha agora, ela ou as frentes que abriu.
     rodando: bool,
 }
 
@@ -614,7 +614,7 @@ fn fatos_do_sinal(motor: &Motor, c: &Chat) -> FatosDoSinal {
         pedido: espera && execucao == Execucao::EsperandoVoce,
         parada: espera && motor.precisa_retomar(&c.id),
         nova: espera && motor.nao_lido(c),
-        rodando: matches!(execucao, Execucao::Rodando { .. }),
+        rodando: motor.trabalha_desde(&c.id).is_some(),
     }
 }
 

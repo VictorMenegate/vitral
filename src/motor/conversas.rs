@@ -1,8 +1,10 @@
 //! O que liga as conversas umas às outras e ao usuário: as ferramentas `listar_chats`,
-//! `mensagem_para_chat` e `abrir_chat`, o freio de ciclo das mensagens automáticas entre dois chats
-//! e a hora em que o usuário saiu da janela. A lógica fica em funções puras, testadas no fim.
+//! `mensagem_para_chat`, `abrir_chat` e `buscar_conversas`, o freio de ciclo das mensagens automáticas
+//! entre dois chats e a hora em que o usuário saiu da janela. A lógica fica em funções puras, testadas
+//! no fim (a da busca, em `crate::busca_nas_conversas`).
 
 use super::*;
+use crate::busca_nas_conversas as busca;
 
 /// Mensagens automáticas seguidas entre dois chats antes do freio.
 pub const LIMITE_DO_CICLO: u32 = 6;
@@ -107,9 +109,21 @@ pub fn turno_so_do_usuario(entradas: &[Entrada]) -> bool {
     !entradas.is_empty() && entradas.iter().all(|e| e.de.is_none())
 }
 
+/// A última mensagem que entrou na conversa é do usuário: a que abriu o turno, ou a que ele mandou no
+/// meio de um que o Vitral abriu.
+fn a_ultima_e_do_usuario(itens: &[Item]) -> bool {
+    itens.iter().rev().find(|i| matches!(i, Item::Usuario { .. } | Item::Entrega { .. })).is_some_and(|i| matches!(i, Item::Usuario { .. }))
+}
+
 // ---------- no motor ----------
 
 impl Motor {
+    /// Quem falou por último nesta conversa foi o usuário: só a pedido dele a lista liga, o combinado
+    /// muda e as frentes se abrem.
+    pub(super) fn voce_falou_por_ultimo(&self, chat: &str) -> bool {
+        self.chat_gravado(chat).is_some_and(|c| a_ultima_e_do_usuario(&c.itens))
+    }
+
     /// Os pares de chats parados no freio de ciclo.
     pub fn ciclos_travados(&self) -> Vec<(String, String)> {
         self.ciclos.travados()
@@ -122,8 +136,12 @@ impl Motor {
     }
 
     /// As ferramentas que ligam um chat aos outros (`listar_chats`, `mensagem_para_chat`,
-    /// `abrir_chat`). Devolve a chamada que não é daqui.
+    /// `abrir_chat`, `buscar_conversas`). Devolve a chamada que não é daqui.
     pub(super) fn ferramenta_de_conversa(&mut self, chat: &Chat, chamada: Chamada, cx: &mut Context<Self>) -> Result<(), Chamada> {
+        if chamada.ferramenta == busca::FERRAMENTA {
+            self.buscar_conversas(chat, chamada);
+            return Ok(());
+        }
         let a = chamada.argumentos.clone();
         let texto = |chave: &str| a[chave].as_str().unwrap_or_default().trim().to_string();
         let resposta = match chamada.ferramenta.as_str() {
@@ -152,7 +170,11 @@ impl Motor {
 
     fn linha_do_chat(&self, c: &Chat) -> String {
         let quando = ha_quanto(agora().saturating_sub(c.atualizado_em));
-        format!("- chat {} | {} | {} | {} | {quando}", c.id, c.titulo, self.estado_para_o_claude(c), com_til(&c.cwd))
+        let frente = match &c.frente {
+            Some(f) if self.e_frente_guardada(c) => format!(" | sua frente: {}", crate::frentes::situacao(f, c.ate_terminar.as_ref())),
+            _ => String::new(),
+        };
+        format!("- chat {} | {} | {} | {} | {quando}{frente}", c.id, c.titulo, self.estado_para_o_claude(c), com_til(&c.cwd))
     }
 
     fn texto_listar_chats(&self, quem: &Chat, a: &Value) -> String {
@@ -161,6 +183,8 @@ impl Motor {
             .chats
             .iter()
             .filter(|c| c.id != quem.id && !c.arquivado)
+            // A frente de outra conversa é assunto dela.
+            .filter(|c| !self.e_frente_guardada(c) || self.frente_de(c, &quem.id))
             .filter(|c| !ativos || self.execucao(&c.id).rodando() || self.na_fila(&c.id) > 0)
             .collect();
         lista.sort_by_key(|c| std::cmp::Reverse(c.atualizado_em));
@@ -173,6 +197,64 @@ impl Motor {
             texto.push_str("Nenhum chat.");
         }
         texto
+    }
+
+    /// `buscar_conversas`: lê os arquivos das conversas numa thread à parte e responde de lá.
+    fn buscar_conversas(&self, chat: &Chat, chamada: Chamada) {
+        let mut pedido = match busca::ler_pedido(&chamada.argumentos) {
+            Ok(pedido) => pedido,
+            Err(erro) => {
+                let _ = chamada.resposta.try_send(Resposta::erro(erro));
+                return;
+            }
+        };
+        // "esta": o que já saiu do contexto dela, depois de compactar.
+        let so_a_pasta = match &mut pedido {
+            busca::Pedido::Procurar { chat: alvo, so_a_pasta, .. } => {
+                if alvo.as_deref() == Some("esta") {
+                    *alvo = Some(chat.id.clone());
+                }
+                *so_a_pasta
+            }
+            busca::Pedido::Ler { chat: alvo, .. } => {
+                if alvo == "esta" {
+                    *alvo = chat.id.clone();
+                }
+                false
+            }
+        };
+        let alvo = match &pedido {
+            busca::Pedido::Procurar { chat, .. } => chat.as_deref(),
+            busca::Pedido::Ler { chat, .. } => Some(chat.as_str()),
+        };
+        let conversas: Vec<busca::Conversa> = self
+            .chats
+            .iter()
+            .filter(|c| match alvo {
+                Some(alvo) => c.id == alvo,
+                // A própria conversa já está no contexto de quem pergunta.
+                None => c.id != chat.id && (!so_a_pasta || c.cwd == chat.cwd),
+            })
+            .map(|c| busca::Conversa {
+                id: c.id.clone(),
+                titulo: c.titulo.clone(),
+                pasta: com_til(&c.cwd),
+                mesma_pasta: c.cwd == chat.cwd,
+                arquivada: c.arquivado,
+                arquivo: self.dados.arquivo_chat(&c.id),
+            })
+            .collect();
+        if let (Some(alvo), true) = (alvo, conversas.is_empty()) {
+            let _ = chamada.resposta.try_send(Resposta::erro(format!("Não existe chat \"{alvo}\". Use listar_chats.")));
+            return;
+        }
+        std::thread::spawn(move || {
+            let resposta = match busca::responder(&pedido, &conversas, dirs::home_dir().as_deref(), agora()) {
+                Ok(texto) => Resposta::ok(texto),
+                Err(erro) => Resposta::erro(erro),
+            };
+            let _ = chamada.resposta.send_blocking(resposta);
+        });
     }
 
     /// `mensagem_para_chat`, com o freio de ciclo: depois de 6 mensagens seguidas entre os dois sem o
@@ -193,8 +275,15 @@ impl Motor {
         }
         let de = format!("chat {} \"{}\"", chat.id, chat.titulo);
         let nota = self.contar_ciclo(&chat.id, &alvo.id);
+        if !nota && let Some(resposta) = self.pedir_mais_a_frente(&chat.id, &alvo.id, &corpo, cx) {
+            return resposta;
+        }
+        // Responder a quem pediu não é pedir: só quem pede pode ficar esperando.
+        if !self.ate_terminar.respondeu(&chat.id, &alvo.id) && !nota {
+            self.ate_terminar.pediu(&chat.id, &alvo.id);
+        }
         self.entregar_entrada(&alvo.id, Entrada { de: Some(de), texto: corpo, remetente: Some(chat.id.clone()), nota, ..Default::default() }, cx);
-        if !nota {
+        if !nota && !self.e_frente_guardada(&alvo) {
             self.trazer_chat(&alvo.id);
         }
         if nota {
@@ -270,6 +359,17 @@ impl Motor {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// No meio de uma resposta que o Vitral abriu, "tira o item 3" é seu do mesmo jeito.
+    #[test]
+    fn vale_quem_falou_por_ultimo() {
+        let sua = Item::Usuario { texto: "tira o item 3".into(), anexos: Vec::new(), ultrathink: false, ultracode: false, em: 0, marca: None };
+        let do_vitral = Item::Entrega { de: "Vitral".into(), texto: "Até terminar: falta 1 de 3".into(), em: 0 };
+        let fala = Item::Assistente { texto: "sigo".into(), em: 0 };
+        assert!(a_ultima_e_do_usuario(&[do_vitral.clone(), fala.clone(), sua.clone(), fala.clone()]));
+        assert!(!a_ultima_e_do_usuario(&[sua, fala.clone(), do_vitral, fala]));
+        assert!(!a_ultima_e_do_usuario(&[]));
+    }
 
     #[test]
     fn titulo_do_chat_aberto_por_outro() {

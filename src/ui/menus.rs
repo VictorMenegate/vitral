@@ -45,7 +45,7 @@ pub(super) fn menu_conversa(
     let tem_titulo_antes = c.titulo_antes.is_some();
     // "Marcar como não lido" só onde há o que marcar: lida, com alguma coisa dentro, sem turno
     // rodando (o ponto azul não vale para quem está trabalhando).
-    let pode_marcar_nao_lido = !arquivado && !c.itens.is_empty() && !motor.read(cx).nao_lido(c) && !motor.read(cx).execucao(chat).rodando();
+    let pode_marcar_nao_lido = !arquivado && !c.itens.is_empty() && !motor.read(cx).nao_lido(c) && motor.read(cx).trabalha_desde(chat).is_none();
     let cabe = janela
         .upgrade()
         .map(|j| {

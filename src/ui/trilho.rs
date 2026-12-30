@@ -526,7 +526,7 @@ impl Janela {
     fn itens_menu(&self, motor: &Motor, compacto: bool, precisa: PrecisaDeVoce, cx: &Context<Self>) -> ConstruirMenu {
         let janela = cx.entity().downgrade();
         let raiz = motor.dados.pasta.clone();
-        let chats = motor.chats.iter().filter(|c| !c.arquivado).count();
+        let chats = motor.chats_da_lista().filter(|c| !c.arquivado).count();
         let grupos = grupos_do_menu(compacto);
         Rc::new(move |menu, window, cx| {
             // Relida na hora de abrir: outra abertura pode ter instalado uma mais nova depois.

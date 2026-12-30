@@ -1707,6 +1707,32 @@ def encenar_compactacao(texto):
         compactar(gatilho == "manual", int(antes) if antes else 168432, int(segundos) if segundos else 4)
 
 
+def conferir_a_lista(pedido, quem):
+    """A conferência do "Até terminar" (30/12/2026): uma linha por item do pedido. O item cujo texto
+    leva `[confere-falta]` volta na primeira vez e passa nas seguintes; o com `[confere-pula]` fica sem
+    veredito na primeira; com `[confere-demora]` em algum, a conferência leva 8 s."""
+    if "[confere-demora]" in pedido:
+        time.sleep(8)
+
+    def primeira_vez(marca, texto):
+        arquivo = os.path.join(os.environ.get("XDG_STATE_HOME", "/nao-existe"), f"falso-{marca}")
+        if f"[confere-{marca}]" not in texto or os.path.exists(arquivo):
+            return False
+        try:
+            open(arquivo, "w").close()
+        except OSError:
+            pass
+        return True
+
+    linhas = []
+    for n, texto in re.findall(r"^(\d+)\. (.*)$", pedido, re.M):
+        if primeira_vez("pula", texto):
+            continue
+        falta = primeira_vez("falta", texto)
+        linhas.append(f"{n}: " + (f"falta, ({quem}) o que a marca do item pediu" if falta else "ok"))
+    return "\n".join(linhas) or "Não vi item nenhum."
+
+
 def diretivas(texto):
     """Os `[mcp nome {json} | pausa]` do texto, fora das linhas citadas."""
     proprio = "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith(">"))
@@ -1742,7 +1768,11 @@ else:
 # A revisão do turno do outro agente (Vitral 0.9.6, num chat do Codex): só lê. As ferramentas
 # citadas no que o outro fez não são dele: em vez delas, lê o diff da pasta, por 2 s.
 revisando = "responda só: Nada a acrescentar" in texto
-if revisando:
+# A conferência da lista do "Até terminar": o mesmo, e a resposta é uma linha por item.
+conferindo = "[Vitral] Conferência." in texto
+if conferindo:
+    da_conferencia, texto = texto, ""
+if revisando or conferindo:
     fingir_ferramentas("[ferramenta Bash git diff --stat | 2]")
 else:
     fingir_ferramentas(texto)
@@ -1816,6 +1846,8 @@ else:
         resposta = ("(claude falso) Um ponto no que o Codex mudou:\n\n"
                     "1. **`carrinho.py`:** o arredondamento do desconto ficou para baixo."
                     if "[revisor-acha]" in texto else "Nada a acrescentar.")
+    if conferindo:
+        resposta = conferir_a_lista(da_conferencia, "claude falso")
 if respondidas:
     resposta += " | respostas: " + "; ".join(respondidas)
 if ao_vivo:
@@ -1921,6 +1953,9 @@ if "--prompt-suggestions" in args and not lancou_agente and not fim_da_entrada.w
 # agente ou turno rodando, e só sai com a entrada fechada.
 if not lancou_agente:
     fim_da_entrada.wait(30)
+    # CLAUDE_FALSO_SAI=<segundos>: demora a sair depois da resposta, como o de verdade com hooks no
+    # fim. A resposta seguinte espera por ele, e é nesse meio-tempo que o Parar já falhou.
+    time.sleep(float(os.environ.get("CLAUDE_FALSO_SAI", "0") or 0))
 else:
     while True:
         with trava_dos_agentes:

@@ -212,7 +212,7 @@ fn ferramenta(nome: &str, descricao: &str, propriedades: Value, obrigatorias: &[
 
 /// As ferramentas do Vitral, na ordem do `tools/list`. A mesma lista guarda o topo do
 /// `tratar_ferramenta`: uma ferramenta fora dela não existe.
-pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"];
+pub const FERRAMENTAS: &[&str] = &["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "buscar_conversas", "lista_ate_terminar", "abrir_frente", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"];
 
 pub fn pode(nome: &str) -> bool {
     FERRAMENTAS.contains(&nome)
@@ -236,8 +236,9 @@ pub fn cortar_resposta(texto: String) -> String {
 
 const INSTRUCOES: &str = "O navegador embutido (navegador_*) é o navegador padrão: use-o para abrir e ler páginas da web \
 que não pedem login, no lugar de WebFetch, curl ou outro navegador; o usuário acompanha a página. Para login, senha, \
-código ou CAPTCHA, navegador_pedir_ajuda. As outras ferramentas do Vitral são as conversas com os outros chats e com o \
-time de bots do usuário.";
+código ou CAPTCHA, navegador_pedir_ajuda. As outras ferramentas do Vitral são as conversas com os outros chats (e \
+buscar_conversas, que acha o que já foi dito em qualquer uma), as que dividem o trabalho (abrir_frente) e levam uma lista \
+até o fim (lista_ate_terminar), e o time de bots do usuário.";
 
 fn texto_obrigatorio() -> Value {
     json!({ "type": "string" })
@@ -293,6 +294,66 @@ fn definicao(nome: &str) -> Option<Value> {
             json!({
                 "titulo": { "type": "string", "description": "curto, vira o título do chat" },
                 "pedido": { "type": "string", "description": "o pedido completo, com todo o contexto (o chat novo não vê esta conversa)" },
+            }),
+            &["titulo", "pedido"],
+        ),
+        "buscar_conversas" => ferramenta(
+            "buscar_conversas",
+            "Procura no que já foi dito em todas as conversas do Vitral neste computador, inclusive as arquivadas, menos \
+             esta. Use quando o usuário citar algo de outra conversa, antes de perguntar o que ele já respondeu e antes de \
+             repetir uma investigação. Devolve os trechos com o id do chat e o número `n` da fala; com `chat` e `n`, lê em \
+             volta dela.",
+            json!({
+                "texto": { "type": "string", "description": "as palavras que estariam na fala: um nome, um número, um termo do assunto" },
+                "chat": { "type": "string", "description": "só nesta conversa (o id); \"esta\" procura no que já saiu do seu contexto" },
+                "n": { "type": "integer", "description": "com `chat`: ler em volta desta fala" },
+                "so_a_pasta": { "type": "boolean", "description": "só as conversas desta mesma pasta" },
+                "dias": { "type": "integer", "description": "só o que foi dito nos últimos tantos dias" },
+            }),
+            &[],
+        ),
+        "lista_ate_terminar" => ferramenta(
+            "lista_ate_terminar",
+            "A lista do que falta nesta conversa. Com ela ligada, o Vitral manda você continuar ao fim de cada resposta \
+             enquanto houver item aberto, e outro agente confere no fim. Use quando o usuário pedir para ir até o fim \
+             sozinho (\"não para até terminar\") e quando o Vitral disser que está ligada. Item sem `n` entra na lista; com \
+             `n`, muda o que já existe. Para marcar feito, mande a prova: um `comando` que você rodou nesta conversa e \
+             passou, ou um `arquivo` que existe (o Vitral confere os dois). O que só o usuário pode fazer vira com_voce. \
+             Sem argumentos, devolve a lista.",
+            json!({
+                "itens": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "n": { "type": "integer", "description": "o número do item na lista; sem ele, é um item novo" },
+                            "texto": { "type": "string", "description": "a entrega, numa frase" },
+                            "pronto_quando": { "type": "string", "description": "como se sabe que está pronto, de um jeito que outro agente possa conferir" },
+                            "estado": { "type": "string", "enum": ["falta", "feito", "com_voce"] },
+                            "prova": { "type": "string", "description": "feito: o que mostra que está pronto; com_voce: o que ele precisa fazer e onde" },
+                            "comando": { "type": "string", "description": "o comando que provou, como você o rodou" },
+                            "arquivo": { "type": "string", "description": "o arquivo que prova" },
+                        },
+                    },
+                },
+            }),
+            &[],
+        ),
+        "abrir_frente" => ferramenta(
+            "abrir_frente",
+            "Abre uma frente: outra conversa que faz uma parte do trabalho desta e devolve o resultado para você. Use quando \
+             o usuário pedir para dividir o trabalho e houver partes independentes; uma parte só, faça você, e para uma busca \
+             rápida use um subagente seu. Abra todas da leva neste turno e encerre a vez: os resultados chegam juntos, numa \
+             mensagem. A frente não vê esta conversa. Duas que escrevem na mesma pasta rodam uma depois da outra; para \
+             escreverem ao mesmo tempo, crie antes um git worktree para cada uma e passe em `pasta`.",
+            json!({
+                "titulo": { "type": "string", "description": "curto: é o nome da frente na tela" },
+                "pedido": { "type": "string", "description": "o pedido completo: o contexto, os arquivos, o que já foi decidido e o que não é para mexer" },
+                "pronto_quando": { "type": "array", "items": { "type": "string" }, "description": "um critério por item, que outro agente possa conferir (obrigatório para quem escreve)" },
+                "so_ler": { "type": "boolean", "description": "true para pesquisa ou revisão: ela não muda nada nem espera a vez da pasta" },
+                "agente": { "type": "string", "description": "Claude, Codex…; sem isso, o mesmo desta conversa" },
+                "modelo": { "type": "string", "description": "sem isso, o mesmo desta conversa" },
+                "pasta": { "type": "string", "description": "onde ela trabalha; sem isso, na mesma pasta" },
             }),
             &["titulo", "pedido"],
         ),
@@ -518,7 +579,7 @@ mod testes {
 
     #[test]
     fn o_chat_tem_as_ferramentas_dele() {
-        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"]);
+        assert_eq!(nomes(), ["listar_chats", "mensagem_para_chat", "permissao", "abrir_chat", "buscar_conversas", "lista_ate_terminar", "abrir_frente", "listar_bots", "pedir_ao_bot", "falar_no_canal", "criar_bot", "criar_fluxo", "responder_etapa", "lembrar", "esquecer", "navegador_abrir", "navegador_ler", "navegador_clicar", "navegador_digitar", "navegador_rolar", "navegador_navegar", "navegador_captura", "navegador_medir", "navegador_pedir_ajuda", "mostrar_interface"]);
         for saiu in ["propor_divisao", "criar_tarefa", "ver_diff", "pedir_ajuste", "aprovar_tarefa", "cancelar_tarefa",
             "informar_progresso", "perguntar_coordenador", "revisar_minhas_mudancas", "anotar_decisao", "anotar_ideia"]
         {

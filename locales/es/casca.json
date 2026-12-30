@@ -935,7 +935,7 @@
  "segundo plano bandeja minimizar encerrar": "segundo plano bandeja minimizar salir",
  "As conversas e os bots seguem trabalhando depois que a janela fecha. Abra o Vitral de novo para vê-la; para encerrar de vez, use o botão do aviso que sai ao fechar.": "Las conversaciones y los bots siguen trabajando después de cerrar la ventana. Abre Vitral de nuevo para verla; para salir del todo, usa el botón del aviso que aparece al cerrar.",
  "Perguntar ao fechar": "Preguntar al cerrar",
- "Só com conversa trabalhando. Um arquivo com texto não salvo pergunta sempre.": "Solo con una conversación trabajando. Un archivo con texto sin guardar siempre pregunta.",
+ "Só com conversa por terminar. Um arquivo com texto não salvo pergunta sempre.": "Solo con una conversación por terminar. Un archivo con texto sin guardar siempre pregunta.",
  "Abrir com": "Abrir con",
  "Editor": "Editor",
  "Onde abrem os arquivos e as pastas do “Abrir no editor”.": "Dónde se abren los archivos y las carpetas de “Abrir en el editor”.",

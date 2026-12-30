@@ -222,6 +222,10 @@ impl Motor {
         let agora = agora();
         let volta = crate::contas::limite::volta_no_erro(erro, agora).and_then(|v| v.segundos(agora));
         self.limite_codex_ate.insert(atual.id.clone(), fim_do_limite(volta, None, agora));
+        // O turno do revisor não se repete: a mensagem guardada é a do trabalho, e não o pedido dele.
+        if self.revisoes_do_par.contains_key(chat_id) {
+            return false;
+        }
         let no_limite = |id: &str| self.limite_codex_ate.get(id).is_some_and(|fim| *fim > agora);
         let Some(outra) = self.contas_codex.iter().find(|c| c.id != atual.id && c.logada() && !no_limite(&c.id)).cloned() else {
             return false;

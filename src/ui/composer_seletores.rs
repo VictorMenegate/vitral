@@ -1400,6 +1400,8 @@ impl Janela {
             rodando: b.rodando,
             // O opusplan e os subagentes com modelo são do Claude Code.
             economia: (chat.agente == crate::modelo::Agente::Claude).then_some(chat.economia),
+            // A lista de uma frente é o combinado com quem a abriu.
+            ate_terminar: (!motor.trabalha_para_outra(&chat.id)).then(|| motor.lista_ligada(&chat.id).is_some()),
         };
         let grupos = grupos_do_mais(&agora);
         // Mandar numa hora marcada (`agendar.rs`): quando as 5 h renovarem, ou na hora escrita.
@@ -1448,6 +1450,16 @@ impl Janela {
                                     m.update(cx, |m, cx| m.nova_sessao(&chat, cx));
                                 }
                             })),
+                            ItemDoMais::AteTerminar => menu.item(
+                                PopupMenuItem::new(tr!("Até terminar"))
+                                    .icon(Lucide::ListTodo)
+                                    .checked(agora.ate_terminar == Some(true))
+                                    .on_click(move |_, _, cx| {
+                                        if let Some(m) = &motor_e {
+                                            m.update(cx, |m, cx| m.alternar_ate_terminar(&chat, cx));
+                                        }
+                                    }),
+                            ),
                             // Dono, 27/11/2026: "faz algo pra economia de tokens ... e faz dar pra ativar e
                             // desativar no menu".
                             ItemDoMais::Economia => menu.item(
@@ -1507,6 +1519,8 @@ struct AgoraNoMais {
     rodando: bool,
     /// Num chat do Claude, se a economia de tokens está ligada; fora dele, sem o item.
     economia: Option<bool>,
+    /// Se o "Até terminar" está ligado; numa frente que trabalha para outra conversa, sem o item.
+    ate_terminar: Option<bool>,
 }
 
 /// Uma linha (ou um bloco de linhas) do "…".
@@ -1522,6 +1536,9 @@ enum ItemDoMais {
     Compactar,
     Agentes,
     SessaoNova,
+    /// A conversa segue sozinha até fechar uma lista (`crate::ate_terminar`), com o certo quando
+    /// ligado.
+    AteTerminar,
     /// A economia de tokens (só no chat do Claude), com o certo quando ligada.
     Economia,
     Fixar,
@@ -1549,6 +1566,7 @@ fn grupos_do_mais(agora: &AgoraNoMais) -> Vec<Vec<ItemDoMais>> {
         agora.compactar.then_some(Compactar),
         agora.tem_agentes.then_some(Agentes),
         (!agora.rodando).then_some(SessaoNova),
+        agora.ate_terminar.is_some().then_some(AteTerminar),
         agora.economia.is_some().then_some(Economia),
         Some(Fixar),
     ]
@@ -1587,6 +1605,9 @@ mod testes {
         assert_eq!(grupos_do_mais(&larga), [vec![Comandos, Agentes, Fixar]]);
         // No chat do Claude, a economia de tokens entra antes do Fixar.
         assert_eq!(grupos_do_mais(&AgoraNoMais { economia: Some(false), ..larga }), [vec![Comandos, Agentes, Economia, Fixar]]);
+        // O "Até terminar" fica com ela, ligado ou não, e também com a resposta em curso.
+        let seguindo = AgoraNoMais { economia: Some(false), ate_terminar: Some(true), ..larga };
+        assert_eq!(grupos_do_mais(&seguindo), [vec![Comandos, Agentes, AteTerminar, Economia, Fixar]]);
         for agora in [base, com_texto, larga, AgoraNoMais::default()] {
             let grupos = grupos_do_mais(&agora);
             assert!(grupos.len() <= 3 && grupos.iter().all(|g| !g.is_empty()), "{grupos:?}");
