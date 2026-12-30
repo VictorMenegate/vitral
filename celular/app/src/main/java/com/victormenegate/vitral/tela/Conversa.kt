@@ -59,6 +59,8 @@ import com.victormenegate.vitral.dados.PorMandar
 import com.victormenegate.vitral.ligacao.Ligacao
 import com.victormenegate.vitral.ligacao.Rede
 import com.victormenegate.vitral.ligacao.Vista
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Um valor que a tela guarda sem se refazer quando ele muda. */
@@ -79,7 +81,8 @@ fun TelaDaConversa(chat: String?, numero: String?, vista: Vista, guarda: Guarda,
     val primeira = remember { Guardado<PorMandar?>(null) }
     val esperam = vista.porMandar.filter { if (chat != null) it.chat == chat else it.n == numero }
     if (numero != null) esperam.find { it.n == numero }?.let { primeira.valor = it }
-    val porMandar = esperam.ifEmpty { listOfNotNull(primeira.valor.takeIf { conversa == null || conversa.blocos.isEmpty() }) }
+    val nasceu = chat != null || numero in vista.nascidas
+    val porMandar = esperam.ifEmpty { listOfNotNull(primeira.valor.takeIf { nasceu && (conversa == null || conversa.blocos.isEmpty()) }) }
     var folha by remember { mutableStateOf(false) }
 
     val sumiu = stringResource(R.string.conversa_sumiu)
@@ -89,8 +92,14 @@ fun TelaDaConversa(chat: String?, numero: String?, vista: Vista, guarda: Guarda,
             aoVoltar()
         }
     }
-    // Quem desistiu da primeira mensagem não tem mais o que ver aqui.
-    LaunchedEffect(porMandar.isEmpty()) { if (noTopo && chat == null && porMandar.isEmpty()) aoVoltar() }
+    // Quem apagou a primeira mensagem não tem mais o que ver aqui. A que esta tela ainda não viu pode
+    // estar a caminho da fila: num celular ocupado, a tela aparece antes dela.
+    val semNada = !nasceu && esperam.isEmpty()
+    LaunchedEffect(semNada) {
+        if (!semNada) return@LaunchedEffect
+        if (primeira.valor == null) delay(3.seconds)
+        if (noTopo) aoVoltar()
+    }
 
     fun fazer(acao: String, vararg campos: Pair<String, Any?>) {
         if (chat != null) escopo.launch { ligacao.fazer(chat, acao, *campos)?.let { avisar(contexto, it) } }

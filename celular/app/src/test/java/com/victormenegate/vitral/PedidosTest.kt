@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,13 +29,16 @@ import com.victormenegate.vitral.PcDeMentira.Companion.veio
 import com.victormenegate.vitral.dados.Guarda
 import com.victormenegate.vitral.dados.Pc
 import com.victormenegate.vitral.dados.Pedido
+import com.victormenegate.vitral.dados.PorMandar
 import com.victormenegate.vitral.ligacao.Ligacao
 import com.victormenegate.vitral.ligacao.Rede
+import com.victormenegate.vitral.ligacao.Vista
 import com.victormenegate.vitral.tela.CartaoDoPedido
 import com.victormenegate.vitral.tela.ConfirmarConvite
 import com.victormenegate.vitral.tela.ConteudoDoPedido
 import com.victormenegate.vitral.tela.Cores
 import com.victormenegate.vitral.tela.Nova
+import com.victormenegate.vitral.tela.TelaDaConversa
 import com.victormenegate.vitral.tela.Tema
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -182,6 +186,41 @@ class PedidosTest {
         runBlocking { withTimeout(PRAZO) { ligacao.vista.first { v -> v.porMandar.size == 2 } } }
         assertEquals(listOf(null, "sonnet"), ligacao.vista.value.porMandar.map { it.modelo })
         assertTrue(novas().first().isNull("modelo") && novas().first().getString("pasta") == "/casa/loja")
+    }
+
+    /** A tela da conversa que nasce pode aparecer antes de a mensagem entrar na fila, ou já depois de ela sair. */
+    @Test fun so_volta_para_a_lista_quem_apagou_a_primeira_mensagem() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val pc = PcDeMentira()
+        val guarda = Guarda(app, pc::novaChave)
+        val ligacao = Ligacao(app, guarda, pc)
+        fun fila(n: String) = listOf(PorMandar(n, "pc1", "", "Primeira", emptyList(), false, null, null))
+        val vazia = Vista(carregada = true, rede = Rede.Ligada)
+        var numero by mutableStateOf("1")
+        var vista by mutableStateOf(vazia)
+        var voltas = 0
+        fun depois(ms: Long): Int {
+            tela.waitForIdle()
+            tela.mainClock.advanceTimeBy(ms)
+            return voltas
+        }
+        tela.setContent { Tema(Cores()) { key(numero) { TelaDaConversa(null, numero, vista, guarda, ligacao, true) { voltas++ } } } }
+        assertEquals("ainda a caminho da fila", 0, depois(1_000))
+        vista = vazia.copy(porMandar = fila("1"))
+        assertEquals("na fila", 0, depois(10_000))
+        tela.onNodeWithText("Primeira").assertExists()
+        vista = vazia.copy(nascidas = mapOf("1" to "c1", "2" to "c2"))
+        assertEquals("chegou lá", 0, depois(10_000))
+        tela.onNodeWithText("Primeira").assertExists()
+        numero = "2"
+        assertEquals("já tinha chegado quando a tela apareceu", 0, depois(10_000))
+        vista = vazia.copy(porMandar = fila("3"))
+        numero = "3"
+        assertEquals(0, depois(1_000))
+        vista = vazia
+        assertEquals("apagada: volta na hora", 1, depois(100))
+        numero = "4"
+        assertEquals("a que ninguém conhece não fica para sempre", 2, depois(10_000))
     }
 
     /** Um link que chega com outro código na tela não pega carona no toque dado nele. */
