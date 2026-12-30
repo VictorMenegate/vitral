@@ -3,6 +3,25 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.16.0
+
+O Vitral no celular: um app para Android mostra e continua as conversas do computador, de qualquer
+lugar, com ele ligado.
+
+- **App para Android.** Baixe o `vitral-android.apk` aqui embaixo ou pelo QR code de Configurações >
+  Celular. Funciona do Android 8 em diante.
+- **Conectar.** Ligue em Configurações > Celular e leia o código com o app. Não há conta nem senha.
+- **Continuar de onde parou.** Leia a resposta e o que o agente fez, mande mensagem com foto ou
+  arquivo, pare, aprove o plano, permita ou negue, troque o modelo e comece conversas nas suas pastas.
+- **Avisos.** O celular avisa quando uma conversa termina ou pede algo, com Permitir e Negar no
+  próprio aviso.
+- **Com a janela fechada.** Com o celular ligado, fechar a janela não para as conversas. Para
+  encerrar de vez, há um botão no aviso que aparece, ou `vitral --encerrar`.
+- **Começar com o computador.** Uma opção abre o Vitral sem janela, à espera do celular.
+- **Privacidade.** O que passa entre os dois vai cifrado de ponta a ponta. Quando as redes não deixam
+  a conexão direta, ela usa um relay público do iroh, que vê só os endereços IP, os horários e o
+  volume. O recurso vem desligado.
+
 ## 0.15.13
 
 O app inteiro lapidado: a caixa não muda de altura a cada resposta, os menus têm um desenho só e os
