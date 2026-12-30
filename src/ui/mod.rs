@@ -1080,6 +1080,11 @@ impl Janela {
         // quando o turno começa) e nada mais tem foco. Sem isto as teclas iam para a raiz, onde os
         // atalhos da janela não valem, até um clique. O foco volta para a caixa do painel ativo.
         assinaturas.push(cx.on_focus_lost(window, |this, window, cx| {
+            // Com um diálogo aberto, o foco fica nele: na caixa de trás, o Esc não o fecharia e o que
+            // se digita iria para a conversa.
+            if window.focus_active_dialog(cx) {
+                return;
+            }
             if this.composer_ativo().is_some() {
                 this.focar_composer(window, cx);
             } else {

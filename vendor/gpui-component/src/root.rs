@@ -93,7 +93,6 @@ impl ActiveDialog {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
     }

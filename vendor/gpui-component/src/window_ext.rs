@@ -108,6 +108,10 @@ pub trait WindowExt: Sized {
     /// accepts no input and will unmount when the transition finishes.
     fn has_active_dialog(&mut self, cx: &mut App) -> bool;
 
+    /// Vitral: o foco volta para o diálogo aberto mais novo, quando o elemento focado saiu da
+    /// árvore. `false`: não há diálogo aberto.
+    fn focus_active_dialog(&mut self, cx: &mut App) -> bool;
+
     /// Closes the last active Dialog.
     fn close_dialog(&mut self, cx: &mut App);
 
@@ -198,6 +202,21 @@ impl WindowExt for Window {
             .active_dialogs
             .iter()
             .any(|dialog| !dialog.closing)
+    }
+
+    fn focus_active_dialog(&mut self, cx: &mut App) -> bool {
+        let foco = WindowState::read(self, cx)
+            .active_dialogs
+            .iter()
+            .rfind(|dialog| !dialog.closing)
+            .map(|dialog| dialog.focus_handle().clone());
+        match foco {
+            Some(foco) => {
+                self.focus(&foco, cx);
+                true
+            }
+            None => false,
+        }
     }
 
     #[inline]

@@ -135,7 +135,8 @@ codegen-units = 1
 # o rótulo de grupo da lista com busca em mono 11 caixa alta com o tracinho (src/command/state.rs,
 # `heading_row`). O editor de código aceita a cor da calha dos números de linha por instância
 # (src/input/editor.rs e src/input/input.rs, `gutter_background`): a calha é pintada por cima do
-# texto que rola para o lado, e o tema do Vitral a tem transparente.
+# texto que rola para o lado, e o tema do Vitral a tem transparente. O diálogo aberto recebe o foco
+# de volta quando o elemento focado some dele (src/window_ext.rs, `focus_active_dialog`).
 #
 # Cópia do gpui-pre-linux (o backend Linux do GPUI), com as mudanças marcadas com "Vitral:": no
 # Wayland, a janela com `Blurred` usa também o desfoque padrão, o ext-background-effect-v1 (o do
