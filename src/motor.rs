@@ -1742,6 +1742,12 @@ impl Motor {
         self.gravar_config();
     }
 
+    /// O Celular liga (na tomada, com a ponte no ar) e desliga a trava por conta própria.
+    pub fn segurar_acordado(&mut self, segurar: bool) {
+        self.acordado = segurar;
+        self.acertar_trava();
+    }
+
     /// Com algum chat trabalhando, o computador não suspende sozinho por inatividade: deixar um
     /// turno longo rodando e ir para outro aplicativo (ou sair de perto) não o congela no meio
     /// (dono, 17/11/2026: "se deixar rodando e for mexer em outro aplicativo ele não vai parar").
@@ -1749,12 +1755,6 @@ impl Motor {
     /// fechar a tampa ainda suspende (o logind ignora a trava na tampa). Ela morre junto com o
     /// Vitral (`tail --pid`), mesmo numa queda. No Windows é o `SetThreadExecutionState`
     /// (`segurar_a_suspensao`), com o mesmo efeito.
-    /// O Celular liga (na tomada, com a ponte no ar) e desliga a trava por conta própria.
-    pub fn segurar_acordado(&mut self, segurar: bool) {
-        self.acordado = segurar;
-        self.acertar_trava();
-    }
-
     fn acertar_trava(&mut self) {
         if !cfg!(any(target_os = "linux", windows)) {
             return;
