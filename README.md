@@ -52,6 +52,9 @@ stop the work, and agents that can work together. That is what Vitral is.
 - **Review and undo.** The **Details** panel shows what the chat edited and, under **In the
   folder**, everything git sees changed, with the diff and an **Undo** per file. **Restore files**
   on one of your messages puts back what the agent changed since then.
+- **Images in the reply.** Ask to see an image and the agent shows it in the chat, from your computer
+  or from the web; a click opens it large. One from the web waits for your **Show**, unless you
+  already allowed the site.
 - **Plan limits do not stop the work.** At an account's limit, the chat continues on another
   account, or repeats the request by itself when the limit resets.
 
@@ -112,6 +115,15 @@ window does not stop Vitral, so the phone still finds the computer.
 
 Click the microphone and talk: the text appears in the message box while you speak, transcribed on
 your own computer, so the audio never leaves it. The speech model (670 MB) downloads the first time.
+
+### Settings you can search
+
+**Ctrl+,** opens the settings, and you just type: the option shows up right there, from any of the
+fourteen parts, ready to change. Shortcuts, sound and quiet hours, the width of the chat, the keys that
+send and stop, the editor and the terminal that open your files. **Reset** puts a whole part back to
+its defaults, with **Undo**, and your choices can be copied to another computer.
+
+![The settings: the search field and the fourteen parts on the left, and the chat options on the right, from the width of the text to the key that sends a message](docs/imagens/configuracoes.png)
 
 ### And also
 
@@ -247,7 +259,8 @@ turn on the phone app, the chats also go to your phone, encrypted end to end.
   spend more of them.
 - **Not a server.** There is no background service: closing the window leaves what was working
   paused, with **Resume** on the next launch, and workflows on a schedule run while Vitral is open.
-  With the phone app on, it keeps running without the window until you choose **Quit**.
+  With the phone app on, or with **Keep running when closed** in the settings, it goes on without the
+  window until you choose **Quit**.
 - **One per user.** Opening it again hands the request to the window that is already open.
 
 ## Building from source

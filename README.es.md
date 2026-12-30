@@ -56,6 +56,9 @@ Vitral.
 - **Revisar y deshacer.** El panel **Detalles** muestra lo que editó la conversación y, en **En la
   carpeta**, todo lo que git ve cambiado, con el diff y un **Deshacer** por archivo. **Devolver los
   archivos**, en uno de tus mensajes, deja de nuevo lo que el agente cambió desde entonces.
+- **Imágenes en la respuesta.** Pide ver una imagen y el agente la muestra en la conversación, de tu
+  computadora o de internet; un clic la abre en grande. La de internet espera tu **Mostrar**, a menos
+  que ya hayas permitido el sitio.
 - **Los límites del plan no detienen el trabajo.** En el límite de una cuenta, la conversación
   sigue en otra cuenta, o repite el pedido sola cuando el límite se renueva.
 
@@ -119,6 +122,16 @@ la ventana no detiene Vitral, y el móvil sigue encontrando la computadora.
 Haz clic en el micrófono y habla: el texto aparece en la caja mientras hablas, transcrito en tu
 propia computadora, así que el audio nunca sale de ella. El modelo de voz (670 MB) se descarga la
 primera vez.
+
+### Configuración con búsqueda
+
+**Ctrl+,** abre la configuración, y basta con escribir: la opción aparece ahí mismo, de cualquiera de las
+catorce partes, lista para cambiar. Los atajos, el sonido y el horario de silencio, el ancho de la
+conversación, las teclas de enviar y de detener, el editor y la terminal que abren tus archivos.
+**Restablecer** devuelve una parte entera a sus valores de fábrica, con **Deshacer**, y tus opciones se
+pueden copiar a otra computadora.
+
+![La configuración: el campo de búsqueda y las catorce partes a la izquierda y, a la derecha, las opciones de la conversación, del ancho del texto a la tecla que envía el mensaje](docs/imagens/configuracoes.png)
 
 ### Y además
 
@@ -259,7 +272,8 @@ activas la app del móvil, las conversaciones también van a tu móvil, cifradas
   gastan más de ellos.
 - **No es un servidor.** No hay servicio en segundo plano: cerrar la ventana deja en pausa lo que
   trabajaba, con **Reanudar** en la siguiente apertura, y los flujos con horario corren mientras
-  Vitral está abierto. Con el móvil activado, sigue sin la ventana hasta que eliges **Salir**.
+  Vitral está abierto. Con el móvil activado, o con **Seguir con la ventana cerrada** en la
+  configuración, sigue sin la ventana hasta que eliges **Salir**.
 - **Uno por usuario.** Abrirlo de nuevo le pasa el pedido a la ventana que ya está abierta.
 
 ## Compilar desde el código

@@ -3,6 +3,34 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.17.0
+
+As Configurações foram refeitas, com busca e muito mais opções, e a IA agora manda foto na conversa.
+
+- **Fotos na conversa.** A IA mostra fotos do seu computador ou da internet na resposta e nas
+  interfaces dela. Um clique abre a foto grande, e o GIF se mexe. As da internet esperam o seu
+  “Mostrar”, a menos que o site já esteja liberado.
+- **Configurações com busca.** Ctrl+, e escreva o que procura: a opção aparece ali mesmo, pronta para
+  mudar. São quatorze partes, do Geral às Atualizações.
+- **Voltar ao padrão.** Restaurar devolve uma parte inteira, com Desfazer, e o ↺ devolve só uma
+  escolha.
+- **Atalhos trocáveis.** Clique na tecla e aperte a nova. Se já for de outro comando, a tela diz de
+  qual.
+- **Lista.** Agrupe por data, pasta ou agente, ordene por nome ou criação, e escolha a altura das
+  linhas.
+- **Conversa.** Largura da coluna, tamanho das imagens, hora sempre à vista, passos, pensamento,
+  saídas e diffs já abertos, e quebra de linha no código.
+- **Caixa de mensagem.** Enviar com Ctrl+Enter, quantos Esc param a resposta, e enviar ao terminar de
+  falar.
+- **Notificações.** Escolha o que avisa, com que som, e um horário de silêncio.
+- **Editor, terminal e navegador.** Escolha com qual programa cada coisa abre, o buscador e a tela de
+  celular.
+- **Conversas novas.** Escolha o modelo com que cada agente começa, e o esforço.
+- **Janela fechada.** As conversas podem seguir trabalhando com a janela fechada, mesmo sem o celular.
+- **Outro computador.** Copie as suas opções e importe no outro Vitral.
+- **Navegador do agente.** Um endereço escrito de um jeito torto passava pela licença do site sem
+  perguntar. Agora pergunta.
+
 ## 0.16.0
 
 O Vitral no celular: um app para Android mostra e continua as conversas do computador, de qualquer

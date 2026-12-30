@@ -54,6 +54,9 @@ isso que o Vitral é.
 - **Revisar e desfazer.** O painel **Detalhes** mostra o que a conversa editou e, em **Na pasta**,
   tudo o que o git vê mudado, com o diff e um **Desfazer** por arquivo. **Voltar os arquivos**, numa
   mensagem sua, põe de volta o que o agente mudou desde ela.
+- **Imagens na resposta.** Peça para ver uma imagem e o agente a mostra na conversa, do seu computador
+  ou da internet; um clique a abre grande. A da internet espera o seu **Mostrar**, a menos que você já
+  tenha liberado o site.
 - **O limite do plano não para o trabalho.** No limite de uma conta, a conversa segue em
   outra conta, ou repete o pedido sozinha quando o limite renova.
 
@@ -114,6 +117,15 @@ janela não encerra o Vitral, e o celular continua achando o computador.
 
 Clique no microfone e fale: o texto vai aparecendo na caixa enquanto você fala, transcrito no seu
 próprio computador, então o áudio não sai dele. O modelo de voz (670 MB) é baixado na primeira vez.
+
+### Configurações com busca
+
+O **Ctrl+,** abre as configurações, e é só escrever: a opção aparece ali mesmo, de qualquer uma das
+quatorze partes, pronta para mudar. Os atalhos, o som e o horário de silêncio, a largura da conversa, as
+teclas de enviar e de parar, o editor e o terminal que abrem os seus arquivos. **Restaurar** devolve uma
+parte inteira ao padrão, com **Desfazer**, e as suas opções podem ser copiadas para outro computador.
+
+![As configurações: o campo de busca e as quatorze partes à esquerda e, à direita, as opções da conversa, da largura do texto à tecla que envia a mensagem](docs/imagens/configuracoes.png)
 
 ### E mais
 
@@ -249,7 +261,8 @@ app do celular ligado, as conversas também vão para o seu celular, cifradas de
   tempo gastam mais deles.
 - **Não é um servidor.** Não há serviço em segundo plano: fechar a janela deixa parado o que
   trabalhava, com **Retomar** na próxima abertura, e os fluxos com hora rodam com o Vitral aberto.
-  Com o celular ligado, ele segue sem a janela até você escolher **Encerrar**.
+  Com o celular ligado, ou com **Seguir com a janela fechada** nas Configurações, ele segue sem a
+  janela até você escolher **Encerrar**.
 - **Um por usuário.** Abrir de novo passa o pedido para a janela que já está aberta.
 
 ## Para desenvolver

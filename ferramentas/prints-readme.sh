@@ -110,5 +110,6 @@ EXTRA
 EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 s:b p:3
 foto ia-do-bot.png bots:config 9
 foto bot-novo.png bots:novo 9
+foto configuracoes.png config:4 9
 [ -n "${FOTOS:-}" ] && [[ " $FOTOS " == *" navegador-cheio.png "* ]] && \
     EXTRA="$T/extra.txt" DEMO_CHAT=cbpesq130 foto navegador-cheio.png "" 9 "Check that the FRIDAY15 code works on the checkout page." k:Return p:30 s:b p:2 s:b p:5
