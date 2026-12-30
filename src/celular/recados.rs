@@ -201,8 +201,8 @@ pub fn nome_de_anexo(nome: &str) -> bool {
     }
 }
 
-/// A imagem para a tela do celular: reduzida ao lado pedido. O formato que não se abre aqui (GIF,
-/// WebP) vai como está, que o Android o abre.
+/// A imagem para a tela do celular: reduzida ao lado pedido. A que não se abre aqui vai como está,
+/// que o Android pode abrir; o que nem começa como uma imagem não vai.
 pub fn imagem_para_o_celular(caminho: &Path, lado: u32) -> Result<Vec<u8>, String> {
     let sumiu = |_| crate::tr!("Essa imagem não está mais no computador.").to_string();
     let grande = || crate::tr!("A imagem é grande demais para o celular.").to_string();
@@ -211,34 +211,27 @@ pub fn imagem_para_o_celular(caminho: &Path, lado: u32) -> Result<Vec<u8>, Strin
         return Err(grande());
     }
     let bytes = std::fs::read(caminho).map_err(sumiu)?;
+    if extensao_da_imagem(&bytes).is_none() {
+        return Err(crate::tr!("O arquivo não é uma imagem").to_string());
+    }
     match reduzir(&bytes, lado) {
-        Some(menor) if menor.len() < bytes.len() => Ok(menor),
+        // A foto deitada (EXIF) vai sempre pela daqui, que já está de pé: o Android não a viraria.
+        Some((menor, virada)) if virada || menor.len() < bytes.len() => Ok(menor),
         _ if tamanho <= MAIOR_CRUA => Ok(bytes),
-        Some(menor) => Ok(menor),
+        Some((menor, _)) => Ok(menor),
         None => Err(grande()),
     }
 }
 
-/// A imagem com o lado maior de até `lado`: em JPEG, ou em PNG se tem partes transparentes.
-fn reduzir(bytes: &[u8], lado: u32) -> Option<Vec<u8>> {
-    let mut leitor = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut limites = image::Limits::default();
-    limites.max_alloc = Some(256 * 1024 * 1024);
-    leitor.limits(limites);
-    let mut imagem = leitor.decode().ok()?;
+/// A imagem com o lado maior de até `lado`, num arquivo leve, e se ela estava deitada no original.
+fn reduzir(bytes: &[u8], lado: u32) -> Option<(Vec<u8>, bool)> {
+    let mut imagem = crate::imagens_recebidas::abrir(bytes, 256 * 1024 * 1024).ok()?;
+    let virada = crate::ui::imagens::deitada(bytes);
     if imagem.width().max(imagem.height()) > lado {
         // A miniatura por média de áreas: rápida, e boa para quem só diminui.
         imagem = imagem.thumbnail(lado, lado);
     }
-    let mut saida = io::Cursor::new(Vec::new());
-    let transparente = imagem.color().has_alpha() && imagem.to_rgba8().pixels().any(|p| p.0[3] < 255);
-    if transparente {
-        imagem.write_to(&mut saida, image::ImageFormat::Png).ok()?;
-    } else {
-        let codificador = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut saida, 86);
-        imagem.to_rgb8().write_with_encoder(codificador).ok()?;
-    }
-    Some(saida.into_inner())
+    Some((crate::imagens_recebidas::codificar(&imagem)?.bytes, virada))
 }
 
 #[cfg(test)]
@@ -322,11 +315,11 @@ mod testes {
 
     #[test]
     fn a_imagem_grande_vai_menor_e_a_transparente_continua_transparente() {
-        let menor = reduzir(&png(1600, 800, 255), 400).unwrap();
+        let (menor, _) = reduzir(&png(1600, 800, 255), 400).unwrap();
         assert_eq!(extensao_da_imagem(&menor), Some("jpg"));
         let lida = image::load_from_memory(&menor).unwrap();
         assert_eq!((lida.width(), lida.height()), (400, 200));
-        assert_eq!(extensao_da_imagem(&reduzir(&png(300, 300, 90), 100).unwrap()), Some("png"));
+        assert_eq!(extensao_da_imagem(&reduzir(&png(300, 300, 90), 100).unwrap().0), Some("png"));
         assert!(reduzir(b"isto nao e imagem", 100).is_none());
     }
 
@@ -338,6 +331,10 @@ mod testes {
         std::fs::write(&arquivo, b"RIFF0000WEBPqualquer").unwrap();
         assert_eq!(imagem_para_o_celular(&arquivo, 400).unwrap(), b"RIFF0000WEBPqualquer");
         assert!(imagem_para_o_celular(&pasta.join("sumiu.png"), 400).is_err());
+        // O nome diz que é imagem, e o conteúdo não: não sai daqui.
+        let segredo = pasta.join("segredo.png");
+        std::fs::write(&segredo, b"senha=123").unwrap();
+        assert!(imagem_para_o_celular(&segredo, 400).is_err());
         std::fs::remove_dir_all(pasta).unwrap();
     }
 }

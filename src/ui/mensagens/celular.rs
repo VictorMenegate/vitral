@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 
 use super::{self as m, TurnoRecolhivel, erros};
 use crate::{
+    a2ui,
     i18n::traduzir,
     modelo::{Agente, Chat, Execucao, Item, agora},
     motor::{Espera, Motor, PedidoPermissao},
-    ui::{acentos, checagens, componentes, composer, edicao::LinhaDoDiff, imagens, interface, lateral, pergunta},
+    ui::{acentos, checagens, componentes, composer, edicao::LinhaDoDiff, imagens::{self, Album}, interface, lateral, pergunta},
 };
 
 /// Quantas conversas paradas a lista leva (as que esperam você, as que rodam e as fixadas vão
@@ -111,7 +112,8 @@ fn linha_da_lista(motor: &Motor, c: &Chat, pendencia: Option<&crate::motor::Pend
     let espera = motor.espera_do_chat(c).filter(|e| !(*e == Espera::Nova && aberta == Some(c.id.as_str())));
     let rodando = matches!(motor.execucao(&c.id), Execucao::Rodando { .. });
     let secao = match (espera, rodando) {
-        (Some(_), _) => 1,
+        // A resposta nova só sobe se a pessoa quer (Lista › Respostas novas no alto).
+        (Some(e), _) if e != Espera::Nova || motor.config.novas_no_alto => 1,
         (_, true) => 0,
         _ if c.fixado => 2,
         _ => 3 + lateral::faixa(c.atualizado_em, hoje),
@@ -385,20 +387,19 @@ fn bloco(motor: &Motor, chat: &Chat, indice: usize, item: &Item) -> Option<Value
         }
         Item::Assistente { texto, .. } if texto.trim().is_empty() => return None,
         Item::Assistente { texto, em } => {
-            // Só o texto que aponta uma imagem olha o disco.
-            let fotos = if texto.contains("![") { imagens::imagens_do_texto(texto, Some(&chat.cwd)).len() } else { 0 };
+            let fotos = marcas_das_fotos(indice, fotos_da_ia(chat, item));
             json!({
                 "b": "resposta",
                 "k": format!("i{indice}"),
                 "texto": cortar(texto, MAIOR_TEXTO),
                 "em": em,
                 "fim": fecha_a_resposta(&chat.itens, indice, motor.execucao(&chat.id).rodando()),
-                "imagens": (0..fotos).map(|n| json!([indice, n])).collect::<Vec<_>>(),
+                "imagens": fotos,
             })
         }
         Item::Ferramenta { .. } => {
             if interface::chamada_com_interface(chat, item) {
-                return Some(nota(indice, tr!("Uma interface na conversa. Abra no computador para usar.").to_string()));
+                return da_interface(chat, indice, item);
             }
             let plano = m::plano_na_conversa(item)?;
             // Enquanto espera a resposta, quem aparece é o pedido.
@@ -446,6 +447,38 @@ fn fecha_a_resposta(itens: &[Item], indice: usize, rodando: bool) -> bool {
     !rodando
 }
 
+/// A interface da IA no celular: os textos e as fotos dela, no jeito de uma resposta. Os botões e os
+/// campos são do computador, e a frase diz isso quando ela os tem.
+fn da_interface(chat: &Chat, indice: usize, item: &Item) -> Option<Value> {
+    let Item::Ferramenta { id, em, .. } = item else { return None };
+    let mut partes: Vec<String> = Vec::new();
+    let mut usa = false;
+    for superficie in chat.interfaces.iter().filter(|s| s.ancora == *id) {
+        let estado = a2ui::Estado::de(&superficie.mensagens);
+        if estado.apagada {
+            continue;
+        }
+        let (texto, usavel) = a2ui::em_texto(&estado);
+        usa |= usavel;
+        partes.extend(Some(texto).filter(|t| !t.is_empty()));
+    }
+    let fotos = marcas_das_fotos(indice, fotos_da_ia(chat, item));
+    if partes.is_empty() && fotos.is_empty() {
+        return Some(nota(indice, tr!("Uma interface na conversa. Abra no computador para usar.").to_string()));
+    }
+    if usa {
+        partes.push(format!("*{}*", tr!("Abra no computador para usar.")));
+    }
+    Some(json!({
+        "b": "resposta",
+        "k": format!("i{indice}"),
+        "texto": cortar(&partes.join("\n\n"), MAIOR_TEXTO),
+        "em": em,
+        "fim": false,
+        "imagens": fotos,
+    }))
+}
+
 fn anexo(caminho: &Path) -> Value {
     let nome = caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     json!({ "nome": nome, "imagem": crate::claude::tipo_imagem(caminho).is_some() })
@@ -461,12 +494,40 @@ fn imagens_da_chamada(item: &Item) -> usize {
     }
 }
 
-/// O caminho da imagem `n` do item `indice`: a que você anexou, a que uma ferramenta trouxe ou a que
-/// a resposta mostra. O celular pede por estes números, e nunca por um caminho.
+/// As fotos que a IA mostra num item, numa resposta ou numa interface. O SVG fica de fora: o Android
+/// não o abre.
+fn fotos_da_ia(chat: &Chat, item: &Item) -> Vec<PathBuf> {
+    let mut fotos = match item {
+        // Só o texto que aponta uma imagem olha o disco.
+        Item::Assistente { texto, em } if texto.contains("![") => imagens::imagens_do_texto(texto, Album::da_resposta(chat, *em)),
+        Item::Ferramenta { .. } => imagens::da_interface(chat, item).into_iter().map(|(caminho, _)| caminho).collect(),
+        _ => Vec::new(),
+    };
+    fotos.retain(|caminho| crate::claude::tipo_imagem(caminho).is_some());
+    fotos
+}
+
+/// O número por que o celular pede uma foto da IA. Sai do arquivo, e não da posição: elas chegam uma
+/// a uma e fora de ordem, e a que chegava no meio empurrava as outras. O celular, que guarda cada
+/// uma pelo número, mostrava uma no lugar da outra.
+fn marca_da_foto(caminho: &Path) -> usize {
+    // FNV-1a, em 31 bits: o app lê o número num inteiro com sinal.
+    let marca = caminho.to_string_lossy().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    (marca & 0x7fff_ffff) as usize
+}
+
+fn marcas_das_fotos(indice: usize, fotos: Vec<PathBuf>) -> Vec<Value> {
+    fotos.iter().map(|caminho| json!([indice, marca_da_foto(caminho)])).collect()
+}
+
+/// O caminho da imagem `n` do item `indice`: a que você anexou e a que uma ferramenta trouxe, pela
+/// posição; a que a IA mostra, pela marca. O celular pede por estes números, e nunca por um caminho.
 pub fn imagem(chat: &Chat, indice: usize, n: usize) -> Option<PathBuf> {
     match chat.itens.get(indice)? {
         Item::Usuario { anexos, .. } => anexos.get(n).filter(|a| crate::claude::tipo_imagem(a).is_some()).cloned(),
-        Item::Assistente { texto, .. } => imagens::imagens_do_texto(texto, Some(&chat.cwd)).into_iter().nth(n),
+        item if matches!(item, Item::Assistente { .. }) || interface::chamada_com_interface(chat, item) => {
+            fotos_da_ia(chat, item).into_iter().find(|caminho| marca_da_foto(caminho) == n)
+        }
         item => imagens::da_chamada(item, &chat.cwd).into_iter().nth(n),
     }
 }
@@ -734,6 +795,7 @@ pub fn opcoes(motor: &Motor, chat: &Chat) -> Value {
 pub fn para_nova(motor: &Motor) -> Value {
     let mut chat = Chat::novo(String::new(), "", PathBuf::new());
     chat.agente = Agente::para_novo(motor.config.agente_padrao);
+    (chat.modelo, chat.esforco) = crate::motor::padrao_das_novas(&motor.config, chat.agente);
     json!({
         "pastas": pastas(motor),
         "agentes": composer::agentes_e_modelos(motor, &chat),
@@ -809,6 +871,31 @@ mod testes {
         let fecham = |rodando| (0..itens.len()).filter(|i| matches!(itens[*i], Item::Assistente { .. }) && fecha_a_resposta(&itens, *i, rodando)).collect::<Vec<_>>();
         assert_eq!(fecham(false), [2, 4]);
         assert_eq!(fecham(true), [2], "a que ainda roda não acabou");
+    }
+
+    /// O celular guarda cada foto pelo número dela: a que chega depois não pode trocar as outras.
+    #[test]
+    fn a_foto_que_chega_no_meio_nao_troca_o_numero_das_outras() {
+        let pasta = std::env::temp_dir().join(format!("vitral-celular-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let gravar = |nome: &str| std::fs::write(pasta.join(nome), b"\x89PNG\r\n\x1a\n").unwrap();
+        ["um.png", "tres.png"].into_iter().for_each(gravar);
+        std::fs::write(pasta.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let mut chat = Chat::novo("c".into(), "x", pasta.clone());
+        chat.itens = vec![texto("![](um.png)\n![](dois.png)\n![](tres.png)\n![](logo.svg)")];
+        let numeros = || marcas_das_fotos(0, fotos_da_ia(&chat, &chat.itens[0])).iter().map(|foto| foto[1].as_u64().unwrap() as usize).collect::<Vec<_>>();
+        let antes = numeros();
+        assert_eq!(antes.len(), 2, "o Android não abre o SVG");
+        assert_eq!(imagem(&chat, 0, antes[1]), Some(pasta.join("tres.png")));
+        gravar("dois.png");
+        // O que se leu do disco vale por um segundo.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let depois = numeros();
+        assert_eq!((depois.len(), depois[0], depois[2]), (3, antes[0], antes[1]));
+        assert_eq!(imagem(&chat, 0, antes[1]), Some(pasta.join("tres.png")));
+        assert_eq!(imagem(&chat, 0, 1), None, "a posição não vale mais");
+        assert!(depois.iter().all(|n| *n <= i32::MAX as usize));
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 
     /// Permitir pela notificação só com o pedido inteiro à vista nela.

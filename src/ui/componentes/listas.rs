@@ -100,6 +100,8 @@ const CHEVRON: f32 = 12.;
 #[derive(IntoElement)]
 pub struct SecaoDaLista {
     titulo: SharedString,
+    /// O que distingue a seção das outras, se o título não bastar (uma pasta que se chame "Fixadas").
+    chave: Option<SharedString>,
     contagem: Option<usize>,
     acao: Option<AnyElement>,
     recolhivel: Option<(bool, Rc<dyn Fn(&mut Window, &mut App)>)>,
@@ -107,7 +109,11 @@ pub struct SecaoDaLista {
 
 impl SecaoDaLista {
     pub fn new(t: impl Into<SharedString>) -> Self {
-        SecaoDaLista { titulo: t.into(), contagem: None, acao: None, recolhivel: None }
+        SecaoDaLista { titulo: t.into(), chave: None, contagem: None, acao: None, recolhivel: None }
+    }
+    pub fn chave(mut self, chave: impl Into<SharedString>) -> Self {
+        self.chave = Some(chave.into());
+        self
     }
     pub fn contagem(mut self, n: usize) -> Self {
         self.contagem = Some(n);
@@ -135,12 +141,13 @@ impl RenderOnce for SecaoDaLista {
         const GRUPO: &str = "secao-da-lista";
         // Protótipo Linear (25/11/2026): 28 de altura, 10 antes e dos lados, o nome no tênue da
         // lista, o número no apagado e a seta de 14 logo depois.
+        let chave = self.chave.unwrap_or_else(|| self.titulo.clone());
         let seta = self.recolhivel.as_ref().map(|(aberto, _)| {
-            div().flex_none().child(seta_que_gira(SharedString::from(format!("seta-secao-{}", self.titulo)), *aberto, 14., window, cx))
+            div().flex_none().child(seta_que_gira(SharedString::from(format!("seta-secao-{chave}")), *aberto, 14., window, cx))
         });
         let clique = self.recolhivel.map(|(_, f)| f);
         div()
-            .id(SharedString::from(format!("secao-{}", self.titulo)))
+            .id(SharedString::from(format!("secao-{chave}")))
             .group(GRUPO)
             .flex()
             .flex_none()
@@ -155,7 +162,8 @@ impl RenderOnce for SecaoDaLista {
             .text_color(Cores::tenue_da_lista())
             .group_hover(GRUPO, |s| s.text_color(Cores::texto()))
             .when_some(clique, |d, f| d.cursor_pointer().on_click(move |_, window, cx| f(window, cx)))
-            .child(div().flex_none().child(self.titulo))
+            // O nome de uma pasta pode não caber: ele corta, e a contagem e a seta ficam.
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(self.titulo))
             .children(self.contagem.map(|n| div().flex_none().text_color(Cores::apagado()).tabular().child(n.to_string())))
             .children(seta)
             .child(div().flex_1())
@@ -239,9 +247,16 @@ pub fn barra_de_rolagem<H: ScrollbarHandle + Clone>(id: impl Into<ElementId>, ro
 pub const GRUPO_DO_CARTAO: &str = "cartao-de-lista";
 
 /// A altura, a 100%, da linha de chat da lista corrida (uma linha, fora da árvore): 32, a do
-/// protótipo Linear (25/11/2026). A lista usa a mesma medida no espaço que guarda o lugar dos
-/// cartões fora da vista.
-pub const ALTURA_DA_LINHA_DE_CHAT: f32 = 32.;
+/// protótipo Linear (25/11/2026), ou a da escolha em "Altura das linhas". A lista usa a mesma
+/// medida no espaço que guarda o lugar dos cartões fora da vista.
+pub fn altura_da_linha_de_chat() -> f32 {
+    use crate::escolhas::Densidade;
+    match crate::escolhas::na_tela().densidade {
+        Densidade::Compacta => 26.,
+        Densidade::Normal => 32.,
+        Densidade::Folgada => 40.,
+    }
+}
 
 /// Cartão de uma lista (conversas, trabalhadores, arquivos, contas, rotinas): 52 com duas
 /// linhas ou 32 com uma. O conteúdo fica a 8 da borda (o símbolo de uma lista com a peça de 8
@@ -423,7 +438,7 @@ impl RenderOnce for CartaoDeLista {
         // as partes, no canto de 10 das linhas de lista.
         let folgada = self.uma_linha && !arvore;
         let (altura, lado_simbolo) = match (uma_linha, folgada) {
-            (true, true) => (ALTURA_DA_LINHA_DE_CHAT, 16.),
+            (true, true) => (altura_da_linha_de_chat(), 16.),
             (true, false) => (32., 16.),
             _ => (52., 30.),
         };
@@ -662,6 +677,15 @@ pub struct LinhaDeOpcao {
     campo: Option<AnyElement>,
     desabilitada: Option<SharedString>,
     embaixo: bool,
+    /// Outras palavras pelas quais a busca das Configurações acha a linha ("fonte" para a Letra).
+    chaves: SharedString,
+    /// Os campos do `Config` que a linha muda: com eles, as Configurações sabem se ela está no
+    /// padrão.
+    campos: &'static [&'static str],
+    /// O ↺ ao lado do controle: o valor não é o de fábrica, e o clique volta a ele.
+    voltar: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// A linha inteira leva a outro lugar (a seta à direita é só o sinal).
+    abrir: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     /// O peso e a cor do título: o comum, o de cabeça de um grupo de cores (600) ou o de uma linha
     /// que pertence à de cima (tênue), como nas Cores da Aparência do protótipo.
     realce: RealceDoTitulo,
@@ -689,6 +713,10 @@ impl LinhaDeOpcao {
             campo: None,
             desabilitada: None,
             embaixo: false,
+            chaves: SharedString::default(),
+            campos: &[],
+            voltar: None,
+            abrir: None,
             realce: RealceDoTitulo::Comum,
         }
     }
@@ -754,6 +782,48 @@ impl LinhaDeOpcao {
     }
 
 
+    /// Outras palavras pelas quais a busca das Configurações acha a linha.
+    pub fn chaves(mut self, palavras: impl Into<SharedString>) -> Self {
+        self.chaves = palavras.into();
+        self
+    }
+
+    /// Os campos do `Config` que a linha muda.
+    pub fn campos(mut self, campos: &'static [&'static str]) -> Self {
+        self.campos = campos;
+        self
+    }
+
+    /// Mostra o ↺, que volta o valor ao de fábrica.
+    pub fn voltar(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.voltar = Some(Rc::new(f));
+        self
+    }
+
+    /// O clique em qualquer ponto da linha. Um botão dentro dela segue com o dele.
+    pub fn abrir(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.abrir = Some(Rc::new(f));
+        self
+    }
+
+    pub fn id(&self) -> ElementId {
+        self.id.clone()
+    }
+
+    pub fn campos_que_muda(&self) -> &'static [&'static str] {
+        self.campos
+    }
+
+    /// O interruptor não precisa do ↺: um clique nele já é a volta.
+    pub fn de_interruptor(&self) -> bool {
+        matches!(self.controle, Controle::Interruptor { .. })
+    }
+
+    /// O que a busca lê: o nome, as outras palavras e a explicação da dica.
+    pub fn textos_da_busca(&self) -> [&str; 3] {
+        [&self.titulo, &self.chaves, self.info.as_deref().unwrap_or_default()]
+    }
+
     /// Uma linha em âmbar embaixo da descrição (custo, carga); some com a linha desabilitada.
     pub fn aviso(mut self, a: impl Into<SharedString>) -> Self {
         self.aviso = Some(a.into());
@@ -767,9 +837,23 @@ impl LinhaDeOpcao {
     }
 }
 
+/// Quanto o nome de uma linha pede antes de o controle descer: com menos que isso ele seria cortado.
+/// Pela conta das letras (a 12,5, cada uma tem uns 6,6), com um teto para o nome comprido.
+fn largura_do_nome(nome: &str) -> f32 {
+    (nome.chars().count() as f32 * 6.6).clamp(120., 240.)
+}
+
 impl RenderOnce for LinhaDeOpcao {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let desabilitada = self.desabilitada.is_some();
+        let nome = self.titulo.clone();
+        let voltar = self.voltar.map(|f| {
+            super::botao_icone(SharedString::from(format!("{}-voltar", self.id)), Lucide::RotateCcw, tr!("Voltar ao padrão"), super::TamanhoBotao::Linha, window, cx)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    f(window, cx)
+                })
+        });
         let descricao = self.desabilitada.map(IntoElement::into_any_element).or(self.descricao);
         let aviso = self.aviso.filter(|_| !desabilitada);
         // Protótipo Linear (25/11/2026): o título em 12,5, a explicação longa na dica do título (sem
@@ -855,7 +939,7 @@ impl RenderOnce for LinhaDeOpcao {
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .min_w(r(120.))
+                            .min_w(r(largura_do_nome(&nome)))
                             .child(titulo)
                             .when_some(descricao, |d, t| {
                                 d.child(
@@ -868,13 +952,61 @@ impl RenderOnce for LinhaDeOpcao {
                             })
                             .when_some(aviso, |d, t| d.child(div().text_size(r(11.5)).text_color(Cores::ambar()).child(t))),
                     )
-                    .children(direita.map(|e| apagar(div().flex_none().max_w_full().ml_auto().child(e)))),
+                    .children(match (voltar, direita) {
+                        (None, direita) => direita.map(|e| apagar(div().flex_none().max_w_full().ml_auto().child(e))),
+                        // O ↺ fica fora do controle, encostado nele: o controle não muda de lugar.
+                        (Some(voltar), direita) => Some(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .max_w_full()
+                                .ml_auto()
+                                .items_center()
+                                .gap(esp::E4)
+                                .child(voltar)
+                                .children(direita.map(|e| div().min_w_0().child(e))),
+                        ),
+                    }),
             )
             .children(self.campo.map(|e| apagar(div().child(e))))
             .children(controle_embaixo.map(apagar))
             .when_some(alternar.filter(|_| !desabilitada), |d, (ligado, f)| {
                 d.cursor_pointer().on_click(move |_, window, cx| f(!ligado, window, cx))
             })
+            .when_some(self.abrir.filter(|_| !desabilitada), |d, f| {
+                d.cursor_pointer().hover(|s| s.bg(Cores::hover())).on_click(move |_, window, cx| f(window, cx))
+            })
+    }
+}
+
+/// Uma linha de um grupo: a de opção, que a busca e o "voltar ao padrão" das Configurações sabem
+/// ler, ou outra coisa (a conta com a bolinha, o QR code).
+pub enum LinhaDoGrupo {
+    Opcao(Box<LinhaDeOpcao>),
+    Outra(AnyElement),
+}
+
+impl From<LinhaDeOpcao> for LinhaDoGrupo {
+    fn from(linha: LinhaDeOpcao) -> Self {
+        LinhaDoGrupo::Opcao(Box::new(linha))
+    }
+}
+
+impl From<AnyElement> for LinhaDoGrupo {
+    fn from(elemento: AnyElement) -> Self {
+        LinhaDoGrupo::Outra(elemento)
+    }
+}
+
+impl From<Div> for LinhaDoGrupo {
+    fn from(elemento: Div) -> Self {
+        LinhaDoGrupo::Outra(elemento.into_any_element())
+    }
+}
+
+impl From<Stateful<Div>> for LinhaDoGrupo {
+    fn from(elemento: Stateful<Div>) -> Self {
+        LinhaDoGrupo::Outra(elemento.into_any_element())
     }
 }
 
@@ -882,16 +1014,61 @@ impl RenderOnce for LinhaDeOpcao {
 #[derive(IntoElement)]
 pub struct GrupoDeOpcoes {
     titulo: Option<SharedString>,
-    linhas: Vec<AnyElement>,
+    linhas: Vec<LinhaDoGrupo>,
+    /// O clique no título (o resultado da busca leva à parte de onde ele veio).
+    ao_clicar_no_titulo: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl GrupoDeOpcoes {
     pub fn new(titulo: Option<SharedString>) -> Self {
-        GrupoDeOpcoes { titulo, linhas: Vec::new() }
+        GrupoDeOpcoes { titulo, linhas: Vec::new(), ao_clicar_no_titulo: None }
     }
 
-    pub fn linha(mut self, l: impl IntoElement) -> Self {
-        self.linhas.push(l.into_any_element());
+    pub fn linha(mut self, l: impl Into<LinhaDoGrupo>) -> Self {
+        self.linhas.push(l.into());
+        self
+    }
+
+    pub fn titulo(&self) -> Option<&SharedString> {
+        self.titulo.as_ref()
+    }
+
+    pub fn sem_titulo(mut self) -> Self {
+        self.titulo = None;
+        self
+    }
+
+    /// Troca o título e o faz levar a algum lugar.
+    pub fn com_titulo(mut self, titulo: impl Into<SharedString>, ao_clicar: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.titulo = Some(titulo.into());
+        self.ao_clicar_no_titulo = Some(Rc::new(ao_clicar));
+        self
+    }
+
+    /// As linhas de opção, na ordem.
+    pub fn opcoes(&self) -> impl Iterator<Item = &LinhaDeOpcao> {
+        self.linhas.iter().filter_map(|l| match l {
+            LinhaDoGrupo::Opcao(linha) => Some(&**linha),
+            LinhaDoGrupo::Outra(_) => None,
+        })
+    }
+
+    /// Só as linhas de opção que `serve` aceita; `None` se não sobra nenhuma.
+    pub fn so_as(mut self, serve: impl Fn(&LinhaDeOpcao) -> bool) -> Option<Self> {
+        self.linhas.retain(|l| matches!(l, LinhaDoGrupo::Opcao(l) if serve(l)));
+        (!self.linhas.is_empty()).then_some(self)
+    }
+
+    /// Passa cada linha de opção por `f`.
+    pub fn cada_opcao(mut self, f: impl Fn(LinhaDeOpcao) -> LinhaDeOpcao) -> Self {
+        self.linhas = self
+            .linhas
+            .into_iter()
+            .map(|l| match l {
+                LinhaDoGrupo::Opcao(l) => f(*l).into(),
+                outra => outra,
+            })
+            .collect();
         self
     }
 }
@@ -901,7 +1078,10 @@ impl RenderOnce for GrupoDeOpcoes {
         let n = self.linhas.len();
         let mut filhos: Vec<AnyElement> = Vec::with_capacity(n * 2);
         for (i, linha) in self.linhas.into_iter().enumerate() {
-            filhos.push(linha);
+            filhos.push(match linha {
+                LinhaDoGrupo::Opcao(linha) => linha.into_any_element(),
+                LinhaDoGrupo::Outra(elemento) => elemento,
+            });
             // Entre as linhas, um fio quase sumido.
             if i + 1 < n {
                 filhos.push(div().h(px(1.)).bg(Cores::forte().opacity(0.04)).into_any_element());
@@ -915,16 +1095,27 @@ impl RenderOnce for GrupoDeOpcoes {
             .flex_col()
             .gap(linear::CONTEXTO_VAO)
             .when_some(self.titulo, |d, t| {
-                d.child(
-                    div()
-                        .px(dentro_da_borda(12.))
-                        .pt(esp::E2)
-                        .text_size(r(11.))
-                        .line_height(r(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Cores::tenue())
-                        .child(t),
-                )
+                let rotulo = div()
+                    .px(dentro_da_borda(12.))
+                    .pt(esp::E2)
+                    .text_size(r(11.))
+                    .line_height(r(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(Cores::tenue());
+                d.child(match self.ao_clicar_no_titulo {
+                    None => rotulo.child(t).into_any_element(),
+                    Some(f) => div()
+                        .flex()
+                        .child(
+                            rotulo
+                                .id(SharedString::from(format!("titulo-{t}")))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(Cores::texto()))
+                                .on_click(move |_, window, cx| f(window, cx))
+                                .child(t),
+                        )
+                        .into_any_element(),
+                })
             })
             .child(div().flex().flex_col().rounded(raio::CARTAO).bg(Cores::caixa_preta()).overflow_hidden().children(filhos))
     }

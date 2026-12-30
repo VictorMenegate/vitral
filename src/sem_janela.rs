@@ -1,6 +1,7 @@
-//! O Vitral com a janela fechada. Com o celular ligado (`crate::celular`), fechar a janela não encerra
-//! o app: as conversas seguem e o celular continua achando este computador. Abrir o Vitral de novo
-//! (pelo menu, pelo clique num aviso) traz a janela como estava.
+//! O Vitral com a janela fechada. Com o celular ligado (`crate::celular`), ou com "Seguir com a
+//! janela fechada" (Configurações › Geral), fechar a janela não encerra o app: as conversas seguem e
+//! o celular continua achando este computador. Abrir o Vitral de novo (pelo menu, pelo clique num
+//! aviso) traz a janela como estava.
 //!
 //! O que encerra: o botão do aviso que sai ao fechar, `vitral --encerrar`, ou a opção desligada em
 //! Configurações › Celular (aí fechar volta a encerrar).
@@ -25,10 +26,17 @@ struct Principal {
 
 impl Global for Principal {}
 
-/// Com a janela fechada, o Vitral continua? Só com o celular ligado, e nunca aberto só para leitura
-/// (outro Vitral, ou uma migração pela metade, é que tem os dados).
+/// Com a janela fechada, o Vitral continua? Com o celular ligado, ou por escolha (Configurações ›
+/// Geral › "Seguir com a janela fechada"), e nunca aberto só para leitura (outro Vitral, ou uma
+/// migração pela metade, é que tem os dados).
 pub fn segue(motor: &Motor) -> bool {
-    motor.config.celular && motor.config.celular_sem_janela && motor.somente_leitura().is_none()
+    let c = &motor.config;
+    (c.segundo_plano || pelo_celular(c)) && motor.somente_leitura().is_none()
+}
+
+/// O celular é que segura o Vitral aberto. Só ele pede o Vitral já ao ligar o computador.
+fn pelo_celular(config: &crate::modelo::Config) -> bool {
+    config.celular && config.celular_sem_janela
 }
 
 /// Liga o que vale com e sem janela. Chamar uma vez, antes da primeira.
@@ -60,7 +68,7 @@ fn aberta(cx: &App) -> Option<AnyWindowHandle> {
 /// o que se pediu com a janela fechada (o clique num aviso).
 fn acertar(motor: &Entity<Motor>, celular: &Entity<Celular>, cx: &mut App) {
     let m = motor.read(cx);
-    let (segue, ao_ligar, config) = (segue(m), m.config.celular_ao_ligar, m.dados.config.clone());
+    let (segue, ao_ligar, config) = (segue(m), m.config.celular_ao_ligar && pelo_celular(&m.config), m.dados.config.clone());
     let (clicou, sem_janela) = (m.pedido_sem_janela, aberta(cx).is_none());
     let abrir = clicou.is_some() || m.pedido_de_abrir.is_some() && sem_janela;
     cx.set_quit_mode(if segue { QuitMode::Explicit } else { QuitMode::Default });

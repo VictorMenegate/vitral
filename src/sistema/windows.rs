@@ -2,7 +2,7 @@
 
 use std::{
     os::windows::{ffi::OsStrExt as _, process::CommandExt as _},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
 };
 
@@ -40,16 +40,12 @@ fn soltar(comando: &mut Command, console: bool) {
     }
 }
 
-/// O `Code.exe` da instalação do usuário (a padrão), depois o de todos os usuários; sem nenhum, o
-/// `code` do PATH, que é um `.cmd` e precisa do cmd (sem janela). Com a linha, o arquivo abre
-/// nela (`--goto caminho:linha`).
+/// O editor escolhido, pelo `.exe` da instalação do usuário (a padrão) ou da de todos; sem nenhum,
+/// o `code` do PATH, que é um `.cmd` e precisa do cmd (sem janela). Com a linha, o arquivo abre nela.
 pub fn abrir_no_editor(pasta: &Path, linha: Option<u32>) {
-    let instalado = [("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"), ("ProgramFiles", r"Microsoft VS Code\Code.exe")]
-        .into_iter()
-        .filter_map(|(variavel, dentro)| Some(PathBuf::from(std::env::var_os(variavel)?).join(dentro)))
-        .find(|code| code.is_file());
-    match instalado {
-        Some(code) => soltar(novo_comando(code).args(super::argumentos_do_editor(pasta, linha)), false),
+    let editor = super::programas::editor();
+    match editor.achar() {
+        Some(programa) => soltar(novo_comando(programa).args(editor.argumentos(pasta, linha)), false),
         None => soltar(novo_comando("cmd.exe").arg("/c").arg("code").args(super::argumentos_do_editor(pasta, linha)), false),
     }
 }

@@ -105,6 +105,85 @@ impl Estado {
     }
 }
 
+// ---------- o que a superfície mostra, sem a tela ----------
+
+/// Anda pelos componentes na ordem em que a tela os desenha, com o lugar de cada um: as abas, uma
+/// depois da outra; o modelo de uma lista, uma vez por item.
+pub fn andar(estado: &Estado, ver: &mut dyn FnMut(&Value, Escopo)) {
+    let mut acima = Vec::new();
+    passo(estado, "root", None, None, &mut acima, ver);
+}
+
+fn passo(estado: &Estado, id: &str, base: Option<&str>, indice: Option<usize>, acima: &mut Vec<String>, ver: &mut dyn FnMut(&Value, Escopo)) {
+    if acima.len() > MAX_PROFUNDIDADE || acima.iter().any(|a| a == id) {
+        return;
+    }
+    let Some(componente) = estado.componentes.get(id) else { return };
+    ver(componente, Escopo { dados: &estado.dados, base, indice });
+    acima.push(id.to_string());
+    if let Some(filho) = componente["child"].as_str() {
+        passo(estado, filho, base, indice, acima, ver);
+    }
+    for aba in componente["tabs"].as_array().into_iter().flatten() {
+        if let Some(filho) = aba["child"].as_str() {
+            passo(estado, filho, base, indice, acima, ver);
+        }
+    }
+    match &componente["children"] {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).for_each(|filho| passo(estado, filho, base, indice, acima, ver)),
+        Value::Object(modelo) => {
+            if let (Some(caminho), Some(filho)) = (modelo.get("path").and_then(Value::as_str), modelo.get("componentId").and_then(Value::as_str)) {
+                let lista = absoluto(caminho, base);
+                let quantos = ler(&estado.dados, &lista).as_array().map_or(0, Vec::len).min(MAX_COMPONENTES);
+                for i in 0..quantos {
+                    let item = format!("{}/{i}", lista.trim_end_matches('/'));
+                    passo(estado, filho, Some(&item), Some(i), acima, ver);
+                }
+            }
+        }
+        _ => {}
+    }
+    acima.pop();
+}
+
+/// As fotos que a superfície mostra: o endereço e a descrição de cada `Image`, sem repetir.
+pub fn fotos(estado: &Estado) -> Vec<(String, String)> {
+    let mut achadas: Vec<(String, String)> = Vec::new();
+    andar(estado, &mut |componente, escopo| {
+        if componente["component"] == "Image" {
+            let endereco = texto(&valor(&componente["url"], escopo));
+            if !endereco.trim().is_empty() && !achadas.iter().any(|(e, _)| *e == endereco) {
+                achadas.push((endereco, texto(&valor(&componente["description"], escopo))));
+            }
+        }
+    });
+    achadas
+}
+
+/// O que dá para ler da superfície onde ela não se desenha (o celular): os textos, um por
+/// parágrafo, e se há nela algo para usar (um botão, um campo).
+pub fn em_texto(estado: &Estado) -> (String, bool) {
+    let mut partes: Vec<String> = Vec::new();
+    let mut usa = false;
+    let mut rotulos: HashSet<String> = HashSet::new();
+    andar(estado, &mut |componente, escopo| match componente["component"].as_str().unwrap_or_default() {
+        // O texto de dentro do botão é o rótulo dele, não uma frase da superfície.
+        "Button" => {
+            usa = true;
+            rotulos.extend(componente["child"].as_str().map(str::to_string));
+        }
+        "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput" => usa = true,
+        "Text" if !componente["id"].as_str().is_some_and(|id| rotulos.contains(id)) => {
+            let escrito = texto(&valor(&componente["text"], escopo));
+            if !escrito.trim().is_empty() {
+                partes.push(escrito.trim().to_string());
+            }
+        }
+        _ => {}
+    });
+    (partes.join("\n\n"), usa)
+}
+
 // ---------- conferir ----------
 
 /// Confere as mensagens antes de aceitá-las: o envelope, a superfície (criada uma vez, atualizada
@@ -706,10 +785,11 @@ pub fn acao_para_a_ia(evento: &Value, superficie: &str, componente: &str, estado
 pub const INSTRUCOES: &str = "Mostra uma interface na conversa, desenhada pelo Vitral, no protocolo A2UI 1.0 (catálogo básico). \
 Use quando uma interface vale mais que texto: um formulário para o usuário preencher, opções para escolher, um cartão com os \
 dados de um produto ou pedido, uma lista ou tabela organizada. Não use para o que um texto curto resolve: cada interface gasta \
-tokens. `mensagens` é a lista de mensagens A2UI, cada uma com \"version\": \"1.0\" e um destes tipos: createSurface \
+tokens. Para só mostrar uma imagem, também não: escreva `![legenda](/caminho/da/imagem.png)` numa linha da resposta. `mensagens` é a lista de mensagens A2UI, cada uma com \"version\": \"1.0\" e um destes tipos: createSurface \
 {surfaceId, components?, dataModel?, sendDataModel?}, updateComponents {surfaceId, components}, updateDataModel {surfaceId, \
 path?, value} (null apaga) e deleteSurface {surfaceId}. Os componentes são uma lista plana; cada um tem id e component, e um \
-deles tem o id \"root\". Componentes: Text {text, variant: body|caption}; Image {url, description?, fit?, variant?: \
+deles tem o id \"root\". Componentes: Text {text, variant: body|caption}; Image {url (o caminho de uma imagem deste \
+computador, como /pasta/foto.png, ou um endereço https), description?, fit?: contain|cover, variant?: \
 icon|avatar|smallFeature|mediumFeature|largeFeature|header}; Icon {name: accountCircle, add, check, close, delete, edit, \
 event, favorite, home, info, mail, person, phone, search, send, settings, shoppingCart, star, ...}; Row e Column {children, \
 justify?: start|center|end|spaceBetween|spaceAround|spaceEvenly|stretch, align?: start|center|end|stretch}; List {children, \
@@ -769,6 +849,31 @@ mod testes {
         assert_eq!(estado.componentes["root"]["text"], json!("oi"));
         let apagada = Estado::de(&[mensagens[0].clone(), json!({ "version": "1.0", "deleteSurface": { "surfaceId": "s" } })]);
         assert!(apagada.apagada);
+    }
+
+    #[test]
+    fn a_superficie_conta_as_fotos_e_os_textos_na_ordem_da_tela() {
+        let estado = Estado::de(&[json!({ "version": "1.0", "createSurface": { "surfaceId": "s", "dataModel": { "itens": [{ "foto": "/b.png", "nome": "B" }, { "foto": "/c.png", "nome": "C" }, { "foto": "/b.png", "nome": "" }] }, "components": [
+            { "id": "root", "component": "Card", "child": "col" },
+            { "id": "col", "component": "Column", "children": ["t", "a", "lista", "ok", "abas"] },
+            { "id": "t", "component": "Text", "text": "Escolha" },
+            { "id": "a", "component": "Image", "url": "/a.png", "description": "A primeira" },
+            { "id": "lista", "component": "List", "children": { "path": "/itens", "componentId": "item" } },
+            { "id": "item", "component": "Row", "children": ["foto", "nome"] },
+            { "id": "foto", "component": "Image", "url": { "@path": "foto" }, "description": { "@path": "nome" } },
+            { "id": "nome", "component": "Text", "text": { "@path": "nome" } },
+            { "id": "ok", "component": "Button", "child": "rotulo", "action": { "event": { "name": "ok" } } },
+            { "id": "rotulo", "component": "Text", "text": "Usar" },
+            { "id": "abas", "component": "Tabs", "tabs": [{ "title": "1", "child": "d" }, { "title": "2", "child": "volta" }] },
+            { "id": "d", "component": "Image", "url": "https://loja.com/d.png" },
+            { "id": "volta", "component": "Column", "children": ["root"] }
+        ] } })]);
+        let fotos = fotos(&estado);
+        let so = |e: &str, d: &str| (e.to_string(), d.to_string());
+        assert_eq!(fotos, [so("/a.png", "A primeira"), so("/b.png", "B"), so("/c.png", "C"), so("https://loja.com/d.png", "")]);
+        assert_eq!(em_texto(&estado), ("Escolha\n\nB\n\nC".to_string(), true));
+        let so_foto = Estado::de(&[json!({ "createSurface": { "surfaceId": "s", "components": [{ "id": "root", "component": "Image", "url": "/a.png" }] } })]);
+        assert_eq!(em_texto(&so_foto), (String::new(), false));
     }
 
     #[test]

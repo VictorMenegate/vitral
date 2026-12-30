@@ -178,6 +178,12 @@ impl SvgRenderer {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
             },
+            // Vitral: o desenho não abre outros arquivos do disco (`<image href="/caminho">`): ele
+            // pode ter vindo da internet ou de uma IA. As imagens escritas nele (`data:`) valem.
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
             ..Default::default()
         };
         Self {
@@ -270,7 +276,8 @@ impl SvgRenderer {
 fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
     // Cap the size of the rendered pixmap to avoid texture allocation panics
     // Related issue: #56466
-    const MAX_SIZE: f32 = 8192.0;
+    // Vitral: 4096 (era 8192, que são 256 MB por desenho).
+    const MAX_SIZE: f32 = 4096.0;
 
     let svg_size = tree.size();
     let (mut width, mut height) = match size {

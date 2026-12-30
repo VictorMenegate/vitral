@@ -19,6 +19,8 @@ mod dados;
 mod diagnostico;
 mod git;
 mod bots;
+mod escolhas;
+mod fotos;
 mod ideias;
 mod a2ui;
 mod marcas_na_pagina;
@@ -185,6 +187,9 @@ fn main() {
             // A língua da interface, antes da primeira janela: o que ela monta já na abertura (os
             // campos da tela que a abertura pede, com o texto de dica deles) sai na língua certa.
             i18n::definir(i18n::da_configuracao(&motor.read(cx).config.lingua));
+            escolhas::aplicar(&motor.read(cx).config);
+            let config = motor.read(cx).config.clone();
+            ui::atalhos::aplicar(&config, cx);
             // As cores escolhidas na Aparência, antes da primeira janela.
             if tema::definir_paleta(&motor.read(cx).config.paleta) {
                 tema::reaplicar_cores(cx);

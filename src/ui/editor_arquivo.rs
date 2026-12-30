@@ -419,6 +419,8 @@ pub(super) struct Editor {
     pub(super) sessao: Sessao,
     pub(super) estado: Entity<EditorState>,
     agenda: Agenda,
+    /// As linhas quebram na borda ("Quebrar linhas ao editar").
+    quebra_linha: bool,
     /// Há tecla desde a última gravação (o ponto ao lado de "editando").
     pub(super) por_salvar: bool,
     /// A última gravação não deu certo (disco cheio, sem permissão): o texto continua aqui.
@@ -484,6 +486,7 @@ impl Janela {
         // Na leitura sem a edição do agente, as fileiras são as linhas: a rolagem passa igual.
         let rolagem = self.arquivo_edicao.is_none().then(|| self.rolagem_do_codigo()).flatten();
         let linguagem = super::painel_arquivo::linguagem(&completo);
+        let quebra_linha = self.motor.as_ref().is_some_and(|m| m.read(cx).config.editor_quebra_linha);
         let estado = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(linguagem)
@@ -492,7 +495,7 @@ impl Janela {
                 .folding(false)
                 // O Ctrl+F continua o do painel (a barra de busca do arquivo).
                 .searchable(false)
-                .soft_wrap(false)
+                .soft_wrap(quebra_linha)
                 .tab_size(TabSize { tab_size, hard_tabs })
                 .default_value(texto)
         });
@@ -534,6 +537,7 @@ impl Janela {
             sessao,
             estado,
             agenda: Agenda::default(),
+            quebra_linha,
             por_salvar: false,
             erro: None,
             esperando: false,
@@ -547,12 +551,14 @@ impl Janela {
     }
 
     /// Uma tecla no editor: marca a gravação para daqui a 800 ms (cada tecla empurra o prazo). Com
-    /// um conflito aberto nada é gravado até você escolher.
+    /// um conflito aberto nada é gravado até você escolher; com "Salvar sozinho" desligado, só no
+    /// Ctrl+S e ao sair do editor.
     fn editor_mudou(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sozinho = self.motor.as_ref().is_none_or(|m| m.read(cx).config.salvar_sozinho);
         let Some(editor) = self.editor_arquivo.as_mut() else { return };
         editor.por_salvar = true;
         cx.notify();
-        if editor.sessao.conflito().is_some() {
+        if editor.sessao.conflito().is_some() || !sozinho {
             return;
         }
         editor.agenda.editou(Instant::now());
@@ -613,7 +619,13 @@ impl Janela {
     /// texto já gravado é relido (o cursor e a rolagem ficam); com texto por gravar, vira o
     /// conflito da faixa.
     fn conferir_disco_do_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let quebra = self.motor.as_ref().is_some_and(|m| m.read(cx).config.editor_quebra_linha);
         let Some(editor) = self.editor_arquivo.as_mut() else { return };
+        // A escolha trocada nas Configurações com o arquivo aberto.
+        if editor.quebra_linha != quebra {
+            editor.quebra_linha = quebra;
+            editor.estado.update(cx, |e, cx| e.set_soft_wrap(quebra, window, cx));
+        }
         let texto = editor.estado.read(cx).value();
         let antes = editor.sessao.conflito();
         match editor.sessao.conferir(&texto) {

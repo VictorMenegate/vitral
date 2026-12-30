@@ -1,14 +1,18 @@
-//! Configurações da pasta de trabalho (valem para as conversas que não escolheram outra coisa),
-//! em grupos de linhas como as preferências do GNOME: o texto à esquerda e o controle à direita
-//! (embaixo do texto no diálogo estreito). Grava na hora. As Animações, o zoom e as Atualizações
-//! valem para o app todo (ficam em `interface.json` e em `atualizacoes.json`). A organização é a
-//! das partes (`Parte`, a coluna da esquerda); as instruções, os perfis, a letra da conversa, o
-//! teste da notificação, a versão do Codex e o diagnóstico entraram dentro delas.
+//! As Configurações: valem para as conversas que não escolheram outra coisa e gravam na hora. A
+//! coluna da esquerda tem as partes e a busca; o lado direito, os grupos de linhas da parte à vista
+//! (o texto à esquerda e o controle à direita; no diálogo estreito, os largos descem). As Animações,
+//! o zoom e as Atualizações valem para o app todo (ficam em `interface.json` e em
+//! `atualizacoes.json`).
+//!
+//! O que cada parte mostra está em `partes`, a busca em `busca`, os atalhos em `teclas`, o que volta
+//! ao padrão e o que se leva a outro computador em `padrao`. Aqui ficam a janela, as Cores, a Revisão
+//! e as contas e versões das IAs.
 
 use std::rc::Rc;
 
 use gpui_kit::component::{
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
+    input::{InputEvent, InputState, Paste},
     slider::{Slider, SliderEvent, SliderState},
     Disableable as _, Icon, Size, Sizable as _, WindowExt as _, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
@@ -16,16 +20,17 @@ use gpui_kit::component::{
     tooltip::{ManagedTooltipExt as _, Tooltip},
     v_flex,
 };
+use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{
-    composer::{DESCRICOES_DE_MODELO, MODELOS, MODOS},
+    atalhos::{self, ParaACaixa},
+    busca_conversa::BuscarNaConversa,
     componentes::{
-        Chip, Contador, ControleSegmentado, GatilhoChip, GrupoDeOpcoes, LinhaDeOpcao, Marca, Simbolo, TamanhoBotao,
-        TamanhoChip, botao_fantasma, botao_icone, icone_do_modo, item_descrito,
+        Chip, Contador, GatilhoChip, GrupoDeOpcoes, LinhaDeOpcao, Marca, Simbolo, TamanhoBotao, TamanhoChip, botao_fantasma, botao_icone,
+        campo_de_busca_pequeno, item_descrito,
     },
-    atualizacao::{Vista, grupo as grupo_de_atualizacoes},
     dialogos::estreito,
     movimento::{self, Animacoes},
     zoom,
@@ -41,12 +46,17 @@ use crate::{
 };
 
 mod agentes_fora;
+mod busca;
 mod celular;
 mod instrucoes;
+mod padrao;
+mod partes;
+mod teclas;
+
+use partes::{Bloco, Parte, Tela, linha, opcoes_de_modelo};
+
 /// "100%": o rótulo de um tamanho em relação ao resto.
 const SUFIXO_DE_PORCENTO: &str = "%";
-
-const PRAZOS_ARQUIVAR: [(u32, &str); 4] = [(0, "Nunca"), (3, "3 dias"), (7, "7 dias"), (30, "30 dias")];
 
 /// O que a linha do grupo Claude Code diz, e se o Atualizar dá para clicar.
 #[derive(Debug, PartialEq, Eq)]
@@ -162,116 +172,9 @@ pub(super) fn linha_do_claude(
     LinhaDoClaude { texto, andando, resposta: linhas, falhou: resposta.is_some_and(|r| !r.ok), espera }
 }
 
-/// As partes das Configurações, na coluna da esquerda (dono, 23/11/2026: "faz ser uma coluna na
-/// esquerda com as configurações separadas em cada parte").
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Parte {
-    Chats,
-    Agentes,
-    /// Os bots do time: a lista e os campos de cada um (`super::bots`, no modo de configurar).
-    Bots,
-    Revisao,
-    Notificacoes,
-    /// As conversas daqui no app do Android (`celular`).
-    Celular,
-    Memoria,
-    Aparencia,
-    Atalhos,
-    ClaudeCode,
-    Codex,
-    Gemini,
-    Atualizacoes,
-    /// Um agente ACP novo (`agente_acp`), aberto pela lista das IAs.
-    OutraIa(Agente),
-}
-
-impl Parte {
-    /// As partes da coluna (protótipo Linear, 25/11/2026; os Perfis saíram). O Claude Code, o Codex
-    /// e o Gemini saíram da coluna para dentro de Agentes, que junta todas as IAs, com a versão, o
-    /// Instalar e o Atualizar de cada uma (dono, 26/11/2026: "melhora nas configurações pra ter uma
-    /// aba que junte todas"); a parte de cada uma abre por lá.
-    const TODAS: [Parte; 10] = [
-        Parte::Chats,
-        Parte::Agentes,
-        Parte::Bots,
-        Parte::Revisao,
-        Parte::Notificacoes,
-        Parte::Celular,
-        Parte::Memoria,
-        Parte::Aparencia,
-        Parte::Atalhos,
-        Parte::Atualizacoes,
-    ];
-
-    /// A parte da coluna que fica acesa: a de cada IA mora dentro de Agentes.
-    fn na_coluna(self) -> Parte {
-        match self {
-            Parte::ClaudeCode | Parte::Codex | Parte::Gemini | Parte::OutraIa(_) => Parte::Agentes,
-            outra => outra,
-        }
-    }
-
-    /// A parte de uma IA, aberta pela lista de Agentes.
-    fn da_ia(agente: Agente) -> Parte {
-        match agente {
-            Agente::Claude => Parte::ClaudeCode,
-            Agente::Codex => Parte::Codex,
-            Agente::Gemini => Parte::Gemini,
-            outro => Parte::OutraIa(outro),
-        }
-    }
-
-    fn nome(self) -> &'static str {
-        match self {
-            Parte::Chats => "Conversas",
-            Parte::Agentes => "Agentes",
-            Parte::Bots => "Bots",
-            Parte::Revisao => "Revisão",
-            Parte::Notificacoes => "Notificações",
-            Parte::Celular => "Celular",
-            Parte::Memoria => "Memória",
-            Parte::Aparencia => "Aparência",
-            Parte::Atalhos => "Atalhos",
-            Parte::ClaudeCode => "Claude Code",
-            Parte::Codex => "Codex",
-            Parte::Gemini => "Gemini",
-            Parte::Atualizacoes => "Atualizações",
-            Parte::OutraIa(a) => a.programa(),
-        }
-    }
-
-    fn icone(self) -> Lucide {
-        match self {
-            Parte::Chats => Lucide::MessagesSquare,
-            Parte::Agentes => Lucide::UsersRound,
-            Parte::Bots => Lucide::Bot,
-            Parte::Revisao => Lucide::Eye,
-            Parte::Notificacoes => Lucide::Bell,
-            Parte::Celular => Lucide::Smartphone,
-            Parte::Memoria => Lucide::Brain,
-            Parte::Aparencia => Lucide::Sun,
-            Parte::Atalhos => Lucide::Keyboard,
-            // O Claude Code, o Codex e o Gemini levam a marca deles na coluna (`simbolo`).
-            Parte::ClaudeCode | Parte::Codex | Parte::Gemini | Parte::OutraIa(_) => Lucide::Bot,
-            Parte::Atualizacoes => Lucide::RefreshCw,
-        }
-    }
-
-    /// O que vai à esquerda do nome na coluna: a marca do agente, o ícone do resto.
-    fn simbolo(self) -> Simbolo {
-        match self {
-            Parte::ClaudeCode => Simbolo::Marca(Marca::Claude),
-            Parte::Codex => Simbolo::Marca(Marca::Codex),
-            Parte::Gemini => Simbolo::Marca(Marca::Gemini),
-            Parte::OutraIa(a) => Simbolo::Marca(Marca::do_agente(a)),
-            outra => Simbolo::icone(outra.icone()),
-        }
-    }
-}
-
 /// A altura do corpo das Configurações, a 100%: a coluna das partes fica parada e só o lado
 /// direito rola, sem o diálogo mudar de tamanho a cada parte.
-const ALTURA_DAS_CONFIGURACOES: f32 = 560.;
+const ALTURA_DAS_CONFIGURACOES: f32 = 620.;
 /// O que o diálogo gasta fora do corpo (o cabeçalho, o respiro de baixo e a margem até a borda da
 /// janela), a 100%: o corpo nunca passa da janela menos isto.
 const FOLGA_DO_DIALOGO: f32 = 80.;
@@ -286,7 +189,32 @@ fn altura_do_corpo(janela: f32, cheia: f32, folga: f32, minimo: f32) -> f32 {
     cheia.min(janela - folga).max(minimo)
 }
 /// A largura do diálogo, a 100%: mais largo que o G, com a coluna das partes e as opções lado a lado.
-pub(super) const LARGURA_DAS_CONFIGURACOES: f32 = 760.;
+pub(super) const LARGURA_DAS_CONFIGURACOES: f32 = 860.;
+/// Uma linha da coluna das partes e o vão entre duas turmas, a 100%.
+const ALTURA_DA_PARTE: f32 = 26.;
+const VAO_DAS_TURMAS: f32 = 8.;
+/// Por quanto tempo o Restaurar oferece o Desfazer.
+const TEMPO_DE_DESFAZER: std::time::Duration = std::time::Duration::from_secs(10);
+
+thread_local! {
+    /// A última parte à vista: as Configurações reabrem nela, até o Vitral fechar.
+    static ULTIMA_PARTE: std::cell::Cell<Parte> = const { std::cell::Cell::new(Parte::Geral) };
+}
+
+/// Os dados do navegador do Vitral (os logins, os cookies): guardados, ou o Apagar em andamento.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DadosDoNavegador {
+    Guardados,
+    Apagando,
+    Apagados,
+}
+
+/// O que o Restaurar (ou o Importar) trocou há pouco, para o Desfazer.
+struct Volta {
+    /// A parte restaurada; `None`, todas.
+    onde: Option<Parte>,
+    antes: Config,
+}
 
 pub struct Configuracoes {
     motor: Entity<Motor>,
@@ -307,12 +235,26 @@ pub struct Configuracoes {
     microfones: Vec<crate::voz::EntradaDeAudio>,
     /// O diagnóstico acabou de ser copiado.
     diagnostico_copiado: bool,
+    /// O que se busca: com texto, os achados tomam o lugar da parte.
+    busca: Entity<InputState>,
+    /// No diálogo estreito, onde a coluna só tem os ícones, a lupa troca o título pelo campo.
+    busca_aberta: bool,
+    /// O foco de quem clicou no vazio: o Ctrl+F e o Esc continuam sendo daqui.
+    foco: FocusHandle,
+    instalados: partes::Instalados,
+    /// O atalho que espera uma tecla.
+    captura: Option<teclas::Captura>,
+    volta: Option<Volta>,
+    geracao_da_volta: u32,
+    /// O que o Copiar ou o Importar das configurações deu, depois do clique.
+    aviso_da_copia: Option<Result<SharedString, SharedString>>,
+    dados_do_navegador: DadosDoNavegador,
     celular: Entity<crate::celular::Celular>,
     tela_do_celular: celular::TelaDoCelular,
     /// A parte acabou de trocar: ela entra deslizando do lado para onde se foi (o desenho seguinte
     /// leva, e zera).
     entra_de: Option<movimento::De>,
-    _observa: [Subscription; 3],
+    _observa: [Subscription; 4],
     _atualizacoes: Subscription,
     /// Aberta, o download conta o progresso (no máximo 2 vezes por segundo).
     _acompanhando: Option<Acompanhando>,
@@ -369,12 +311,33 @@ fn cor_de(cor: Hsla) -> Cor {
 static GRAVACAO_DO_TEMA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl Configuracoes {
-    pub fn new(motor: Entity<Motor>, celular: Entity<crate::celular::Celular>, janela: WeakEntity<super::Janela>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        motor: Entity<Motor>,
+        celular: Entity<crate::celular::Celular>,
+        janela: WeakEntity<super::Janela>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let busca = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Buscar")));
         let _observa = [
             cx.observe(&motor, |_, _, cx| cx.notify()),
             cx.observe(&celular, |_, _, cx| cx.notify()),
             // O código da tela só vale com ela aberta.
             cx.on_release(|este, cx| este.sair_do_celular(cx)),
+            cx.subscribe_in(&busca, window, |este, busca, evento, window, cx| match evento {
+                InputEvent::Change => {
+                    este.captura = None;
+                    cx.notify();
+                }
+                // O Enter vai à parte de nome procurado.
+                InputEvent::PressEnter { .. } => {
+                    let termos = busca::palavras(&busca.read(cx).value());
+                    if let Some(parte) = Parte::procuraveis().find(|p| busca::pelo_nome(*p, &termos)) {
+                        este.ir_para(parte, window, cx);
+                    }
+                }
+                _ => {}
+            }),
         ];
         let _atualizacoes = cx.observe_global::<Atualizacoes>(|_, cx| cx.notify());
         let _acompanhando = atualizacao::acompanhar_progresso(cx);
@@ -394,13 +357,22 @@ impl Configuracoes {
         Self {
             motor,
             janela,
-            parte: Parte::Chats,
+            parte: ULTIMA_PARTE.get(),
             bots: None,
             bot_pedido: None,
             publicadas: versoes_agentes::guardadas().unwrap_or_default(),
             teste_da_notificacao: None,
             microfones: Vec::new(),
             diagnostico_copiado: false,
+            busca,
+            busca_aberta: false,
+            foco: cx.focus_handle(),
+            instalados: partes::Instalados::ler(),
+            captura: None,
+            volta: None,
+            geracao_da_volta: 0,
+            aviso_da_copia: None,
+            dados_do_navegador: DadosDoNavegador::Guardados,
             celular,
             tela_do_celular: celular::TelaDoCelular::default(),
             entra_de: None,
@@ -427,8 +399,113 @@ impl Configuracoes {
 
     /// Na parte de posição `n` da coluna (a bancada: `VITRAL_TELA=config:3`).
     pub(super) fn na_parte(mut self, n: usize) -> Self {
-        self.parte = Parte::TODAS.get(n).copied().unwrap_or(self.parte);
+        self.parte = Parte::da_coluna().nth(n).unwrap_or(self.parte);
         self
+    }
+
+    /// Aberta, já dá para digitar o que se procura. No diálogo estreito a coluna não tem o campo.
+    pub(super) fn focar_ao_abrir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if estreito(window, LARGURA_DAS_CONFIGURACOES) {
+            window.focus(&self.foco, cx);
+        } else {
+            self.focar_a_busca(window, cx);
+        }
+    }
+
+    fn focar_a_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busca_aberta = true;
+        self.busca.update(cx, |b, cx| {
+            b.focus(window, cx);
+            b.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Já procurando `texto` (a última linha da paleta).
+    pub(super) fn buscar(&mut self, texto: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.busca.update(cx, |b, cx| b.set_value(texto, window, cx));
+        self.focar_a_busca(window, cx);
+    }
+
+    /// Digitar em qualquer ponto procura, com a regra da caixa da conversa. Num campo a letra é dele,
+    /// e num menu aberto também não sai dali.
+    fn tecla_para_a_busca(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let de_outro = window.context_stack().iter().any(|c| c.contains("Input") || c.contains("PopupMenu"));
+        let Some(acao) = atalhos::tecla_para_a_caixa(&ev.keystroke).filter(|_| !de_outro) else { return };
+        cx.stop_propagation();
+        self.focar_a_busca(window, cx);
+        match acao {
+            ParaACaixa::Letra(letra) => self.busca.update(cx, |b, cx| b.insert(letra, window, cx)),
+            ParaACaixa::Colar => window.dispatch_action(Box::new(Paste), cx),
+        }
+    }
+
+    fn limpar_a_busca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busca_aberta = false;
+        if !self.busca.read(cx).value().is_empty() {
+            self.busca.update(cx, |b, cx| b.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Troca a configuração inteira (o Restaurar, o Desfazer, o Importar) e acerta o que não a lê a
+    /// cada desenho: os seletores das cores e o programa do navegador já aberto.
+    fn por_config(&mut self, nova: Config, window: &mut Window, cx: &mut Context<Self>) {
+        let atual = &self.motor.read(cx).config;
+        let (cores, programa) = (nova.paleta != atual.paleta, nova.navegador_programa != atual.navegador_programa);
+        self.captura = None;
+        self.motor.update(cx, |m, cx| m.mudar_config(|c| *c = nova, cx));
+        if cores {
+            self.acertar_os_controles_de_cor(window, cx);
+        }
+        if programa {
+            self.reiniciar_o_navegador(cx);
+        }
+        cx.notify();
+    }
+
+    /// Volta ao padrão a parte `onde`, ou todas, e oferece o Desfazer.
+    fn restaurar(&mut self, onde: Option<Parte>, window: &mut Window, cx: &mut Context<Self>) {
+        let antes = self.motor.read(cx).config.clone();
+        let nova = match onde {
+            Some(parte) => padrao::de_fabrica(&antes, parte.campos().iter().copied()),
+            None => padrao::de_fabrica(&antes, padrao::todos_os_campos()),
+        };
+        self.por_config(nova, window, cx);
+        self.guardar_a_volta(onde, antes, cx);
+    }
+
+    /// O ↺ de uma linha: os campos dela de volta ao padrão.
+    fn restaurar_a_linha(&mut self, campos: &'static [&'static str], window: &mut Window, cx: &mut Context<Self>) {
+        let nova = padrao::de_fabrica(&self.motor.read(cx).config, campos.iter().copied());
+        self.por_config(nova, window, cx);
+    }
+
+    fn guardar_a_volta(&mut self, onde: Option<Parte>, antes: Config, cx: &mut Context<Self>) {
+        self.volta = Some(Volta { onde, antes });
+        self.geracao_da_volta += 1;
+        let geracao = self.geracao_da_volta;
+        cx.spawn(async move |vista, cx| {
+            cx.background_executor().timer(TEMPO_DE_DESFAZER).await;
+            let _ = vista.update(cx, |este, cx| {
+                if este.geracao_da_volta == geracao {
+                    este.volta = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn desfazer_a_volta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Volta { onde, antes }) = self.volta.take() else { return };
+        let atual = &self.motor.read(cx).config;
+        let nova = match onde {
+            Some(parte) => padrao::como_antes(atual, &antes, parte.campos().iter().copied()),
+            None => padrao::como_antes(atual, &antes, padrao::campos_da_copia()),
+        };
+        self.por_config(nova, window, cx);
     }
 
     /// Os seletores e as faixas das Cores, com a paleta de agora.
@@ -503,9 +580,14 @@ impl Configuracoes {
 
     /// Uma paleta inteira nova (tema pronto, Importar): grava e acerta os seletores e as faixas.
     fn trocar_paleta(&mut self, nova: Paleta, window: &mut Window, cx: &mut Context<Self>) {
-        let p = nova.clone();
         self.mudar_paleta(true, move |atual| *atual = nova, cx);
+        self.acertar_os_controles_de_cor(window, cx);
+    }
+
+    /// Os seletores e as faixas na paleta de agora (eles têm o valor deles).
+    fn acertar_os_controles_de_cor(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = &self.cores else { return };
+        let p = self.motor.read(cx).config.paleta.clone();
         for (estado, cor) in [(&c.destaque, p.destaque), (&c.fundo, p.fundo), (&c.lista_destaque, p.lista.destaque), (&c.lista_fundo, p.lista.fundo)] {
             estado.update(cx, |e, cx| e.set_value(hsla_de(cor), window, cx));
         }
@@ -560,27 +642,23 @@ impl Configuracoes {
 
     /// As Cores da Aparência, como a janela de Aparência do protótipo: o tema e as três cores dele;
     /// as cores próprias da lista; o fundo animado; as bordas finas; o Importar e o Copiar.
-    fn grupos_das_cores(&self, p: &Paleta, estreito: bool, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn grupos_das_cores(&self, t: &Tela, cx: &Context<Self>) -> Vec<Bloco> {
         let Some(c) = &self.cores else { return Vec::new() };
-        let com = |linha: LinhaDeOpcao, controle: AnyElement| {
-            if estreito { linha.campo(controle) } else { linha.controle(controle) }
-        };
-        let ancora = if estreito { Anchor::TopLeft } else { Anchor::TopRight };
+        let (p, window, ancora) = (&t.config.paleta, t.window, Anchor::TopRight);
         let vista = cx.entity();
 
         let mut temas: Vec<Opcao> = TEMAS.iter().map(|(valor, nome)| Opcao::new(*valor, *nome)).collect();
         temas.push(Opcao::new(PERSONALIZADO, tr!("Personalizado")));
         let v = vista.clone();
-        let tema = GrupoDeOpcoes::new(Some(tr!("Cores").into()))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-tema", tr!("Tema")).cabeca(),
-                menu_escolha("cfg-tema", ancora, temas, &p.nome, &p.nome, move |valor, window, cx| {
+        let tema = GrupoDeOpcoes::new(Some(tr!("Cores")))
+            .linha(
+                LinhaDeOpcao::new("cfg-tema", tr!("Tema")).cabeca().controle(menu_escolha("cfg-tema", ancora, temas, &p.nome, &p.nome, move |valor, window, cx| {
                     v.update(cx, |este, cx| este.escolher_tema(&valor, window, cx));
-                }, window, cx),
-            ))
-            .linha(com(LinhaDeOpcao::new("cfg-destaque", tr!("Destaque")).secundaria(), pilula_de_cor(&c.destaque, ancora, window)))
-            .linha(com(LinhaDeOpcao::new("cfg-fundo", tr!("Fundo")).secundaria(), pilula_de_cor(&c.fundo, ancora, window)))
-            .linha(com(LinhaDeOpcao::new("cfg-contraste", tr!("Contraste")).secundaria(), faixa_de_contraste(&c.contraste, p.contraste)));
+                }, window, cx)),
+            )
+            .linha(LinhaDeOpcao::new("cfg-destaque", tr!("Destaque")).secundaria().controle(pilula_de_cor(&c.destaque, ancora, window)))
+            .linha(LinhaDeOpcao::new("cfg-fundo", tr!("Fundo")).secundaria().controle(pilula_de_cor(&c.fundo, ancora, window)))
+            .linha(LinhaDeOpcao::new("cfg-contraste", tr!("Contraste")).secundaria().controle(faixa_de_contraste(&c.contraste, p.contraste)));
 
         let v = vista.clone();
         let mut lista = GrupoDeOpcoes::new(None).linha(
@@ -595,12 +673,9 @@ impl Configuracoes {
         );
         if p.lista.ligada {
             lista = lista
-                .linha(com(LinhaDeOpcao::new("cfg-lista-destaque", tr!("Destaque")).secundaria(), pilula_de_cor(&c.lista_destaque, ancora, window)))
-                .linha(com(LinhaDeOpcao::new("cfg-lista-fundo", tr!("Fundo")).secundaria(), pilula_de_cor(&c.lista_fundo, ancora, window)))
-                .linha(com(
-                    LinhaDeOpcao::new("cfg-lista-contraste", tr!("Contraste")).secundaria(),
-                    faixa_de_contraste(&c.lista_contraste, p.lista.contraste),
-                ));
+                .linha(LinhaDeOpcao::new("cfg-lista-destaque", tr!("Destaque")).secundaria().controle(pilula_de_cor(&c.lista_destaque, ancora, window)))
+                .linha(LinhaDeOpcao::new("cfg-lista-fundo", tr!("Fundo")).secundaria().controle(pilula_de_cor(&c.lista_fundo, ancora, window)))
+                .linha(LinhaDeOpcao::new("cfg-lista-contraste", tr!("Contraste")).secundaria().controle(faixa_de_contraste(&c.lista_contraste, p.lista.contraste)));
         }
 
         let vivo = match p.fundo_vivo {
@@ -610,9 +685,8 @@ impl Configuracoes {
         };
         let v1 = vista.clone();
         let fundo = GrupoDeOpcoes::new(None)
-            .linha(com(
-                LinhaDeOpcao::new("cfg-fundo-vivo", tr!("Fundo animado")).cabeca(),
-                menu_escolha(
+            .linha(
+                LinhaDeOpcao::new("cfg-fundo-vivo", tr!("Fundo animado")).cabeca().controle(menu_escolha(
                     "cfg-fundo-vivo",
                     ancora,
                     vec![Opcao::new("smoke", "Smoke"), Opcao::new("mesh", "Mesh drift"), Opcao::new("desligado", tr!("Desligado"))],
@@ -628,8 +702,8 @@ impl Configuracoes {
                     },
                     window,
                     cx,
-                ),
-            ));
+                )),
+            );
         // Sem o "Cores do fundo" (dono, 27/11/2026: "tira essa opção aqui"): vale o que estiver
         // gravado em `Paleta::cores_do_fundo`, que de fábrica é o do tema.
 
@@ -640,49 +714,20 @@ impl Configuracoes {
             }),
         );
 
-        let compartilhar = GrupoDeOpcoes::new(None).linha(com(
-            LinhaDeOpcao::new("cfg-compartilhar", tr!("Compartilhar")).cabeca(),
-            h_flex()
-                .gap(esp::E6)
-                .child(botao_cfg("cfg-tema-importar", tr!("Importar…"), window, cx).on_click(cx.listener(|este, _, window, cx| este.importar_tema(window, cx))))
-                .child(botao_cfg("cfg-tema-copiar", tr!("Copiar"), window, cx).on_click(cx.listener(|este, _, _, cx| este.copiar_tema(cx))))
-                .into_any_element(),
-        ));
+        let compartilhar = GrupoDeOpcoes::new(None).linha(
+            LinhaDeOpcao::new("cfg-compartilhar", tr!("Compartilhar")).cabeca().controle(
+                h_flex()
+                    .gap(esp::E6)
+                    .child(botao_cfg("cfg-tema-importar", tr!("Importar…"), window, cx).on_click(cx.listener(|este, _, window, cx| este.importar_tema(window, cx))))
+                    .child(botao_cfg("cfg-tema-copiar", tr!("Copiar"), window, cx).on_click(cx.listener(|este, _, _, cx| este.copiar_tema(cx)))),
+            ),
+        );
 
-        let mut grupos: Vec<AnyElement> = vec![
-            tema.into_any_element(),
-            lista.into_any_element(),
-            fundo.into_any_element(),
-            bordas.into_any_element(),
-            compartilhar.into_any_element(),
-        ];
+        let mut grupos: Vec<Bloco> = vec![tema.into(), lista.into(), fundo.into(), bordas.into(), compartilhar.into()];
         if let Some(aviso) = self.aviso_do_tema.clone() {
-            grupos.push(div().px(linear::AVISO_LADO).text_size(r(12.)).text_color(Cores::destaque_texto()).child(aviso).into_any_element());
+            grupos.push(div().px(linear::AVISO_LADO).text_size(r(12.)).text_color(Cores::destaque_texto()).child(aviso).into_any_element().into());
         }
         grupos
-    }
-
-    /// A língua da interface: a do sistema (o padrão) ou uma das três, que vale na hora.
-    fn grupo_da_lingua(&self, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
-        let atual = self.motor.read(cx).config.lingua.clone();
-        let do_sistema = crate::i18n::do_sistema();
-        let mut opcoes = vec![Opcao::new("", tr!("Do sistema")).descricao(do_sistema.nome())];
-        opcoes.extend(crate::i18n::Lingua::TODAS.into_iter().map(|l| Opcao::new(l.codigo(), l.nome())));
-        let motor = self.motor.clone();
-        GrupoDeOpcoes::new(Some(tr!("Idioma"))).linha(
-            LinhaDeOpcao::new("cfg-lingua", tr!("Idioma da interface"))
-                .info(tr!("Os textos do Vitral nesta língua. O agente também passa a responder nela; os pedidos que o Vitral manda a ele seguem em português."))
-                .controle(menu_escolha(
-                    "cfg-lingua",
-                    Anchor::TopRight,
-                    opcoes,
-                    &atual,
-                    "",
-                    move |valor, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.lingua = valor, cx)),
-                    window,
-                    cx,
-                )),
-        )
     }
 
     /// A parte de um agente ACP novo: onde está o programa (com o Instalar, ou o Atualizar no
@@ -696,38 +741,28 @@ impl Configuracoes {
         let programa = if instalado {
             let caminho = crate::ui::dialogos::com_til(&perfil.binario());
             LinhaDeOpcao::new(SharedString::from(format!("cfg-acp-programa-{id}")), tr!("Programa")).descricao(caminho).controle(
-                botao_fantasma(SharedString::from(format!("cfg-acp-atualizar-{id}")), Some(Lucide::RefreshCw.into()), tr!("Atualizar"), TamanhoBotao::Barra, window, cx)
-                    .bg(Cores::recuo())
-                    .on_click(move |_, _, _| {
-                        if let Some(perfil) = crate::agente_acp::perfil(agente) {
-                            perfil.atualizar_no_terminal();
-                        }
-                    }),
+                botao_cfg(SharedString::from(format!("cfg-acp-atualizar-{id}")), tr!("Atualizar"), window, cx).on_click(move |_, _, _| {
+                    if let Some(perfil) = crate::agente_acp::perfil(agente) {
+                        perfil.atualizar_no_terminal();
+                    }
+                }),
             )
         } else {
             LinhaDeOpcao::new(SharedString::from(format!("cfg-acp-programa-{id}")), tr!("Programa")).descricao(tr!("Não está instalado neste computador")).controle(
-                botao_fantasma(SharedString::from(format!("cfg-acp-instalar-{id}")), Some(Lucide::Download.into()), tr!("Instalar…"), TamanhoBotao::Barra, window, cx)
-                    .bg(Cores::recuo())
-                    .on_click(move |_, _, _| super::uso_plano::instalar(agente)),
+                botao_cfg(SharedString::from(format!("cfg-acp-instalar-{id}")), tr!("Instalar…"), window, cx).on_click(move |_, _, _| super::uso_plano::instalar(agente)),
             )
         };
-        let entrar = tr!("Entrar ({como})", como = perfil.login_no_tui.map_or_else(|| perfil.login.to_string(), |dentro| tr!("{dentro} no {agente}", dentro = dentro, agente = agente.nome()).to_string()));
+        let como = perfil.login_no_tui.map_or_else(|| perfil.login.to_string(), |dentro| tr!("{dentro} no {agente}", dentro = dentro, agente = agente.nome()).to_string());
         let conta = LinhaDeOpcao::new(SharedString::from(format!("cfg-acp-conta-{id}")), tr!("Conta"))
-            .descricao(entrar)
-            .when(instalado, |l| {
-                l.controle(
-                    botao_fantasma(SharedString::from(format!("cfg-acp-entrar-{id}")), Some(Lucide::LogIn.into()), tr!("Entrar…"), TamanhoBotao::Barra, window, cx)
-                        .bg(Cores::recuo())
-                        .on_click(move |_, _, _| {
-                            if let Some(perfil) = crate::agente_acp::perfil(agente) {
-                                perfil.entrar();
-                            }
-                        }),
-                )
-            });
+            .descricao(tr!("Pelo terminal: {como}", como = como))
+            .controle(botao_cfg(SharedString::from(format!("cfg-acp-entrar-{id}")), tr!("Entrar…"), window, cx).on_click(move |_, _, _| {
+                if let Some(perfil) = crate::agente_acp::perfil(agente) {
+                    perfil.entrar();
+                }
+            }));
         GrupoDeOpcoes::new(Some(agente.programa().into()))
             .linha(programa)
-            .linha(conta)
+            .when(instalado, |g| g.linha(conta))
             .linha(
                 LinhaDeOpcao::new(SharedString::from(format!("cfg-acp-sobre-{id}")), tr!("Sobre"))
                     .descricao(perfil.descricao)
@@ -739,18 +774,21 @@ impl Configuracoes {
     /// estudado em 18/12/2026): **Neste computador**, as instaladas, cada uma com a versão, se está
     /// com login (quando o Vitral sabe) e a versão nova publicada; e **Para instalar**, as que
     /// faltam, com o Instalar. Era um grupo só, com as instaladas e as que faltam misturadas e só
-    /// "Instalado" nos ACP. A seta abre a parte de cada uma (a conta, o Atualizar, os servidores MCP).
-    fn grupos_das_ias(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> Vec<GrupoDeOpcoes> {
+    /// "Instalado" nos ACP. A linha abre a parte de cada uma (a conta, o Atualizar, os servidores MCP).
+    fn grupos_das_ias(&self, window: &Window, cx: &Context<Self>) -> Vec<GrupoDeOpcoes> {
         let motor = self.motor.read(cx);
-        let mut neste = GrupoDeOpcoes::new(Some(tr!("Neste computador").into()));
-        let mut faltam = GrupoDeOpcoes::new(Some(tr!("Para instalar").into()));
+        let mut neste = GrupoDeOpcoes::new(Some(tr!("Neste computador")));
+        let mut faltam = GrupoDeOpcoes::new(Some(tr!("Para instalar")));
         let (mut tem_neste, mut tem_faltam) = (false, false);
         for agente in Agente::TODOS {
             let estado = estado_da_ia(motor, agente, self.publicadas);
             let id = agente.nome().to_lowercase();
             let instalar = (!estado.instalada).then(|| {
                 botao_cfg(SharedString::from(format!("cfg-ia-instalar-{id}")), tr!("Instalar…"), window, cx)
-                    .on_click(move |_, _, _| super::uso_plano::instalar(agente))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::uso_plano::instalar(agente)
+                    })
             });
             let abrir = botao_icone(
                 SharedString::from(format!("cfg-ia-abrir-{id}")),
@@ -760,8 +798,11 @@ impl Configuracoes {
                 window,
                 cx,
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.ir_para(Parte::da_ia(agente), cx)));
-            let controle = h_flex().gap(esp::E4).children(instalar).child(abrir).into_any_element();
+            .on_click(cx.listener(move |este, _, window, cx| {
+                cx.stop_propagation();
+                este.ir_para(Parte::da_ia(agente), window, cx)
+            }));
+            let controle = h_flex().gap(esp::E4).children(instalar).child(abrir);
             let cor = if !estado.instalada {
                 Cores::apagado()
             } else if estado.atencao {
@@ -771,8 +812,14 @@ impl Configuracoes {
             };
             let linha = LinhaDeOpcao::new(SharedString::from(format!("cfg-ia-{id}")), Parte::da_ia(agente).nome())
                 .marca(Marca::do_agente(agente))
-                .descricao(div().text_color(cor).child(estado.texto));
-            let linha = if estreito { linha.campo(controle) } else { linha.controle(controle) };
+                .descricao(div().text_color(cor).child(estado.texto))
+                .abrir({
+                    let vista = cx.entity().downgrade();
+                    move |window, cx| {
+                        let _ = vista.update(cx, |este, cx| este.ir_para(Parte::da_ia(agente), window, cx));
+                    }
+                })
+                .controle(controle);
             if estado.instalada {
                 neste = neste.linha(linha);
                 tem_neste = true;
@@ -784,18 +831,21 @@ impl Configuracoes {
         [(tem_neste, neste), (tem_faltam, faltam)].into_iter().filter(|(tem, _)| *tem).map(|(_, g)| g).collect()
     }
 
-    fn ir_para(&mut self, parte: Parte, cx: &mut Context<Self>) {
+    fn ir_para(&mut self, parte: Parte, window: &mut Window, cx: &mut Context<Self>) {
+        self.captura = None;
+        self.limpar_a_busca(window, cx);
         if parte != self.parte {
             // A parte de uma IA fica logo depois de Agentes: entrar nela vem da direita, voltar,
             // da esquerda.
             let posicao = |p: Parte| {
-                let na_coluna = Parte::TODAS.iter().position(|q| *q == p.na_coluna()).unwrap_or(0) * 2;
+                let na_coluna = Parte::da_coluna().position(|q| q == p.na_coluna()).unwrap_or(0) * 2;
                 if p.na_coluna() == p { na_coluna } else { na_coluna + 1 }
             };
             self.entra_de = Some(movimento::lado_da_navegacao(posicao(self.parte), posicao(parte)));
             self.sair_do_celular(cx);
         }
         self.parte = parte;
+        ULTIMA_PARTE.set(parte);
         self.ler_da_parte(cx);
         cx.notify();
     }
@@ -846,7 +896,7 @@ impl Configuracoes {
     }
 
     /// O grupo Claude Code das Configurações: a versão que os turnos abrem e o Atualizar.
-    fn grupo_do_claude(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
+    fn grupo_do_claude(&self, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
         let motor = self.motor.read(cx);
         let linha = linha_do_claude(
             motor.versao_claude,
@@ -882,8 +932,7 @@ impl Configuracoes {
         if motor.versao_claude.is_none() && !crate::modelo::Agente::Claude.instalado() {
             let instalar = botao_cfg("cfg-claude-instalar", tr!("Instalar"), window, cx).on_click(|_, _, _| super::uso_plano::instalar(crate::modelo::Agente::Claude));
             let opcao = LinhaDeOpcao::new("cfg-claude", tr!("Versão")).descricao(div().child(tr!("Não está instalado")));
-            let opcao = if estreito { opcao.campo(instalar) } else { opcao.controle(instalar) };
-            return GrupoDeOpcoes::new(Some(tr!("Claude Code").into())).linha(opcao);
+            return GrupoDeOpcoes::new(Some(tr!("Claude Code"))).linha(opcao.controle(instalar));
         }
         let motor_e = self.motor.clone();
         let botao = botao_cfg("cfg-claude-atualizar", tr!("Atualizar"), window, cx)
@@ -900,43 +949,26 @@ impl Configuracoes {
             Some(motivo) => opcao.aviso(motivo),
             None => opcao,
         };
-        let opcao = if estreito { opcao.campo(botao) } else { opcao.controle(botao) };
-        GrupoDeOpcoes::new(Some(tr!("Claude Code").into())).linha(opcao)
+        GrupoDeOpcoes::new(Some(tr!("Claude Code"))).linha(opcao.controle(botao))
     }
 
     /// O texto do diagnóstico de agora, já coberto (`crate::diagnostico`).
     fn diagnostico(&self, cx: &App) -> String {
         let motor = self.motor.read(cx);
         let c = &motor.config;
-        let ligado = |sim: bool| if sim { "ligado" } else { "desligado" }.to_string();
         let (animacoes, _) = movimento::animacoes(cx);
+        // As opções trocadas vão todas numa linha, pelo nome do campo; antes dela, o que não é opção
+        // ou muda o que se vê de um problema.
         let opcoes = vec![
             ("Quem responde".to_string(), c.agente_padrao.nome().to_string()),
             ("Modelo do Claude".to_string(), if c.modelo_chats.is_empty() { "padrão".to_string() } else { c.modelo_chats.clone() }),
             ("Modo de permissão".to_string(), c.permissao.clone()),
-            ("Servidores MCP do Claude Code".to_string(), ligado(c.mcp_trabalhadores)),
-            ("Páginas pelo navegador do Vitral".to_string(), ligado(c.paginas_pelo_navegador)),
+            ("Opções trocadas".to_string(), padrao::resumo(c)),
             ("Memória da equipe".to_string(), if c.memoria_da_equipe.is_empty() { "desligada" } else { "ligada" }.to_string()),
-            ("Guardar aprendizados".to_string(), ligado(c.memoria_ao_terminar)),
-            ("Revisão automática pelo outro agente".to_string(), ligado(c.revisar_edicoes)),
-            ("Sugerir a próxima mensagem".to_string(), ligado(c.sugerir_resposta)),
-            ("Conversa chamada em aba".to_string(), ligado(c.chat_chamado_abre_aba)),
-            ("Parar ao fechar".to_string(), ligado(c.fechar_aba_para_o_chat)),
-            ("Seta ↑".to_string(), if c.seta_acima_percorre { "percorre as enviadas" } else { "corrige a última" }.to_string()),
-            ("Enter durante resposta".to_string(), if c.enter_na_fila { "na fila" } else { "envia já" }.to_string()),
-            ("Números nas abas".to_string(), if c.numeros_so_com_ctrl { "só com Ctrl" } else { "sempre" }.to_string()),
-            ("Lembrar filtros".to_string(), ligado(c.lembrar_arquivos)),
-            ("Título automático".to_string(), ligado(c.titulo_pelo_claude)),
-            ("Anéis de uso".to_string(), format!("Claude {}, Codex {}, Gemini {}", ligado(c.anel_claude), ligado(c.anel_codex), ligado(c.anel_gemini))),
-            ("Versão nova dos agentes".to_string(), if c.consultar_versoes { "consulta sozinho" } else { "só pelo botão" }.to_string()),
-            ("Letra da conversa na caixa".to_string(), ligado(c.letra_na_caixa)),
             ("Suas instruções".to_string(), format!("{} caracteres", c.instrucoes.trim().chars().count())),
             ("Perfis".to_string(), c.perfis.len().to_string()),
             ("Zoom".to_string(), format!("{}%", zoom::porcentagem(cx))),
-            ("Letra da conversa".to_string(), format!("{}%", c.letra_da_conversa)),
-            ("Transparência".to_string(), crate::tema::NOMES_DA_TRANSPARENCIA[usize::from(c.transparencia.min(3))].to_string()),
             ("Animações".to_string(), if animacoes == Animacoes::Desligadas { "desligadas" } else { "seguem o sistema" }.to_string()),
-            ("Arquivar inativas".to_string(), if c.arquivar_apos_dias == 0 { "nunca".to_string() } else { format!("{} dias", c.arquivar_apos_dias) }),
             ("Pasta de trabalho".to_string(), c.pasta_de_trabalho.as_ref().map_or_else(|| "nenhuma".to_string(), |p| p.display().to_string())),
         ];
         let pasta = motor.dados.pasta.clone();
@@ -1106,8 +1138,8 @@ fn menu_escolha_com(
                 let (escolher, valor) = (escolher.clone(), opcao.valor.clone());
                 menu = menu.item(item.on_click(move |_, window, cx| escolher(valor.clone(), window, cx)));
             }
-            // Com grupos a lista é comprida (a escolha da IA: os modelos de cada agente): rola.
-            let menu = if com_grupos { menu.max_h(window.viewport_size().height * 0.7).scrollable(true) } else { menu };
+            // Com grupos (a escolha da IA: os modelos de cada agente) ou muitas opções, a lista rola.
+            let menu = if com_grupos || opcoes.len() > 12 { menu.max_h(window.viewport_size().height * 0.7).scrollable(true) } else { menu };
             if com_descricao {
                 menu.min_w(tam(window, 400.)).max_w(tam(window, 400.))
             } else {
@@ -1119,7 +1151,7 @@ fn menu_escolha_com(
 
 /// O botão de uma linha das Configurações no jeito do protótipo Linear (25/11/2026): 26 de altura,
 /// no preto, só o texto em 11,5.
-fn botao_cfg(id: impl Into<ElementId>, rotulo: impl Into<SharedString>, window: &Window, cx: &App) -> gpui_kit::component::button::Button {
+pub(super) fn botao_cfg(id: impl Into<ElementId>, rotulo: impl Into<SharedString>, window: &Window, cx: &App) -> gpui_kit::component::button::Button {
     botao_fantasma(id, None, rotulo, TamanhoBotao::Caixa, window, cx)
         .h(r(26.))
         .px(linear::SECAO_LADO)
@@ -1188,78 +1220,51 @@ fn faixa_de_contraste(estado: &Entity<SliderState>, valor: u8) -> AnyElement {
 /// As chips do foco do revisor: ligadas no azul do escolhido, as outras no preto.
 const FOCOS_DA_REVISAO: [&str; 5] = ["Bugs", "Segurança", "Testes", "Desempenho", "Estilo"];
 
-/// Os atalhos do teclado, por parte do app, uma cápsula por tecla (a mesma tabela do keymap).
-fn grupos_dos_atalhos() -> Vec<AnyElement> {
-    super::atalhos::Grupo::TODOS
-        .into_iter()
-        .map(|grupo| {
-            let linhas = super::atalhos::do_grupo(grupo).into_iter().enumerate().map(|(i, (teclas, rotulo))| {
-                LinhaDeOpcao::new(SharedString::from(format!("cfg-atalho-{}-{i}", grupo.titulo())), rotulo).controle(super::componentes::desenho_teclas(teclas))
-            });
-            linhas.fold(GrupoDeOpcoes::new(Some(grupo.titulo().into())), |g, l| g.linha(l)).into_any_element()
-        })
-        .collect()
-}
-
 impl Configuracoes {
     /// Revisão (protótipo Linear, 25/11/2026): a automática (ligada, quando, o mínimo de linhas e
     /// o Planejar), o revisor (o foco e as suas instruções) e o resultado.
-    fn grupos_da_revisao(&self, config: &Config, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
-        let m = || self.motor.clone();
-        let mudar = |f: fn(&mut Config, bool)| {
-            let motor = m();
-            move |ligado: bool, _: &mut Window, cx: &mut App| motor.update(cx, |m, cx| m.mudar_config(|c| f(c, ligado), cx))
-        };
-        let quando = match config.revisao_quando.as_str() {
+    fn grupos_da_revisao(&self, t: &Tela, cx: &Context<Self>) -> Vec<Bloco> {
+        let c = t.config;
+        let quando = match c.revisao_quando.as_str() {
             "todo" => 1,
             "botao" => 2,
             _ => 0,
         };
-        let mudar_quando = m();
         // Desligada, as opções dela somem: um "Com edições" aceso embaixo do desligado dizia que
         // ela ainda corria. No Manual, o mínimo e o Planejar também não valem.
-        let (ligada, sozinha) = (config.revisar_edicoes, quando != 2);
-        let automatica = GrupoDeOpcoes::new(Some(tr!("Revisão automática").into()))
-            .linha(
-                LinhaDeOpcao::new("cfg-revisar-edicoes", tr!("Ligada"))
-                    .info(
-                        tr!("Outra IA (ou a escolhida em Revisor) confere o que mudou, sem editar. Os achados viram um cartão que você manda para a conversa. Gasta o plano dessa IA a cada resposta revisada."),
-                    )
-                    .interruptor(config.revisar_edicoes, mudar(|c, v| c.revisar_edicoes = v)),
-            )
-            .when(ligada, |g| {
-                g.linha(
-                    LinhaDeOpcao::new("cfg-revisao-quando", tr!("Quando"))
-                        .info(tr!("“Com edições”: respostas que mudaram o mínimo de linhas. “Toda resposta”: qualquer uma que terminou bem. “Manual”: só pelo “Revisar com…”."))
-                        .controle(
-                            ControleSegmentado::new("cfg-revisao-quando", [tr!("Com edições"), tr!("Toda resposta"), tr!("Manual")].map(super::componentes::Segmento::new), quando, move |novo, _, cx| {
-                                let valor = ["edicoes", "todo", "botao"][novo];
-                                mudar_quando.update(cx, |m, cx| m.mudar_config(|c| c.revisao_quando = valor.to_string(), cx))
-                            })
-                            .with_size(Size::Small)
-                            .chapado(true),
-                        ),
-                )
-            })
-            .when(ligada && quando == 0, |g| {
-                g.linha(LinhaDeOpcao::new("cfg-revisao-minimo", tr!("Mínimo de linhas")).controle(contador(
-                    "cfg-revisao-minimo",
-                    &[5, 10, 20, 40, 80, 150],
-                    config.revisao_minimo,
-                    m(),
-                    |c, v| c.revisao_minimo = v,
-                )))
-            })
-            .when(ligada && sozinha, |g| {
-                g.linha(
-                    LinhaDeOpcao::new("cfg-revisao-planejar", tr!("Pular modo Planejar"))
-                        .interruptor(config.revisao_pula_planejar, mudar(|c, v| c.revisao_pula_planejar = v)),
-                )
-            });
+        let (ligada, sozinha) = (c.revisar_edicoes, quando != 2);
+        let mut automatica = GrupoDeOpcoes::new(Some(tr!("Revisão automática"))).linha(t.liga(
+            linha("cfg-revisar-edicoes", tr!("Ligada"), &["revisar_edicoes"])
+                .info(tr!("Outra IA (ou a escolhida em Revisor) confere o que mudou, sem editar. Os achados viram um cartão que você manda para a conversa. Gasta o plano dessa IA a cada resposta revisada.")),
+            ligada,
+            |c, v| c.revisar_edicoes = v,
+        ));
+        if ligada {
+            automatica = automatica.linha(t.uma_de(
+                linha("cfg-revisao-quando", tr!("Quando"), &["revisao_quando"])
+                    .info(tr!("“Com edições”: respostas que mudaram o mínimo de linhas. “Toda resposta”: qualquer uma que terminou bem. “Manual”: só pelo “Revisar com…”.")),
+                vec![tr!("Com edições"), tr!("Toda resposta"), tr!("Manual")],
+                quando,
+                t.mudar(|c, i: usize| c.revisao_quando = ["edicoes", "todo", "botao"][i].to_string()),
+            ));
+        }
+        if ligada && quando == 0 {
+            automatica = automatica.linha(
+                linha("cfg-revisao-minimo", tr!("Mínimo de linhas"), &["revisao_minimo"])
+                    .controle(contador("cfg-revisao-minimo", &[5, 10, 20, 40, 80, 150], c.revisao_minimo, t.motor.clone(), |c, v| c.revisao_minimo = v)),
+            );
+        }
+        if ligada && sozinha {
+            automatica = automatica.linha(t.liga(
+                linha("cfg-revisao-planejar", tr!("Pular modo Planejar"), &["revisao_pula_planejar"]),
+                c.revisao_pula_planejar,
+                |c, v| c.revisao_pula_planejar = v,
+            ));
+        }
         // O foco: cada chip liga e desliga um assunto no pedido do revisor.
         let chips = FOCOS_DA_REVISAO.iter().map(|foco| {
-            let ligado = config.revisao_foco.iter().any(|f| f == foco);
-            let motor = m();
+            let ligado = c.revisao_foco.iter().any(|f| f == foco);
+            let motor = t.motor.clone();
             Chip::new(SharedString::from(format!("cfg-foco-{foco}")), crate::i18n::traduzir(foco))
                 .tamanho(TamanhoChip::Pequeno)
                 .letra(11.5)
@@ -1278,107 +1283,65 @@ impl Configuracoes {
                         )
                     })
                 })
-                .construir(window, cx)
+                .construir(t.window, cx)
         });
-        let editar_instrucoes = {
-            let motor = m();
-            let vazio = config.revisao_instrucoes.trim().is_empty();
-            botao_cfg("cfg-revisao-instrucoes", if vazio { tr!("Escrever…") } else { tr!("Editar…") }, window, cx)
-                .on_click(move |_, window, cx| instrucoes::abrir_da_revisao(motor.clone(), window, cx))
-        };
+        let chips = h_flex().flex_wrap().when(!t.estreito, |d| d.justify_end()).gap(esp::E4).children(chips);
         // A IA que revisa e o modelo dela, e só (dono, 27/11/2026: "tinha que ter como só escolher
         // a IA e o modelo, aí até em um chat dessa mesma IA ser ela"). A lista traz as instaladas,
         // com o logo, sem descrição.
         let escolhida = self.motor.read(cx).revisor_escolhido();
-        let quem = {
-            let motor = m();
-            let opcoes: Vec<Opcao> = Agente::TODOS
-                .into_iter()
-                .filter(|a| a.instalado() || *a == escolhida)
-                .map(|a| Opcao::new(a.nome().to_lowercase(), a.nome()).simbolo(Simbolo::Glifo(Marca::do_agente(a))))
-                .collect();
-            menu_escolha(
-                "cfg-revisao-agente",
-                Anchor::TopRight,
-                opcoes,
-                &escolhida.nome().to_lowercase(),
-                &escolhida.nome().to_lowercase(),
-                move |valor, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.revisao_agente = valor, cx)),
-                window,
-                cx,
-            )
-        };
-        let modelo_do_revisor = {
-            let chave = escolhida.nome().to_lowercase();
-            let mut opcoes = vec![Opcao::new("", tr!("Padrão"))];
-            match escolhida {
-                Agente::Claude => opcoes.extend(MODELOS[1..].iter().map(|(valor, nome)| Opcao::new(*valor, SharedString::from(crate::i18n::traduzir(nome))))),
-                Agente::Codex => opcoes.extend(crate::agente_codex::modelos().into_iter().map(|m| Opcao::new(m.slug, m.nome))),
-                outro => opcoes.extend(crate::agente_gemini::modelos_de(outro).into_iter().map(|m| Opcao::new(m.valor, m.nome))),
-            }
-            let atual = config.revisao_modelos.get(&chave).cloned().unwrap_or_default();
-            // O modelo escolhido antes, que o catálogo de agora não traz, continua na lista.
-            if !atual.is_empty() && !opcoes.iter().any(|o| o.valor == atual) {
-                opcoes.push(Opcao::new(atual.clone(), atual.clone()));
-            }
-            let motor = m();
-            menu_escolha(
-                "cfg-revisao-modelo",
-                Anchor::TopRight,
-                opcoes,
-                &atual,
-                "",
-                move |valor, _, cx| {
-                    let chave = chave.clone();
-                    motor.update(cx, |m, cx| {
-                        m.mudar_config(
-                            |c| {
-                                if valor.is_empty() {
-                                    c.revisao_modelos.remove(&chave);
-                                } else {
-                                    c.revisao_modelos.insert(chave, valor);
-                                }
-                            },
-                            cx,
-                        )
-                    })
-                },
-                window,
-                cx,
-            )
-        };
-        let revisor = GrupoDeOpcoes::new(Some(tr!("Revisor").into()))
-            .linha(LinhaDeOpcao::new("cfg-revisao-agente", tr!("IA")).controle(quem))
-            .linha(LinhaDeOpcao::new("cfg-revisao-modelo", tr!("Modelo")).controle(modelo_do_revisor));
-        let revisor = revisor
-            .linha(LinhaDeOpcao::new("cfg-revisao-foco", tr!("Foco")).controle(h_flex().flex_wrap().justify_end().gap(esp::E4).children(chips)))
-            .linha(
-                LinhaDeOpcao::new("cfg-revisao-instrucoes", tr!("Instruções"))
-                    .info(tr!("O que o revisor recebe a mais, no fim do pedido de revisão."))
-                    .controle(editar_instrucoes),
-            );
-        let resultado = GrupoDeOpcoes::new(Some(tr!("Resultado").into()))
-            .linha(
-                LinhaDeOpcao::new("cfg-revisao-sozinha", tr!("Enviar achados direto"))
-                    .info(tr!("O que o revisor achar vai direto para a conversa, sem você clicar em “Mandar ao…”."))
-                    .interruptor(config.revisao_manda_sozinha, mudar(|c, v| c.revisao_manda_sozinha = v)),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-revisao-nada", tr!("Avisar sem achados"))
-                    .interruptor(config.revisao_mostra_nada, mudar(|c, v| c.revisao_mostra_nada = v)),
-            );
-        vec![automatica.into_any_element(), revisor.into_any_element(), resultado.into_any_element()]
+        let quem = Agente::TODOS
+            .into_iter()
+            .filter(|a| a.instalado() || *a == escolhida)
+            .map(|a| Opcao::new(a.nome().to_lowercase(), a.nome()).simbolo(Simbolo::Glifo(Marca::do_agente(a))))
+            .collect();
+        let chave = escolhida.nome().to_lowercase();
+        let do_revisor = c.revisao_modelos.get(&chave).cloned().unwrap_or_default();
+        let do_escolhido = chave.clone();
+        let modelo = LinhaDeOpcao::new("cfg-revisao-modelo", tr!("Modelo"));
+        let modelo = t.com_volta(modelo, !do_revisor.is_empty(), move |c| por_ou_tirar(&mut c.revisao_modelos, do_escolhido.clone(), String::new()));
+        let (motor, da_chave) = (t.motor.clone(), chave.clone());
+        let modelos = menu_escolha(
+            modelo.id(),
+            Anchor::TopRight,
+            opcoes_de_modelo(escolhida, Opcao::new("", tr!("Padrão")), &do_revisor),
+            &do_revisor,
+            &do_revisor,
+            move |valor, _, cx| {
+                let chave = da_chave.clone();
+                motor.update(cx, |m, cx| m.mudar_config(|c| por_ou_tirar(&mut c.revisao_modelos, chave, valor), cx))
+            },
+            t.window,
+            cx,
+        );
+        let motor = t.motor.clone();
+        let revisor = GrupoDeOpcoes::new(Some(tr!("Revisor")))
+            .linha(t.menu(linha("cfg-revisao-agente", tr!("IA"), &["revisao_agente"]).chaves("claude codex gemini"), quem, &chave, |c, v| c.revisao_agente = v))
+            .linha(modelo.controle(modelos))
+            .linha(t.largo(linha("cfg-revisao-foco", tr!("Foco"), &["revisao_foco"]).chaves(tr!("bugs segurança testes desempenho estilo")), chips))
+            .linha(t.botao(
+                LinhaDeOpcao::new("cfg-revisao-instrucoes", tr!("Instruções")).info(tr!("O que o revisor recebe a mais, no fim do pedido de revisão.")),
+                if c.revisao_instrucoes.trim().is_empty() { tr!("Escrever…") } else { tr!("Editar…") },
+                move |window, cx| instrucoes::abrir_da_revisao(motor.clone(), window, cx),
+            ));
+        let resultado = GrupoDeOpcoes::new(Some(tr!("Resultado")))
+            .linha(t.liga(
+                linha("cfg-revisao-sozinha", tr!("Enviar achados direto"), &["revisao_manda_sozinha"])
+                    .info(tr!("O que o revisor achar vai direto para a conversa, sem você clicar em “Mandar ao…”.")),
+                c.revisao_manda_sozinha,
+                |c, v| c.revisao_manda_sozinha = v,
+            ))
+            .linha(t.liga(linha("cfg-revisao-nada", tr!("Avisar sem achados"), &["revisao_mostra_nada"]), c.revisao_mostra_nada, |c, v| c.revisao_mostra_nada = v));
+        vec![automatica.into(), revisor.into(), resultado.into()]
     }
 
-    /// Contas: a padrão dos chats (a automática, a com mais folga, ou uma das contas) e o entrar
-    /// com outra.
     /// As contas do Codex (26/11/2026, no jeito do Zerosub): cada uma com o login (ou o Entrar), a
     /// escolha da padrão dos chats novos, o Tirar das extras e o Adicionar conta, que abre o login
     /// da nova no terminal.
     fn grupo_das_contas_codex(&self, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
         let motor = self.motor.read(cx);
         let padrao = if motor.config.conta_codex.is_empty() { crate::contas_codex::PRINCIPAL.to_string() } else { motor.config.conta_codex.clone() };
-        let mut grupo = GrupoDeOpcoes::new(Some(tr!("Contas do Codex").into()));
+        let mut grupo = GrupoDeOpcoes::new(Some(tr!("Contas do Codex")));
         for conta in &motor.contas_codex {
             let (id, logada) = (conta.id.clone(), conta.logada());
             let principal = id == crate::contas_codex::PRINCIPAL;
@@ -1387,8 +1350,7 @@ impl Configuracoes {
             if padrao != id && logada {
                 let (motor_e, valor) = (self.motor.clone(), if principal { String::new() } else { id.clone() });
                 botoes.push(
-                    botao_fantasma(SharedString::from(format!("cfg-codex-padrao-{id}")), None, tr!("Usar nas novas"), TamanhoBotao::Barra, window, cx)
-                        .bg(Cores::recuo())
+                    botao_cfg(SharedString::from(format!("cfg-codex-padrao-{id}")), tr!("Usar nas novas"), window, cx)
                         .on_click(move |_, _, cx| {
                             let valor = valor.clone();
                             motor_e.update(cx, |m, cx| m.mudar_config(|c| c.conta_codex = valor, cx))
@@ -1399,8 +1361,7 @@ impl Configuracoes {
             if !logada || !principal {
                 let (motor_e, conta_id) = (self.motor.clone(), id.clone());
                 botoes.push(
-                    botao_fantasma(SharedString::from(format!("cfg-codex-entrar-{id}")), Some(Lucide::LogIn.into()), if logada { tr!("Entrar de novo") } else { tr!("Entrar…") }, TamanhoBotao::Barra, window, cx)
-                        .bg(Cores::recuo())
+                    botao_cfg(SharedString::from(format!("cfg-codex-entrar-{id}")), if logada { tr!("Entrar de novo…") } else { tr!("Entrar…") }, window, cx)
                         .on_click(move |_, _, cx| motor_e.read(cx).entrar_conta_codex(&conta_id))
                         .into_any_element(),
                 );
@@ -1438,7 +1399,10 @@ impl Configuracoes {
         )
     }
 
-    fn grupos_das_contas(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// Contas do Claude: a padrão das conversas (a automática, a com mais folga, ou uma delas) e o
+    /// entrar com outra.
+    fn grupos_das_contas(&self, t: &Tela, cx: &Context<Self>) -> [Bloco; 2] {
+        let window = t.window;
         let motor = self.motor.read(cx);
         let escolha = if motor.config.conta.is_empty() { crate::contas::PRINCIPAL.to_string() } else { motor.config.conta.clone() };
         let radio = |marcado: bool| {
@@ -1466,7 +1430,7 @@ impl Configuracoes {
             };
             linhas.push((conta.id.clone(), conta.nome.clone(), Some(detalhe)));
         }
-        let padrao = linhas.into_iter().fold(GrupoDeOpcoes::new(Some(tr!("Conta padrão").into())), |g, (id, nome, detalhe)| {
+        let padrao = linhas.into_iter().fold(GrupoDeOpcoes::new(Some(tr!("Conta padrão"))), |g, (id, nome, detalhe)| {
             let marcado = escolha == id;
             let (motor_e, janela) = (self.motor.clone(), self.janela.clone());
             // Toda conta de verdade se desconecta aqui, a principal também (dono, 27/11/2026: "tem
@@ -1505,15 +1469,22 @@ impl Configuracoes {
             }),
         ));
         // A troca sozinha no limite, também na conta escolhida à mão (26/11/2026).
-        let (ligada, motor) = (self.motor.read(cx).config.trocar_conta_no_limite, self.motor.clone());
-        let outra = outra.linha(
-            LinhaDeOpcao::new("cfg-trocar-no-limite", tr!("Trocar sozinho no limite"))
-                .info(
-                    tr!("No limite do plano, a conversa passa para a conta com mais folga e volta quando o limite renova. Desligado, só a Automática troca; nas outras aparece o “Continuar na…”."),
-                )
-                .interruptor(ligada, move |v, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.trocar_conta_no_limite = v, cx))),
-        );
-        vec![padrao.into_any_element(), outra.into_any_element()]
+        let outra = outra.linha(t.liga(
+            linha("cfg-trocar-no-limite", tr!("Trocar sozinho no limite"), &["trocar_conta_no_limite"])
+                .info(tr!("No limite do plano, a conversa passa para a conta com mais folga e volta quando o limite renova. Desligado, só a Automática troca; nas outras aparece o “Continuar na…”.")),
+            t.config.trocar_conta_no_limite,
+            |c, v| c.trocar_conta_no_limite = v,
+        ));
+        [padrao.into(), outra.into()]
+    }
+}
+
+/// O modelo de um agente num mapa por nome: vazio é o padrão dele, e a chave sai.
+fn por_ou_tirar(mapa: &mut std::collections::BTreeMap<String, String>, chave: String, valor: String) {
+    if valor.is_empty() {
+        mapa.remove(&chave);
+    } else {
+        mapa.insert(chave, valor);
     }
 }
 
@@ -1539,758 +1510,261 @@ fn contador(
     })
 }
 
-/// O contador no tamanho dele: embaixo do texto (diálogo estreito), a linha o esticaria de ponta a
-/// ponta.
-fn solto(contador: Contador) -> AnyElement {
-    div().flex().child(contador).into_any_element()
-}
-
-/// Grava o valor escolhido num menu na configuração da pasta.
-fn gravar(motor: Entity<Motor>, aplicar: fn(&mut Config, String)) -> impl Fn(String, &mut Window, &mut App) + 'static {
-    move |valor, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| aplicar(c, valor), cx))
-}
-
-/// Prazo em dias: segmentado; no diálogo estreito com mais de 3 opções, ou com um valor fora da
-/// lista (editado à mão), o menu.
-fn prazo(
-    id: &'static str,
-    prazos: &'static [(u32, &'static str)],
-    atual: u32,
-    estreito: bool,
-    motor: Entity<Motor>,
-    aplicar: fn(&mut Config, u32),
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    match prazos.iter().position(|(v, _)| *v == atual) {
-        Some(i) if !(estreito && prazos.len() > 3) => {
-            ControleSegmentado::new(id, prazos.iter().map(|(_, nome)| super::componentes::Segmento::new(crate::i18n::traduzir(nome))), i, move |novo, _, cx| {
-                let valor = prazos[novo].0;
-                motor.update(cx, |m, cx| m.mudar_config(|c| aplicar(c, valor), cx));
-            })
-            .with_size(Size::Small)
-                .chapado(true)
-            .largura_total(estreito)
-            .into_any_element()
+impl Configuracoes {
+    /// A linha com o ↺, se o valor dela não é o de fábrica. O interruptor não precisa: um clique
+    /// nele já é a volta.
+    fn com_o_voltar(&self, linha: LinhaDeOpcao, atual: &serde_json::Map<String, serde_json::Value>, cx: &Context<Self>) -> LinhaDeOpcao {
+        let campos = linha.campos_que_muda();
+        if linha.de_interruptor() || !padrao::mudou(atual, campos) {
+            return linha;
         }
-        _ => {
-            let opcoes = prazos
-                .iter()
-                .map(|(v, nome)| Opcao::new(v.to_string(), if *v == 0 { crate::i18n::traduzir(nome).to_string() } else { tr!("Depois de {prazo}", prazo = crate::i18n::traduzir(nome)).to_string() }))
-                .collect();
-            menu_escolha(
-                id,
-                if estreito { Anchor::TopLeft } else { Anchor::TopRight },
-                opcoes,
-                &atual.to_string(),
-                "0",
-                move |valor, _, cx| {
-                    let valor = valor.parse().unwrap_or(0);
-                    motor.update(cx, |m, cx| m.mudar_config(|c| aplicar(c, valor), cx));
-                },
-                window,
-                cx,
-            )
-        }
-    }
-}
-
-/// O menu de modelo: a marca, o nome e a descrição de cada família; o Padrão diz de onde vem.
-fn opcoes_de_modelo(padrao: SharedString) -> Vec<Opcao> {
-    MODELOS
-        .iter()
-        .enumerate()
-        .map(|(i, (valor, nome))| {
-            let descricao: SharedString = if i == 0 { padrao.clone() } else { SharedString::from(crate::i18n::traduzir(DESCRICOES_DE_MODELO[i - 1])) };
-            Opcao::new(*valor, SharedString::from(crate::i18n::traduzir(nome))).descricao(descricao).simbolo(Simbolo::Marca(Marca::Claude))
+        let vista = cx.entity().downgrade();
+        linha.voltar(move |window, cx| {
+            let _ = vista.update(cx, |este, cx| este.restaurar_a_linha(campos, window, cx));
         })
-        .collect()
-}
+    }
 
-impl Render for Configuracoes {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.parte == Parte::Bots && self.bots.is_none() {
-            let (motor, janela, bot) = (self.motor.clone(), self.janela.clone(), self.bot_pedido.take().map(super::bots::Escolha::Bot));
-            self.bots = Some(cx.new(|cx| super::bots::TelaDoTime::new(motor, janela, super::bots::Modo::Configurar, bot, window, cx)));
+    /// O que a busca achou: as partes pelo nome e as opções, cada grupo com o caminho dele no
+    /// título, que leva à parte.
+    fn achados(&self, termos: &[String], t: &Tela, atual: &serde_json::Map<String, serde_json::Value>, cx: &Context<Self>) -> Vec<AnyElement> {
+        let busca::Achados { partes, grupos } = busca::procurar(termos, Parte::procuraveis().map(|p| (p, self.blocos(p, t, cx))));
+        if partes.is_empty() && grupos.is_empty() {
+            let buscado = self.busca.read(cx).value().trim().to_string();
+            return vec![
+                div()
+                    .py(esp::E24)
+                    .flex()
+                    .justify_center()
+                    .text_size(r(12.5))
+                    .text_color(Cores::tenue())
+                    .child(tr!("Nada com “{busca}”", busca = buscado))
+                    .into_any_element(),
+            ];
         }
-        if self.parte == Parte::Aparencia {
-            self.preparar_cores(window, cx);
+        let mut achados = Vec::new();
+        if !partes.is_empty() {
+            let linhas = partes.into_iter().map(|parte| {
+                div()
+                    .id(SharedString::from(format!("cfg-ir-{}", parte.nome())))
+                    .h(r(36.))
+                    .flex()
+                    .items_center()
+                    .gap(esp::E8)
+                    .pl(dentro_da_borda(12.))
+                    .pr(linear::ITEM_LADO)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(Cores::hover()))
+                    .text_color(Cores::tenue())
+                    .child(parte.simbolo().desenhar(14., t.window))
+                    .child(div().flex_1().text_size(r(12.5)).font_weight(FontWeight::MEDIUM).text_color(Cores::texto()).child(parte.na_tela()))
+                    .child(Icon::new(Lucide::ChevronRight).with_size(tam(t.window, 14.)))
+                    .on_click(cx.listener(move |este, _, window, cx| este.ir_para(parte, window, cx)))
+            });
+            achados.push(linhas.fold(GrupoDeOpcoes::new(None), |g, l| g.linha(l)).into_any_element());
         }
-        let estreito = estreito(window, LARGURA_DAS_CONFIGURACOES);
-        let ancora = if estreito { Anchor::TopLeft } else { Anchor::TopRight };
-        let config = self.motor.read(cx).config.clone();
-        let padrao = Config::default();
-        let m = || self.motor.clone();
-        // No diálogo estreito, o controle desce para baixo do texto.
-        let com = |linha: LinhaDeOpcao, controle: AnyElement| {
-            if estreito { linha.campo(controle) } else { linha.controle(controle) }
-        };
+        achados.extend(grupos.into_iter().enumerate().map(|(i, (parte, grupo))| {
+            let da_parte = parte.na_tela();
+            let titulo = match grupo.titulo() {
+                Some(do_grupo) if *do_grupo != da_parte => SharedString::from(format!("{da_parte} › {do_grupo}")),
+                _ => da_parte,
+            };
+            let vista = cx.entity().downgrade();
+            let grupo = grupo.cada_opcao(|l| self.com_o_voltar(l, atual, cx)).com_titulo(titulo, move |window, cx| {
+                let _ = vista.update(cx, |este, cx| este.ir_para(parte, window, cx));
+            });
+            div().id(("cfg-achado", i)).child(grupo).into_any_element()
+        }));
+        achados
+    }
 
-        let modos = MODOS
-            .iter()
-            .map(|(valor, nome, descricao)| {
-                let (icone, cor) = icone_do_modo(valor);
-                Opcao::new(*valor, SharedString::from(crate::i18n::traduzir(nome))).descricao(SharedString::from(crate::i18n::traduzir(descricao))).simbolo(Simbolo::Icone(icone, Some(cor)))
-            })
-            .collect();
-        let (mcp, alternar_mcp) = (config.mcp_trabalhadores, m());
-        let (pelo_navegador, alternar_navegador) = (config.paginas_pelo_navegador, m());
-        let (memoria, alternar_memoria) = (config.memoria_ao_terminar, m());
-        let (sugerir, alternar_sugerir) = (config.sugerir_resposta, m());
-        let (uso_no_canto, alternar_uso) = (config.uso_no_canto, m());
-        let (anel_claude, anel_codex, anel_gemini) = (m(), m(), m());
-        let (avisos_no_app, alternar_avisos) = (config.avisos_no_app, m());
-        let (titulo_claude, alternar_titulo) = (config.titulo_pelo_claude, m());
-        // Quem dá o título e com que modelo (dono, 27/11/2026: "pode fazer", o título pelo modelo
-        // escolhido). O automático é o de antes: o Claude Code no chat dele, o Haiku nos outros.
-        let titulador = {
-            let motor = m();
-            let mut opcoes = vec![Opcao::new("", tr!("Automático")).descricao(tr!("O Claude Code na conversa do Claude, o Haiku nas outras"))];
-            opcoes.extend(crate::titulo::TITULADORES.into_iter().map(|a| {
-                let descricao = if a.instalado() { tr!("Em toda conversa").to_string() } else { tr!("Não instalado").to_string() };
-                Opcao::new(a.nome().to_lowercase(), a.nome()).descricao(descricao)
-            }));
-            menu_escolha(
-                "cfg-titulo-agente",
-                Anchor::TopRight,
-                opcoes,
-                &config.titulo_agente,
-                "",
-                // Outro agente, outro catálogo: o modelo volta ao padrão dele.
-                move |valor, _, cx| {
-                    motor.update(cx, |m, cx| {
-                        m.mudar_config(
-                            |c| {
-                                c.titulo_agente = valor;
-                                c.titulo_modelo.clear();
-                            },
-                            cx,
-                        )
-                    })
-                },
-                window,
-                cx,
-            )
-        };
-        let modelo_do_titulo = crate::titulo::TITULADORES.into_iter().find(|a| a.nome().eq_ignore_ascii_case(config.titulo_agente.trim())).map(|agente| {
-            let mut opcoes = vec![match crate::titulo::modelo_padrao(agente) {
-                Some(_) => Opcao::new("", tr!("Padrão")).descricao(tr!("O Haiku, o mais rápido e barato")),
-                None => Opcao::new("", tr!("Padrão")).descricao(tr!("O modelo padrão do agente")),
-            }];
-            match agente {
-                Agente::Claude => opcoes.extend(
-                    MODELOS[1..].iter().zip(DESCRICOES_DE_MODELO).map(|((valor, nome), descricao)| Opcao::new(*valor, SharedString::from(crate::i18n::traduzir(nome))).descricao(SharedString::from(crate::i18n::traduzir(descricao)))),
-                ),
-                Agente::Codex => opcoes.extend(crate::agente_codex::modelos().into_iter().map(|m| Opcao::new(m.slug, m.nome))),
-                outro => opcoes.extend(crate::agente_gemini::modelos_de(outro).into_iter().map(|m| Opcao::new(m.valor, m.nome))),
+    /// A coluna da esquerda: o título, a busca e as partes em turmas, com a escolhida no azul do
+    /// escolhido, que desliza. No diálogo estreito, só os ícones, com o nome na dica.
+    fn coluna(&self, estreito: bool, buscando: bool, window: &Window, cx: &Context<Self>) -> Div {
+        let atual = self.parte.na_coluna();
+        let mut partes: Vec<AnyElement> = Vec::new();
+        let (mut altura, mut marcada) = (0., None);
+        for turma in partes::TURMAS {
+            if !partes.is_empty() {
+                partes.push(div().flex_none().h(r(VAO_DAS_TURMAS)).into_any_element());
+                altura += VAO_DAS_TURMAS;
             }
-            let atual = config.titulo_modelo.clone();
-            if !atual.is_empty() && !opcoes.iter().any(|o| o.valor == atual) {
-                opcoes.push(Opcao::new(atual.clone(), atual.clone()));
-            }
-            let motor = m();
-            LinhaDeOpcao::new("cfg-titulo-modelo", tr!("Modelo do título")).controle(menu_escolha(
-                "cfg-titulo-modelo",
-                Anchor::TopRight,
-                opcoes,
-                &atual,
-                "",
-                move |valor, _, cx| motor.update(cx, |m, cx| m.mudar_config(|c| c.titulo_modelo = valor, cx)),
-                window,
-                cx,
-            ))
-        });
-        // A pasta em que o "+" cria os chats (era "Escolher a pasta de trabalho…" no menu do logo).
-        let pasta_de_trabalho = {
-            let janela = self.janela.clone();
-            let escolhida = config.pasta_de_trabalho.as_deref();
-            let botao = botao_cfg("cfg-pasta-trabalho-trocar", if escolhida.is_some() { tr!("Trocar…") } else { tr!("Escolher…") }, window, cx)
-                .on_click(move |_, window, cx| {
-                    let _ = janela.update(cx, |this, cx| this.trocar_pasta_de_trabalho(window, cx));
-                });
-            com(
-                LinhaDeOpcao::new("cfg-pasta-trabalho", tr!("Pasta das novas conversas"))
-                    .info(tr!("O + e o Nova conversa usam esta pasta. As conversas que já existem ficam onde estão; para outra pasta, use “Conversa em outra pasta…”, no menu do logo."))
-                    .descricao(escolhida.map_or_else(|| tr!("Nenhuma escolhida").to_string(), super::dialogos::com_til)),
-                botao.into_any_element(),
-            )
-        };
-        let conversas = GrupoDeOpcoes::new(None)
-            .linha(pasta_de_trabalho)
-            .linha(com(
-                LinhaDeOpcao::new("cfg-arquivar", tr!("Arquivar inativas"))
-                    .info(
-                        tr!("Vale para conversas sem novidade há esse tempo, já lidas, sem fila e sem pedido aberto. As fixadas ficam."),
-                    ),
-                prazo("cfg-arquivar", &PRAZOS_ARQUIVAR, config.arquivar_apos_dias, estreito, m(), |c, v| {
-                    c.arquivar_apos_dias = v
-                }, window, cx),
-            ))
-            .linha(
-                LinhaDeOpcao::new("cfg-sugerir", tr!("Sugerir mensagem"))
-                    .info(
-                        tr!("Depois de cada resposta do Claude, o Claude Code adivinha o que você escreveria em seguida \
-                         (“roda os testes”, “commita”). A sugestão aparece apagada na caixa vazia, e o Tab a põe na \
-                         caixa. Quando o próximo passo não é óbvio, ele não sugere nada. É uma chamada curta, que \
-                         reaproveita o cache da conversa."),
-                    )
-                    .interruptor(sugerir, move |ligado, _, cx| {
-                        alternar_sugerir.update(cx, |m, cx| m.mudar_config(|c| c.sugerir_resposta = ligado, cx))
-                    }),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-titulo-claude", tr!("Título automático"))
-                    .info(tr!("Depois da primeira mensagem, uma IA dá o título. Nomes que você deu ficam como estão; o clique direito volta ao título anterior."))
-                    .interruptor(titulo_claude, move |ligado, _, cx| {
-                        alternar_titulo.update(cx, |m, cx| m.mudar_config(|c| c.titulo_pelo_claude = ligado, cx))
-                    }),
-            )
-            .when(titulo_claude, |grupo| {
-                let mut grupo = grupo.linha(LinhaDeOpcao::new("cfg-titulo-agente", tr!("IA do título")).controle(titulador));
-                if let Some(linha) = modelo_do_titulo {
-                    grupo = grupo.linha(linha);
+            for parte in turma.iter().copied() {
+                // Buscando, o que está à vista não é de uma parte só.
+                let escolhida = parte == atual && !buscando;
+                if escolhida {
+                    marcada = Some(altura as usize);
                 }
-                grupo
-            });
-        // As abas: o chat que outro chat põe para trabalhar e o fechar (dono, 24/11/2026).
-        let (abre_aba, alternar_abre_aba) = (config.chat_chamado_abre_aba, m());
-        let (fecha_para, alternar_fecha_para) = (config.fechar_aba_para_o_chat, m());
-        let abas_grupo = GrupoDeOpcoes::new(Some(tr!("Abas").into()))
-            .linha(
-                LinhaDeOpcao::new("cfg-chat-chamado", tr!("Conversa chamada em aba"))
-                    .info(tr!("Quando uma conversa abre ou chama outra, a outra entra numa aba ao fundo, sem tirar você do que está lendo."))
-                    .interruptor(abre_aba, move |ligado, _, cx| {
-                        alternar_abre_aba.update(cx, |m, cx| m.mudar_config(|c| c.chat_chamado_abre_aba = ligado, cx))
-                    }),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-fechar-aba", tr!("Parar ao fechar"))
-                    .info(tr!("Fechar a aba de uma conversa que está trabalhando também para a resposta. Se houver agentes em segundo plano, o Vitral pergunta antes."))
-                    .interruptor(fecha_para, move |ligado, _, cx| {
-                        alternar_fecha_para.update(cx, |m, cx| m.mudar_config(|c| c.fechar_aba_para_o_chat = ligado, cx))
-                    }),
-            );
-        // A caixa de mensagem: a seta ↑ e o Enter.
-        let seta_percorre = config.seta_acima_percorre;
-        let enter_fila = config.enter_na_fila;
-        let (mudar_seta, mudar_enter) = (m(), m());
-        let caixa_grupo = GrupoDeOpcoes::new(Some(tr!("Caixa de mensagem").into()))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-seta-acima", tr!("Seta ↑"))
-                    .info(tr!("“Histórico” traz de volta as mensagens já enviadas nesta conversa, uma por vez; ↓ avança. Para corrigir, use o lápis ou Ctrl+↑.")),
-                ControleSegmentado::new(
-                    "cfg-seta-acima",
-                    [tr!("Corrigir"), tr!("Histórico")].map(super::componentes::Segmento::new),
-                    usize::from(seta_percorre),
-                    move |novo, _, cx| mudar_seta.update(cx, |m, cx| m.mudar_config(|c| c.seta_acima_percorre = novo == 1, cx)),
-                )
-                .with_size(Size::Small)
-                .chapado(true)
-                .largura_total(estreito)
-                .into_any_element(),
-            ))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-enter-turno", tr!("Enter durante resposta"))
-                    .info(tr!("“Enviar já” entra na resposta em andamento; “Na fila” espera terminar. Ctrl+Enter faz o contrário. Num pedido de permissão ou pergunta, o Enter responde.")),
-                ControleSegmentado::new(
-                    "cfg-enter-turno",
-                    [tr!("Enviar já"), tr!("Na fila")].map(super::componentes::Segmento::new),
-                    usize::from(enter_fila),
-                    move |novo, _, cx| mudar_enter.update(cx, |m, cx| m.mudar_config(|c| c.enter_na_fila = novo == 1, cx)),
-                )
-                .with_size(Size::Small)
-                .chapado(true)
-                .largura_total(estreito)
-                .into_any_element(),
-            ));
-        // A voz: qual microfone ouve. O escolhido que não está ligado agora continua na lista.
-        let voz_grupo = crate::voz::ESCOLHE_A_ENTRADA.then(|| {
-            let mut opcoes = vec![Opcao::new("", tr!("O do sistema"))];
-            opcoes.extend(self.microfones.iter().map(|m| Opcao::new(m.id.clone(), m.nome.clone())));
-            if !config.microfone.is_empty() && !self.microfones.iter().any(|m| m.id == config.microfone) {
-                opcoes.push(Opcao::new(config.microfone.clone(), tr!("Um que não está ligado")));
+                altura += ALTURA_DA_PARTE;
+                let item = div()
+                    .id(SharedString::from(format!("cfg-parte-{}", parte.nome())))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(linear::PASSO_VAO)
+                    .h(r(ALTURA_DA_PARTE))
+                    .px(esp::E8)
+                    .rounded(raio::CONTROLE)
+                    .cursor_pointer()
+                    .text_size(r(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if escolhida { Cores::texto() } else { Cores::texto_da_lista() })
+                    // O fundo do escolhido é o marcador da coluna, que desliza (abaixo).
+                    .when(!escolhida, |s| s.hover(|s| s.bg(Cores::hover()).text_color(Cores::texto())))
+                    .child(div().flex_none().text_color(if escolhida { Cores::texto() } else { Cores::tenue_da_lista() }).child(parte.simbolo().desenhar(14., window)))
+                    .map(|s| {
+                        if estreito {
+                            s.dica_no_ponteiro(move |window, cx| Tooltip::new(parte.na_tela()).build(window, cx))
+                        } else {
+                            s.child(div().flex_1().min_w_0().truncate().child(parte.na_tela()))
+                        }
+                    })
+                    .on_click(cx.listener(move |este, _, window, cx| este.ir_para(parte, window, cx)));
+                partes.push(item.into_any_element());
             }
-            GrupoDeOpcoes::new(Some(tr!("Voz").into())).linha(com(
-                LinhaDeOpcao::new("cfg-microfone", tr!("Microfone"))
-                    .info(tr!("O que o botão do microfone da caixa ouve. Se o escolhido não estiver ligado, vale o do sistema. A fala vira texto neste computador: o áudio não sai dele.")),
-                menu_escolha("cfg-microfone", ancora, opcoes, &config.microfone, "", gravar(m(), |c, v| c.microfone = v), window, cx),
-            ))
-        });
-        let (lembrar, alternar_lembrar) = (config.lembrar_arquivos, m());
-        let arquivos_grupo = GrupoDeOpcoes::new(Some(tr!("Arquivos").into())).linha(
-            LinhaDeOpcao::new("cfg-lembrar-arquivos", tr!("Lembrar filtros"))
-                .info(tr!("Mantém “Mostrar ignorados” e “Ignorar espaço em branco” como você deixou ao reabrir o Vitral."))
-                .interruptor(lembrar, move |ligado, _, cx| {
-                    alternar_lembrar.update(cx, |m, cx| m.mudar_config(|c| c.lembrar_arquivos = ligado, cx))
-                }),
-        );
-        let agentes = GrupoDeOpcoes::new(Some(tr!("Novas conversas").into()))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-modo", tr!("Modo"))
-                    .info(tr!("“Sem perguntar” é o mesmo do seu VS Code. Nos outros, os pedidos de permissão aparecem na conversa.")),
-                menu_escolha("cfg-permissao", ancora, modos, &config.permissao, &padrao.permissao, gravar(m(), |c, v| c.permissao = v), window, cx),
-            ))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-agente", tr!("Agente"))
-                    .info(tr!("O Codex é o agente de código da OpenAI, e o Gemini, o do Google (pelo Antigravity CLI). Cada um usa o login e o plano dele, e precisa estar instalado neste computador.")),
-                menu_escolha(
-                    "cfg-agente",
-                    ancora,
-                    // Os três de antes sempre; os ACP novos só instalados (a lista não fica com seis
-                    // linhas de "não achei").
-                    Agente::TODOS
-                        .into_iter()
-                        .filter(|a| !a.acp() || *a == Agente::Gemini || a.instalado())
-                        .map(|a| {
-                            let descricao = match a {
-                                Agente::Claude => tr!("Claude Code").to_string(),
-                                Agente::Codex if crate::agente_codex::instalado() => tr!("Codex, da OpenAI").into(),
-                                Agente::Codex => tr!("Não achei o Codex neste computador").into(),
-                                Agente::Gemini if crate::agente_gemini::instalado() => tr!("Gemini, do Google, pelo Antigravity CLI").into(),
-                                Agente::Gemini => tr!("Não achei o Antigravity CLI (agy) neste computador").into(),
-                                outro => outro.programa().to_string(),
-                            };
-                            Opcao::new(a.nome().to_lowercase(), a.nome()).descricao(descricao).simbolo(Simbolo::Marca(Marca::do_agente(a)))
-                        })
-                        .collect(),
-                    &config.agente_padrao.nome().to_lowercase(),
-                    "claude",
-                    gravar(m(), |c, v| {
-                        c.agente_padrao = Agente::TODOS.into_iter().find(|a| a.nome().eq_ignore_ascii_case(&v)).unwrap_or_default();
-                    }),
-                    window,
-                    cx,
-                ),
-            ))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-modelo-trab", tr!("Modelo"))
-                    .info(tr!("Padrão é o modelo que o seu Claude Code escolher. As versões exatas e as contas ficam no seletor de modelo da caixa.")),
-                menu_escolha(
-                    "cfg-modelo-trab",
-                    ancora,
-                    opcoes_de_modelo(tr!("O do seu Claude Code")),
-                    &config.modelo_chats,
-                    "",
-                    gravar(m(), |c, v| c.modelo_chats = v),
-                    window,
-                    cx,
-                ),
-            ))
-            .linha(
-                LinhaDeOpcao::new("cfg-paginas-navegador", tr!("Páginas pelo navegador"))
-                    .info(tr!("O navegador do Vitral abre num perfil próprio, sem os seus logins. O que pede login a IA pede para você fazer na página."))
-                    .descricao(if pelo_navegador {
-                        tr!("Ligado, as IAs abrem as páginas no navegador do Vitral, e você acompanha.")
-                    } else {
-                        tr!("Desligado, o Claude também lê páginas pelo WebFetch, sem você ver.")
-                    })
-                    .interruptor(pelo_navegador, move |ligado, _, cx| {
-                        alternar_navegador.update(cx, |m, cx| m.mudar_config(|c| c.paginas_pelo_navegador = ligado, cx))
-                    }),
-            );
-        let instrucoes_grupo = GrupoDeOpcoes::new(Some(tr!("Instruções").into())).linha({
-            let abrir = m();
-            let vazio = config.instrucoes.trim().is_empty();
-            let botao = botao_cfg("cfg-instrucoes-editar", if vazio { tr!("Escrever…") } else { tr!("Editar…") }, window, cx)
-                .on_click(move |_, window, cx| instrucoes::abrir(abrir.clone(), window, cx));
-            com(
-                LinhaDeOpcao::new("cfg-instrucoes", tr!("Para todas as conversas"))
-                    .info(
-                        tr!("O texto entra no fim do prompt de sistema de cada conversa, do Claude e do Codex, depois do que o Vitral já manda (a pasta da conversa e as regras dela). Vale a partir da próxima mensagem."),
-                    )
-                    .descricao(div().line_clamp(2).child(crate::prompts::resumo_das_instrucoes(&config.instrucoes))),
-                botao.into_any_element(),
-            )
-        });
-        // A versão nova dos agentes: consulta sozinha ao abrir a parte, ou só pelo botão.
-        let consulta_sozinha = config.consultar_versoes;
-        let mudar_consulta = m();
-        let versoes_grupo = GrupoDeOpcoes::new(Some(tr!("Versões").into()))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-consultar-versoes", tr!("Buscar versão nova"))
-                    .info(tr!("No automático, o Vitral avisa quando há versão nova do Claude Code ou do Codex. No manual, só quando você clica em “Consultar agora”.")),
-                ControleSegmentado::new(
-                    "cfg-consultar-versoes",
-                    [tr!("Automático"), tr!("Manual")].map(super::componentes::Segmento::new),
-                    usize::from(!consulta_sozinha),
-                    move |novo, _, cx| mudar_consulta.update(cx, |m, cx| m.mudar_config(|c| c.consultar_versoes = novo == 0, cx)),
-                )
-                .with_size(Size::Small)
-                .chapado(true)
-                .largura_total(estreito)
-                .into_any_element(),
-            ))
-            .when(!consulta_sozinha, |g| {
-                let botao = botao_cfg("cfg-consultar-agora", tr!("Consultar agora"), window, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.ler_os_instalados(true, cx)));
-                g.linha(com(
-                    LinhaDeOpcao::new("cfg-consultar-agora", tr!("Ver se há versão nova")),
-                    botao.into_any_element(),
-                ))
-            });
-        let memoria_grupo = GrupoDeOpcoes::new(Some(tr!("Memória da equipe").into()))
-            .linha({
-                let ligada = !config.memoria_da_equipe.is_empty();
-                let abrir = m();
-                LinhaDeOpcao::new("cfg-memoria-equipe", tr!("Conexão"))
-                    .info(
-                        tr!("Servidor ai-memory da empresa: as conversas do Claude consultam e registram o que vale para a equipe. O que você digita e a saída das ferramentas não saem deste computador."),
-                    )
-                    .descricao(if ligada { tr!("Ligada a {servidor}", servidor = config.memoria_da_equipe).to_string() } else { tr!("Desligada").to_string() })
-                    .controle(
-                        botao_cfg("cfg-memoria-equipe-abrir", if ligada { tr!("Trocar…") } else { tr!("Ligar…") }, window, cx)
-                            .on_click(move |_, window, cx| super::memoria_equipe::abrir(abrir.clone(), window, cx)),
-                    )
-            })
-            .linha(
-                LinhaDeOpcao::new("cfg-memoria", tr!("Guardar aprendizados"))
-                    .info(
-                        tr!("Depois de mexer em arquivos, o agente avalia uma vez se há algo a guardar na memória ou nas instruções do projeto."),
-                    )
-                    .interruptor(memoria, move |ligado, _, cx| {
-                        alternar_memoria.update(cx, |m, cx| m.mudar_config(|c| c.memoria_ao_terminar = ligado, cx))
-                    }),
-            );
-        // A versão do Claude Code e os servidores MCP dele num cartão só, como as outras partes.
-        let claude_grupo = self.grupo_do_claude(estreito, window, cx)
-            .linha(
-                LinhaDeOpcao::new("cfg-mcp", tr!("Servidores MCP"))
-                    .info(tr!("No Haiku, muitos servidores MCP estouram o contexto."))
-                    // A descrição acompanha o estado, como a da Memória da equipe: ligado, ela só
-                    // falava do desligado.
-                    .descricao(if mcp {
-                        tr!("Ligado, as conversas usam também os servidores do seu Claude Code.")
-                    } else {
-                        tr!("Desligado, só as ferramentas do Vitral.")
-                    })
-                    .interruptor(mcp, move |ligado, _, cx| {
-                        alternar_mcp.update(cx, |m, cx| m.mudar_config(|c| c.mcp_trabalhadores = ligado, cx))
-                    }),
-            )
-            // A lista dos servidores (era "Servidores MCP" no menu do logo).
-            .linha({
-                let janela = self.janela.clone();
-                let botao = botao_cfg("cfg-mcp-ver", tr!("Ver…"), window, cx)
-                    .on_click(move |_, window, cx| {
-                        let _ = janela.update(cx, |this, cx| this.abrir_mcp(window, cx));
-                    });
-                com(
-                    LinhaDeOpcao::new("cfg-mcp-lista", tr!("Lista dos servidores MCP")),
-                    botao.into_any_element(),
-                )
-            });
-
-        let (animacoes, sistema_sem) = movimento::animacoes(cx);
-        let segmentos = [tr!("Do sistema"), tr!("Não")].map(super::componentes::Segmento::new);
-        let atual = usize::from(animacoes == Animacoes::Desligadas);
-        let interface = GrupoDeOpcoes::new(Some(tr!("Interface").into()))
-            .linha(
-                LinhaDeOpcao::new("cfg-uso-no-canto", tr!("Uso do plano"))
-                    .info(tr!("Cada anel é a janela de 5 horas por fora e a da semana por dentro. O clique abre os detalhes e as contas."))
-                    // Os anéis voltaram para baixo do × no mesmo dia em que foram ao cabeçalho
-                    // (dono, 16/11/2026).
-                    .interruptor(uso_no_canto, move |ligado, _, cx| {
-                        alternar_uso.update(cx, |m, cx| m.mudar_config(|c| c.uso_no_canto = ligado, cx))
-                    }),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-anel-claude", tr!("Anel do Claude"))
-                    .interruptor(config.anel_claude, move |ligado, _, cx| {
-                        anel_claude.update(cx, |m, cx| m.mudar_config(|c| c.anel_claude = ligado, cx))
-                    }),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-anel-codex", tr!("Anel do Codex"))
-                    .interruptor(config.anel_codex, move |ligado, _, cx| {
-                        anel_codex.update(cx, |m, cx| m.mudar_config(|c| c.anel_codex = ligado, cx))
-                    }),
-            )
-            .linha(
-                LinhaDeOpcao::new("cfg-anel-gemini", tr!("Anel do Gemini"))
-                    .interruptor(config.anel_gemini, move |ligado, _, cx| {
-                        anel_gemini.update(cx, |m, cx| m.mudar_config(|c| c.anel_gemini = ligado, cx))
-                    }),
-            )
-            .linha(com(
-            LinhaDeOpcao::new("cfg-animacoes", tr!("Animações"))
-                .info(
-                    tr!("Desligadas, os popovers, os menus, as mensagens novas, a pílula dos segmentados e os anéis \
-                     aparecem direto no lugar, e o spinner fica parado. Vale para o app todo."),
-                )
-                .when(animacoes == Animacoes::SeguirGnome && sistema_sem, |l| l.descricao(SharedString::from(crate::i18n::traduzir(movimento::SISTEMA_SEM_ANIMACOES)))),
-            ControleSegmentado::new("cfg-animacoes", segmentos, atual, |novo, _, cx| {
-                let escolha = if novo == 1 { Animacoes::Desligadas } else { Animacoes::SeguirGnome };
-                movimento::escolher_animacoes(escolha, cx);
-            })
-            .with_size(Size::Small)
-                .chapado(true)
-            .largura_total(estreito)
-            .into_any_element(),
-        ));
-
-        let mudar_transparencia = m();
-        let interface = interface.linha(com(
-            LinhaDeOpcao::new("cfg-transparencia", tr!("Transparência"))
-                .info(
-                    tr!("Quanto o fundo azul da lista e o cinza da conversa deixam ver o que está atrás da janela.                      Com papel de parede claro, os níveis de cima deixam o texto mais fraco difícil de ler."),
-                ),
-            ControleSegmentado::new(
-                "cfg-transparencia",
-                crate::tema::NOMES_DA_TRANSPARENCIA.map(|n| super::componentes::Segmento::new(crate::i18n::traduzir(n))),
-                usize::from(config.transparencia.min(3)),
-                move |novo, _, cx| mudar_transparencia.update(cx, |m, cx| m.mudar_config(|c| c.transparencia = novo as u8, cx)),
-            )
-            .with_size(Size::Small)
-                .chapado(true)
-            .largura_total(estreito)
-            .into_any_element(),
-        ));
-
-        let mudar_numeros = m();
-        let interface = interface.linha(com(
-            LinhaDeOpcao::new("cfg-numeros", tr!("Números"))
-                .info(tr!("Os números ligam a aba à conversa na lista (e valem para o Alt+1 a 4). “Com Ctrl” mostra só enquanto você segura o Ctrl.")),
-            ControleSegmentado::new(
-                "cfg-numeros",
-                [tr!("Sempre"), tr!("Com Ctrl")].map(super::componentes::Segmento::new),
-                usize::from(config.numeros_so_com_ctrl),
-                move |novo, _, cx| mudar_numeros.update(cx, |m, cx| m.mudar_config(|c| c.numeros_so_com_ctrl = novo == 1, cx)),
-            )
-            .with_size(Size::Small)
-                .chapado(true)
-            .largura_total(estreito)
-            .into_any_element(),
-        ));
-
-        let zoom_de_agora = zoom::porcentagem(cx);
-        let tamanho = GrupoDeOpcoes::new(Some(tr!("Tamanho").into()))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-zoom", tr!("Zoom"))
-                    .info(tr!("O mesmo zoom do Ctrl+roda, do Ctrl+= e do Ctrl+-: a lista, a caixa de mensagem, os menus e as conversas.")),
-                Contador::new("cfg-zoom", zoom_de_agora, zoom::FAIXA, move |novo, _, cx| zoom::mudar(if novo > zoom_de_agora { 1 } else { -1 }, cx))
-                    .sufixo(SUFIXO_DE_PORCENTO)
-                    .map(solto),
-            ))
-            .linha(com(
-                LinhaDeOpcao::new("cfg-letra", tr!("Letra"))
-                    .info(tr!("Muda só as mensagens: o texto, o código e os cartões delas. A lista, a caixa de mensagem e os menus seguem o zoom.")),
-                contador("cfg-letra", &crate::tema::LETRAS_DA_CONVERSA, config.letra_da_conversa, m(), |c, v| c.letra_da_conversa = v)
-                    .sufixo(SUFIXO_DE_PORCENTO)
-                    .map(solto),
-            ))
-            .linha({
-                let alternar = m();
-                LinhaDeOpcao::new("cfg-letra-caixa", tr!("Também na caixa"))
-                    .info(tr!("A caixa de mensagem usa o mesmo tamanho de letra das mensagens."))
-                    .interruptor(config.letra_na_caixa, move |ligado, _, cx| {
-                        alternar.update(cx, |m, cx| m.mudar_config(|c| c.letra_na_caixa = ligado, cx))
-                    })
-            });
-
-        // O diagnóstico para pedir ajuda, na parte das Atualizações (é do Vitral, não dos chats).
-        // A pasta de dados (era "Abrir a pasta de dados" no menu do logo).
-        let pasta_de_dados = {
-            let pasta = self.motor.read(cx).dados.pasta.clone();
-            let descricao = super::dialogos::com_til(&pasta);
-            let botao = botao_cfg("cfg-pasta-dados-abrir", tr!("Abrir"), window, cx)
-                .on_click(move |_, _, cx| crate::sistema::abrir_pasta(&pasta, cx));
-            com(
-                LinhaDeOpcao::new("cfg-pasta-dados", tr!("Pasta de dados")).descricao(descricao),
-                botao.into_any_element(),
-            )
-        };
-        let ajuda = GrupoDeOpcoes::new(Some(tr!("Ajuda").into())).linha(pasta_de_dados).linha({
-            let botao = botao_cfg("cfg-diagnostico-copiar", tr!("Copiar"), window, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(this.diagnostico(cx)));
-                    this.diagnostico_copiado = true;
-                    cx.notify();
-                }));
-            com(
-                LinhaDeOpcao::new("cfg-diagnostico", tr!("Diagnóstico"))
-                    .info(
-                        tr!("Um texto com a versão do Vitral, do Claude Code e do Codex, o sistema, onde ficam os dados, as \
-                         opções ligadas e as últimas 40 linhas do registro de quedas. O que tem cara de chave ou token é \
-                         coberto, a pasta pessoal vira ~, e nenhuma conversa entra."),
-                    )
-                    .descricao(if self.diagnostico_copiado {
-                        tr!("Copiado. Cole no pedido de ajuda.")
-                    } else {
-                        tr!("Versões, sistema, caminhos e quedas. Sem chaves nem conversas.")
-                    }),
-                botao.into_any_element(),
-            )
-        });
-
-        // Notificações (protótipo Linear, 25/11/2026): o aviso dentro do app e o do sistema.
-        let notificacoes_grupo = GrupoDeOpcoes::new(None)
-            .linha(
-                // Rodada de uso, item 3.1 (dono, 16/11/2026).
-                LinhaDeOpcao::new("cfg-avisos-no-app", tr!("No app"))
-                    .info(tr!("Só para conversa fora de vista e só para o que trava trabalho: pedido de permissão, plano para aprovar e falha. O aviso fica até ser respondido e nunca pega o foco da caixa."))
-                    .interruptor(avisos_no_app, move |ligado, _, cx| {
-                        alternar_avisos.update(cx, |m, cx| m.mudar_config(|c| c.avisos_no_app = ligado, cx))
-                    }),
-            )
-            .linha({
-                let botao = botao_cfg("cfg-notificacao-testar", tr!("Testar"), window, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.teste_da_notificacao = Some(this.motor.read(cx).testar_notificacao());
-                        cx.notify();
-                    }));
-                let linha = LinhaDeOpcao::new("cfg-notificacao", tr!("No sistema"))
-                    .info(
-                        tr!("Clicar na notificação abre a conversa. A permissão se responde dentro do app, nunca na \
-                         notificação. O pedido de permissão e a queda com erro ficam na tela até o clique."),
-                    )
-                    .descricao(match &self.teste_da_notificacao {
-                        Some(Ok(())) => tr!("Enviada. Não apareceu? Veja o Não perturbe do sistema."),
-                        _ => tr!("Com a janela atrás, quando uma conversa termina, pede permissão ou falha."),
-                    });
-                let linha = match &self.teste_da_notificacao {
-                    Some(Err(erro)) => linha.aviso(erro.clone()),
-                    _ => linha,
-                };
-                com(linha, botao.into_any_element())
-            });
-        let revisao_grupos = self.grupos_da_revisao(&config, window, cx);
-        let contas_grupos = self.grupos_das_contas(window, cx);
-        let atalhos_grupos = grupos_dos_atalhos();
-        let trabalhando = self.motor.read(cx).trabalhando();
-        let atualizacoes = Vista::da_global(cx).map(|vista| grupo_de_atualizacoes(&vista, trabalhando, estreito, window, cx));
-
-        let grupos: Vec<AnyElement> = match self.parte {
-            Parte::Chats => vec![
-                conversas.into_any_element(),
-                abas_grupo.into_any_element(),
-                caixa_grupo.into_any_element(),
-            ]
-            .into_iter()
-            .chain(voz_grupo.map(IntoElement::into_any_element))
-            .chain(std::iter::once(arquivos_grupo.into_any_element()))
-            .collect(),
-            Parte::Agentes => self
-                .grupos_das_ias(estreito, window, cx)
-                .into_iter()
-                .map(IntoElement::into_any_element)
-                .chain([
-                agentes.into_any_element(),
-                instrucoes_grupo.into_any_element(),
-                versoes_grupo.into_any_element(),
-                ])
-                .collect(),
-            // Os bots: a lista e os campos do escolhido (dono, 30/11/2026: "as configurações têm
-            // que ficar na parte de configurações").
-            Parte::Bots => self.bots.clone().map(IntoElement::into_any_element).into_iter().collect(),
-            Parte::Revisao => revisao_grupos,
-            Parte::Notificacoes => vec![notificacoes_grupo.into_any_element()],
-            Parte::Celular => self.grupos_do_celular(estreito, window, cx),
-            Parte::Memoria => vec![memoria_grupo.into_any_element()],
-            Parte::Aparencia => std::iter::once(self.grupo_da_lingua(window, cx).into_any_element())
-                .chain(std::iter::once(tamanho.into_any_element()))
-                .chain(self.grupos_das_cores(&config.paleta, estreito, window, cx))
-                .chain([interface.into_any_element()])
-                .collect(),
-            Parte::Atalhos => atalhos_grupos,
-            Parte::ClaudeCode => std::iter::once(claude_grupo.into_any_element()).chain(contas_grupos).collect(),
-            Parte::Codex => vec![
-                self.grupo_do_agente(Agente::Codex, estreito, window, cx).into_any_element(),
-                self.grupo_das_contas_codex(window, cx).into_any_element(),
-            ],
-            Parte::Gemini => vec![self.grupo_do_agente(Agente::Gemini, estreito, window, cx).into_any_element()],
-            Parte::Atualizacoes => {
-                atualizacoes.into_iter().map(IntoElement::into_any_element).chain([ajuda.into_any_element()]).collect()
-            }
-            Parte::OutraIa(agente) => vec![self.grupo_da_ia_acp(agente, window, cx).into_any_element()],
-        };
-        // A coluna das partes (protótipo Linear, 25/11/2026): o título "Configurações" no alto e as
-        // partes de 26, com o ícone de 14; a escolhida no azul do escolhido. No diálogo estreito, só
-        // o ícone, com o nome na dica.
-        let atual = self.parte;
-        let entra_de = self.entra_de.take();
-        let partes = Parte::TODAS.into_iter().map(|parte| {
-            let escolhida = parte == atual.na_coluna();
-            div()
-                .id(SharedString::from(format!("cfg-parte-{}", parte.nome())))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(linear::PASSO_VAO)
-                .h(r(26.))
-                .px(esp::E8)
-                .rounded(raio::CONTROLE)
-                .cursor_pointer()
-                .text_size(r(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if escolhida { Cores::texto() } else { Cores::texto_da_lista() })
-                // O fundo do escolhido é o marcador da coluna, que desliza (abaixo).
-                .when(!escolhida, |s| s.hover(|s| s.bg(Cores::hover()).text_color(Cores::texto())))
-                .child(div().flex_none().text_color(if escolhida { Cores::texto() } else { Cores::tenue_da_lista() }).child(parte.simbolo().desenhar(14., window)))
-                .when(!estreito, |s| s.child(crate::i18n::traduzir(parte.nome())))
-                .when(estreito, |s| s.dica_no_ponteiro(move |window, cx| Tooltip::new(SharedString::from(crate::i18n::traduzir(parte.nome()))).build(window, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| this.ir_para(parte, cx)))
-        });
-        // O marcador da parte escolhida desliza pela coluna (o `.cfg-nav` do protótipo): partes de
-        // 26, embaixo do título (também de 26) quando ele aparece.
-        let escolhida = Parte::TODAS.iter().position(|p| *p == atual.na_coluna());
-        let topo_das_partes = 8. + if estreito { 0. } else { 26. };
-        let coluna = v_flex()
-            .relative()
+        }
+        // O passo de 1: a posição já vem em pontos, porque o vão entre as turmas quebra a conta por
+        // linhas.
+        let marcador = movimento::marcador("marcador-das-configuracoes", marcada, 0., 1., ALTURA_DA_PARTE, Cores::selecao(), raio::controle());
+        let titulo = div()
             .flex_none()
-            .w(if estreito { r(40.) } else { r(168.) })
+            .h(r(26.))
+            .px(esp::E8)
+            .flex()
+            .items_center()
+            .text_size(r(14.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(Cores::texto())
+            .child(tr!("Configurações"));
+        v_flex()
+            .flex_none()
+            .w(if estreito { r(40.) } else { r(184.) })
             .h_full()
-            .py(esp::E8)
+            .pt(esp::E8)
             .px(linear::CAIXA_BAIXO)
+            .gap(esp::E8)
+            .when(!estreito, |d| d.child(titulo).child(campo_de_busca_pequeno("cfg-busca", &self.busca, window, cx).flex_none().bg(Cores::caixa_preta())))
             .child(
-                div().absolute().top_0().left(linear::CAIXA_BAIXO).right(linear::CAIXA_BAIXO).bottom_0().child(movimento::marcador(
-                    "marcador-das-configuracoes",
-                    escolhida,
-                    topo_das_partes,
-                    26.,
-                    26.,
-                    Cores::selecao(),
-                    raio::controle(),
-                )),
+                div().id("cfg-partes").flex_1().min_h_0().overflow_y_scroll().pb(esp::E8).child(
+                    v_flex()
+                        .relative()
+                        .child(div().absolute().top_0().left_0().right_0().bottom_0().child(marcador))
+                        .children(partes),
+                ),
             )
-            .when(!estreito, |s| {
-                s.child(
-                    div()
-                        .flex_none()
-                        .h(r(26.))
-                        .px(esp::E8)
-                        .flex()
-                        .items_center()
-                        .text_size(r(14.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(Cores::texto())
-                        .child(tr!("Configurações")),
-                )
+    }
+
+    /// O alto do lado direito: o nome da parte, o Restaurar (só com algo trocado nela) e o Fechar.
+    fn cabeca(&self, estreito: bool, buscando: bool, trocada: bool, window: &Window, cx: &Context<Self>) -> Div {
+        let atual = self.parte;
+        let botao = |id: &'static str, rotulo: SharedString| {
+            botao_fantasma(id, None, rotulo, TamanhoBotao::Caixa, window, cx).h(r(26.)).text_size(r(11.5)).text_color(Cores::tenue())
+        };
+        let restaurar = if self.volta.as_ref().is_some_and(|v| v.onde.is_none_or(|onde| onde == atual)) {
+            Some(botao("cfg-desfazer", tr!("Desfazer")).on_click(cx.listener(|este, _, window, cx| este.desfazer_a_volta(window, cx))))
+        } else {
+            trocada.then(|| {
+                botao("cfg-restaurar", tr!("Restaurar"))
+                    .tooltip(tr!("Voltar esta parte ao padrão"))
+                    .on_click(cx.listener(move |este, _, window, cx| este.restaurar(Some(atual), window, cx)))
             })
-            .children(partes);
-        let fechar = botao_icone("cfg-fechar", Lucide::X, tr!("Fechar (Esc)"), TamanhoBotao::Caixa, window, cx).on_click(|_, window, cx| window.close_dialog(cx));
-        // Na parte de uma IA, a seta volta à lista das IAs, em Agentes.
-        let voltar = (atual.na_coluna() != atual).then(|| {
-            botao_icone("cfg-voltar", Lucide::ArrowLeft, tr!("Voltar a Agentes"), TamanhoBotao::Caixa, window, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.ir_para(Parte::Agentes, cx)))
+        };
+        let lupa = (estreito && !self.busca_aberta).then(|| {
+            botao_icone("cfg-lupa", Lucide::Search, tr!("Buscar"), TamanhoBotao::Caixa, window, cx).on_click(cx.listener(|este, _, window, cx| este.focar_a_busca(window, cx)))
         });
-        let cabeca = h_flex()
+        // Na parte de uma IA, a seta volta à lista das IAs, em Agentes.
+        let voltar = (!buscando && atual.na_coluna() != atual).then(|| {
+            botao_icone("cfg-voltar", Lucide::ArrowLeft, tr!("Voltar a Agentes"), TamanhoBotao::Caixa, window, cx)
+                .on_click(cx.listener(|este, _, window, cx| este.ir_para(Parte::Agentes, window, cx)))
+        });
+        let titulo = if estreito && self.busca_aberta {
+            div().flex_1().min_w_0().child(campo_de_busca_pequeno("cfg-busca", &self.busca, window, cx).h(r(26.)).bg(Cores::caixa_preta()))
+        } else {
+            let nome = if buscando { tr!("Resultados") } else { atual.na_tela() };
+            div().flex_1().min_w_0().truncate().text_size(r(14.)).font_weight(FontWeight::BOLD).text_color(Cores::texto()).child(nome)
+        };
+        h_flex()
             .flex_none()
             .h(r(26.))
             // Na coluna dos títulos das linhas; com a seta de voltar, ela é que começa na margem.
             .pl(if voltar.is_some() { esp::E4 } else { dentro_da_borda(12.) })
             .gap(esp::E4)
             .children(voltar)
-            .child(div().flex_1().text_size(r(14.)).font_weight(FontWeight::BOLD).text_color(Cores::texto()).child(crate::i18n::traduzir(atual.nome())))
-            .child(fechar);
+            .child(titulo)
+            .children(restaurar.filter(|_| !buscando))
+            .children(lupa)
+            .child(botao_icone("cfg-fechar", Lucide::X, tr!("Fechar (Esc)"), TamanhoBotao::Caixa, window, cx).on_click(|_, window, cx| window.close_dialog(cx)))
+    }
+}
+
+impl Render for Configuracoes {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let termos = busca::palavras(&self.busca.read(cx).value());
+        let buscando = !termos.is_empty();
+        if self.parte == Parte::Bots && !buscando && self.bots.is_none() {
+            let (motor, janela, bot) = (self.motor.clone(), self.janela.clone(), self.bot_pedido.take().map(super::bots::Escolha::Bot));
+            self.bots = Some(cx.new(|cx| super::bots::TelaDoTime::new(motor, janela, super::bots::Modo::Configurar, bot, window, cx)));
+        }
+        if self.parte == Parte::Aparencia || buscando {
+            self.preparar_cores(window, cx);
+        }
+        let entra_de = self.entra_de.take();
+        let estreito = estreito(window, LARGURA_DAS_CONFIGURACOES);
+        let altura = altura_do_corpo(
+            f32::from(window.viewport_size().height),
+            f32::from(tam(window, ALTURA_DAS_CONFIGURACOES)),
+            f32::from(tam(window, FOLGA_DO_DIALOGO)),
+            f32::from(tam(window, MENOR_CORPO)),
+        );
+        let config = self.motor.read(cx).config.clone();
+        let em_json = padrao::em_json(&config);
+        let (window, cx): (&Window, &Context<Self>) = (window, cx);
+        let atual = self.parte;
+        let tela = Tela { motor: self.motor.clone(), config: &config, estreito, window, cx };
+        let mostra: Vec<AnyElement> = if buscando {
+            self.achados(&termos, &tela, &em_json, cx)
+        } else {
+            self.blocos(atual, &tela, cx)
+                .into_iter()
+                .enumerate()
+                .map(|(i, bloco)| match bloco {
+                    Bloco::Grupo(grupo) => {
+                        // O nome da parte já está no alto (a parte de uma IA).
+                        let repete = i == 0 && grupo.titulo() == Some(&atual.na_tela());
+                        let grupo = if repete { grupo.sem_titulo() } else { grupo };
+                        grupo.cada_opcao(|l| self.com_o_voltar(l, &em_json, cx)).into_any_element()
+                    }
+                    Bloco::Peca(peca) => peca,
+                })
+                .collect()
+        };
+        let qual = if buscando { "busca" } else { atual.nome() };
+        // A parte escolhida entra com fade e desliza do lado para onde se foi (de baixo descendo na
+        // coluna, de cima subindo); abrir as Configurações não anima aqui (o diálogo já entra).
+        let mostra = movimento::entrada_em(
+            SharedString::from(format!("cfg-mostra-{qual}")),
+            entra_de.is_some(),
+            entra_de.unwrap_or(movimento::De::Parado),
+            movimento::PAINEL,
+            v_flex().w_full().gap(esp::E8).children(mostra),
+        );
         div()
+            .track_focus(&self.foco)
+            .on_action(cx.listener(|este, _: &BuscarNaConversa, window, cx| este.focar_a_busca(window, cx)))
+            // O Esc limpa a busca antes de fechar, e o Enter dela não fecha o diálogo.
+            .on_action(cx.listener(move |este, _: &Cancel, window, cx| {
+                if este.busca.read(cx).value().is_empty() && !(estreito && este.busca_aberta) {
+                    return cx.propagate();
+                }
+                este.limpar_a_busca(window, cx);
+                if estreito {
+                    window.focus(&este.foco, cx);
+                }
+            }))
+            .on_action(|_: &Confirm, _, _| {})
+            .on_key_down(cx.listener(Self::tecla_para_a_busca))
             .flex()
-            .h(px(altura_do_corpo(
-                f32::from(window.viewport_size().height),
-                f32::from(tam(window, ALTURA_DAS_CONFIGURACOES)),
-                f32::from(tam(window, FOLGA_DO_DIALOGO)),
-                f32::from(tam(window, MENOR_CORPO)),
-            )))
-            .child(coluna)
+            .h(px(altura))
+            .child(self.coluna(estreito, buscando, window, cx))
             .child(
                 v_flex()
                     .relative()
@@ -2298,27 +1772,18 @@ impl Render for Configuracoes {
                     .min_w_0()
                     .h_full()
                     .pt(esp::E8)
-                    .pl(linear::SECAO_LADO)
-                    .pr(linear::SECAO_LADO)
-                    .child(cabeca)
+                    .px(linear::SECAO_LADO)
+                    .child(self.cabeca(estreito, buscando, padrao::mudou(&em_json, atual.campos()), window, cx))
                     .child(
-                        v_flex()
-                            .id("cfg-parte")
+                        div()
+                            // Uma rolagem para cada parte: com uma só, a próxima abria no meio.
+                            .id(SharedString::from(format!("cfg-rola-{qual}")))
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
                             .pt(linear::CONTEXTO_VAO)
                             .pb(esp::E24)
-                            // A parte escolhida entra com fade e desliza do lado para onde se foi (de
-                            // baixo descendo na coluna, de cima subindo); abrir as Configurações não
-                            // anima aqui (o diálogo já entra).
-                            .child(movimento::entrada_em(
-                                SharedString::from(format!("cfg-mostra-{}", atual.nome())),
-                                entra_de.is_some(),
-                                entra_de.unwrap_or(movimento::De::Parado),
-                                movimento::PAINEL,
-                                v_flex().w_full().gap(esp::E8).children(grupos),
-                            )),
+                            .child(mostra),
                     )
                     // O pé esmaece na folga do fim: a linha que passa da borda não fica cortada a seco.
                     .child(div().absolute().left_0().right_0().bottom_0().h(esp::E24).rounded_br(raio::PECA).bg(crate::tema::gradiente_do_pe(Cores::preto()))),
@@ -2328,7 +1793,7 @@ impl Render for Configuracoes {
 
 #[cfg(test)]
 mod testes {
-    use super::{Atualizacao, Login, Parte, altura_do_corpo, letra_sobre, linha_do_claude, texto_do_estado, vizinhos};
+    use super::{Atualizacao, Login, altura_do_corpo, letra_sobre, linha_do_claude, texto_do_estado, vizinhos};
 
     #[test]
     fn o_estado_da_ia_diz_versao_login_e_a_nova() {
@@ -2361,18 +1826,6 @@ mod testes {
         assert_eq!(altura_do_corpo(920., 780., 225., 360.), 695.);
         // Janela minúscula: o piso.
         assert_eq!(altura_do_corpo(300., 780., 225., 360.), 360.);
-    }
-
-    /// As partes da 0.9.6 continuam as mesmas, na mesma ordem, os Perfis entraram depois dos
-    /// Agentes e o Codex e o Gemini, depois do Claude Code; cada nome é um só, e cabe na coluna.
-    #[test]
-    fn as_partes_da_coluna_sao_as_do_prototipo() {
-        // Protótipo Linear (25/11/2026): entram Revisão, Notificações e Atalhos; os Perfis saem. As
-        // Contas ficam dentro do Claude Code (são só do Claude).
-        let nomes: Vec<&str> = Parte::TODAS.into_iter().map(Parte::nome).collect();
-        // As IAs (Claude Code, Codex, Gemini) moram dentro de Agentes desde 26/11/2026.
-        // Os Bots entraram em 30/11/2026, depois dos Agentes. O Celular, em 29/12/2026.
-        assert_eq!(nomes, ["Conversas", "Agentes", "Bots", "Revisão", "Notificações", "Celular", "Memória", "Aparência", "Atalhos", "Atualizações"]);
     }
 
     #[test]

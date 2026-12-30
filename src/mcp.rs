@@ -391,7 +391,7 @@ fn definicao(nome: &str) -> Option<Value> {
             "Abre um endereço da web no navegador embutido do Vitral (à vista do usuário, num perfil sem os logins \
              dele) e devolve o título, o texto à vista da página e, numerado, o que dá para clicar ou preencher. É o \
              jeito padrão de abrir uma página que não pede login, no lugar de WebFetch ou curl. Com `aparelho` \
-             \"celular\" a aba passa a ser um celular (390x844, densidade 3, navegador do Android e toque) até voltar \
+             \"celular\" a aba passa a ser um celular (390x844 se o usuário não escolheu outro, navegador do Android e toque) até voltar \
              com \"computador\".",
             com_espera(json!({
                 "url": { "type": "string", "description": "o endereço (https://…), ou palavras para buscar" },

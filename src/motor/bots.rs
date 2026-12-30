@@ -219,6 +219,8 @@ impl Motor {
             c.titulo = bot.nome.clone();
             c.agente = bot.agente;
             c.modelo = bot.modelo.clone();
+            // O esforço padrão é das suas conversas: o do bot é o do modelo dele.
+            c.esforco = None;
             c.bot = Some(id.to_string());
         }
         if let Some(b) = self.time.bots.iter_mut().find(|b| b.id == id) {
@@ -871,7 +873,7 @@ impl Motor {
         }
         let chat = fluxo.corrida.as_ref().and_then(|c| fluxo.etapas.get(c.etapa.min(fluxo.etapas.len().saturating_sub(1)))).and_then(|e| self.time.bot(&e.bot)).and_then(|b| b.chat.clone());
         if let Some(chat) = chat.and_then(|c| self.chat_mut(&c).map(Chat::copia_sem_itens)) {
-            self.notificar(&chat, texto, urgente);
+            self.notificar(&chat, texto, Assunto::Bots(urgente));
         }
     }
 

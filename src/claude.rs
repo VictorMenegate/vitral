@@ -48,6 +48,8 @@ pub struct Opcoes {
     /// Ultracode neste turno: `--effort ultracode` (Extra mais fluxos de agentes), com os fluxos
     /// ligados nas configurações e o limite de agentes ao mesmo tempo.
     pub ultracode: bool,
+    /// Quantos agentes de um fluxo rodam ao mesmo tempo (`Config.agentes_do_ultracode`).
+    pub agentes_por_vez: u32,
     /// `CLAUDE_CONFIG_DIR` de uma conta extra; `None` é o login normal.
     pub pasta_conta: Option<PathBuf>,
     /// O ambiente da conta do Codex (`CODEX_HOME` e `CODEX_SQLITE_HOME` de uma conta extra; vazio
@@ -259,8 +261,9 @@ pub const VERSAO_ULTRACODE: Versao = (2, 1, 278);
 /// have access to it", com `[claude-code:unrecognized_model]` no stderr.
 pub const VERSAO_MODELOS_EXATOS: Versao = (2, 1, 280);
 
-/// Agentes de um fluxo rodando ao mesmo tempo, em todo turno (o padrão do Claude Code seria 6
-/// neste PC, e a fonte não segura a carga). O limite vale por fluxo.
+/// Agentes de um fluxo rodando ao mesmo tempo, em todo turno, sem outra escolha em Configurações ›
+/// Agentes (o padrão do Claude Code seria 6 neste PC, e a fonte não segura a carga). O limite vale
+/// por fluxo.
 pub const AGENTES_DO_ULTRACODE: u32 = 3;
 
 /// Uma mensagem para o Claude: texto e imagens anexadas.
@@ -1033,7 +1036,7 @@ fn ambiente(opcoes: &Opcoes) -> Vec<(String, String)> {
     por(CHECKPOINTS, "1".into());
     // Em todo turno: um fluxo que escape da opção (num Claude Code que o deixe passar) também
     // fica no limite.
-    por("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS", AGENTES_DO_ULTRACODE.to_string());
+    por("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS", opcoes.agentes_por_vez.max(1).to_string());
     // Com a entrada fechada, o Claude Code espera os agentes que ficaram em segundo plano e, no
     // padrão, corta em 10 min: "Background tasks still running after 600s; terminating". Quem
     // deixa agente em segundo plano não é só o Ultracode — a ferramenta de agente de um turno
@@ -2935,6 +2938,7 @@ mod testes {
             mcp_da_equipe: None,
             eventos_de_hook: false,
             raciocinio_resumido: false,
+            agentes_por_vez: AGENTES_DO_ULTRACODE,
         }
     }
 
@@ -2955,6 +2959,12 @@ mod testes {
         let env = ambiente(&normal);
         assert!(env.contains(&("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS".into(), "3".into())));
         assert!(env.contains(&("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS".into(), "0".into())));
+
+        // O número escolhido nas Configurações; nunca zero, que pararia o fluxo.
+        for (escolhido, vai) in [(6, "6"), (0, "1")] {
+            let env = ambiente(&Opcoes { agentes_por_vez: escolhido, ..opcoes() });
+            assert!(env.contains(&("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS".into(), vai.into())));
+        }
 
         let ultracode = Opcoes { ultracode: true, ..opcoes() };
         let args = argumentos(&ultracode);
@@ -3345,6 +3355,7 @@ mod testes_do_ask_de_hook {
             mcp_da_equipe: None,
             eventos_de_hook: true,
             raciocinio_resumido: true,
+            agentes_por_vez: AGENTES_DO_ULTRACODE,
         }
     }
 
@@ -3875,6 +3886,7 @@ mod testes_do_turno_ao_vivo {
             mcp_da_equipe: None,
             eventos_de_hook: true,
             raciocinio_resumido: true,
+            agentes_por_vez: AGENTES_DO_ULTRACODE,
         }
     }
 
@@ -4420,6 +4432,7 @@ mod testes_da_pergunta_do_plano_e_da_compactacao {
             mcp_da_equipe: None,
             eventos_de_hook: true,
             raciocinio_resumido: true,
+            agentes_por_vez: AGENTES_DO_ULTRACODE,
         }
     }
 
@@ -4933,6 +4946,7 @@ mod testes_do_codex_de_verdade {
             mcp_da_equipe: None,
             eventos_de_hook: false,
             raciocinio_resumido: false,
+            agentes_por_vez: AGENTES_DO_ULTRACODE,
         }
     }
 

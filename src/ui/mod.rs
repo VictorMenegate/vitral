@@ -36,7 +36,7 @@ mod figuras;
 mod fila;
 mod fileira;
 mod git_da_pasta;
-mod imagens;
+pub(crate) mod imagens;
 mod lateral;
 mod links_arquivo;
 mod mapa_agentes;
@@ -95,6 +95,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::{
+    escolhas::AoAbrir,
     modelo::{self, Reforco},
     motor::Motor,
     tema::{Cores, Lucide, esp, r, tam},
@@ -600,7 +601,7 @@ pub struct Janela {
     vistos_no_canto: movimento::JaVistos,
     rolagem_lista: ScrollHandle,
     /// Seções da lista recolhidas ("Mais antigas" começa assim).
-    secoes_recolhidas: HashSet<&'static str>,
+    secoes_recolhidas: HashSet<String>,
     /// Quando as Ideias fecharam: as conversas voltam subindo (o `.colunas` do protótipo).
     voltou_do_quadro_em: Option<std::time::Instant>,
     /// Qual era o chat escolhido no último desenho da lista, onde a linha dele estava (do topo do
@@ -1191,7 +1192,7 @@ impl Janela {
             direita_ja_vista: false,
             vistos_no_canto: Default::default(),
             rolagem_lista: ScrollHandle::new(),
-            secoes_recolhidas: HashSet::from(RECOLHIDAS_DE_INICIO),
+            secoes_recolhidas: RECOLHIDAS_DE_INICIO.map(str::to_string).into(),
             voltou_do_quadro_em: None,
             marcador_da_lista: std::rc::Rc::new(std::cell::Cell::new(None)),
             topo_da_lista: std::rc::Rc::new(std::cell::Cell::new(0.)),
@@ -1335,13 +1336,17 @@ impl Janela {
     /// O Esc que para o turno (na caixa ou fora dela). Quando parar derrubaria o processo inteiro
     /// (agentes em segundo plano, Ultracode), o primeiro Esc só arma, e a linha de estado diz "Esc
     /// de novo para parar os N agentes" por 3 s; o botão Parar continua parando direto (dono,
-    /// 16/11/2026: rodada de uso, item 6.2).
+    /// 16/11/2026: rodada de uso, item 6.2). "Esc para parar" pode pedir sempre um, ou sempre dois.
     pub(super) fn esc_no_turno(&mut self, chat: &str, cx: &mut Context<Self>) {
         let Some(motor) = self.motor.clone() else {
             return;
         };
         let armado = self.esc_armado.as_ref().is_some_and(|(c, quando)| c == chat && quando.elapsed() < ESC_ARMADO);
-        if motor.read(cx).parar_custa_caro(chat) && !armado {
+        let para = {
+            let m = motor.read(cx);
+            crate::opcoes::para_no_primeiro_esc(m.config.esc_para, m.parar_custa_caro(chat))
+        };
+        if !para && !armado {
             self.esc_armado = Some((chat.to_string(), std::time::Instant::now()));
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(ESC_ARMADO).await;
@@ -1873,8 +1878,9 @@ impl Janela {
             }
             cx.notify();
         }));
-        // Abre no último chat aberto (ou no mais recente); os avisos da abertura vão para a tela.
+        // Abre como a pessoa escolheu ("Ao abrir"); os avisos da abertura vão para a tela.
         let m = motor.read(cx);
+        let ao_abrir = m.config.ao_abrir;
         let interface = zoom::interface();
         let lido = |chave: &str| interface.as_ref().and_then(|i| i.get(chave)?.as_str().map(str::to_string));
         // Abre no último chat aberto e, sem ele, no mais recente.
@@ -1887,17 +1893,25 @@ impl Janela {
                 .map(|c| c.id.clone())
         });
         self.ultimo_chat = ultimo;
+        // A conversa mais recente ainda está vazia: ela é a "nova" de quem abre numa conversa nova
+        // (senão cada abertura deixaria mais uma vazia na lista).
+        let recente_vazia = recente.as_ref().and_then(|id| m.chat(id)).is_some_and(|c| c.itens.is_empty() && c.bot.is_none());
+        // As seções da lista como ficaram.
+        if let Some(recolhidas) = interface.as_ref().and_then(|i| i.get(lateral::CHAVE_DAS_RECOLHIDAS)?.as_array()) {
+            self.secoes_recolhidas = recolhidas.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        }
         // A aba Arquivos abre como ficou, se "Lembrar o que a aba Arquivos mostra" está ligado.
         let c = &m.config;
         self.mostrar_ignorados = crate::opcoes::valor_ao_abrir(c.lembrar_arquivos, c.arquivos_mostrar_ignorados);
         self.diff_sem_espaco = crate::opcoes::valor_ao_abrir(c.lembrar_arquivos, c.diff_sem_espaco);
         // Como a janela estava ao fechar, e quais chats de lá ainda dá para abrir (os apagados e
-        // os arquivados nesse meio tempo ficam de fora).
+        // os arquivados nesse meio tempo ficam de fora). Sem "Como estava", nenhum: do arranjo
+        // ficam as larguras e o tamanho da janela.
         let guardado = arranjo::Arranjo::ler(interface.as_ref());
         let abriveis: HashSet<String> = m
             .chats
             .iter()
-            .filter(|c| !c.arquivado)
+            .filter(|c| !c.arquivado && ao_abrir == AoAbrir::Arranjo)
             .map(|c| c.id.clone())
             .collect();
         self.painel = interface.as_ref().and_then(|i| i.get("painel")?.as_bool()).unwrap_or(false);
@@ -1918,11 +1932,19 @@ impl Janela {
         motor.update(cx, |m, _| m.com_rascunho = com_rascunho);
         let avisos = motor.update(cx, |m, _| std::mem::take(&mut m.avisos_ao_abrir));
         let aberturas = motor.update(cx, |m, _| std::mem::take(&mut m.aberturas));
+        // A janela abre para a conversa de um aviso clicado, ou para a pasta de `vitral <pasta>`: a
+        // "Nova conversa" do abrir só deixaria uma vazia na lista.
+        let ja_pediram = !aberturas.is_empty() || motor.read(cx).pedido_de_abrir.is_some();
         self.motor = Some(motor);
         // A janela volta como estava (as conversas lado a lado, as abas, as larguras); sem nada
-        // guardado, abre no último chat.
-        if !self.reabrir_arranjo(guardado, |id| abriveis.contains(id), window, cx) && recente.is_some() {
-            self.selecionar(recente, window, cx);
+        // guardado, abre no último chat. Numa conversa nova, ela nasce no quadro seguinte: sem
+        // pasta conhecida, o "+" pergunta, e o diálogo precisa da raiz da janela montada.
+        if !self.reabrir_arranjo(guardado, |id| abriveis.contains(id), window, cx) {
+            if ao_abrir == AoAbrir::Nova && !recente_vazia && !ja_pediram {
+                cx.on_next_frame(window, |this, window, cx| this.novo_chat_direto(window, cx));
+            } else if recente.is_some() {
+                self.selecionar(recente, window, cx);
+            }
         }
         self.arranjo_ligado = true;
         // `VITRAL_TELA=bots` (ou `bots:canal`, `bots:fluxo`) abre o time já na frente, para ver o
@@ -2047,7 +2069,7 @@ impl Janela {
         }
         let armado = std::mem::take(&mut self.foco_armado);
         let soltou = !(agora.shift || agora.platform || agora.function);
-        if armado && soltou && window.is_window_active() && !window.has_active_dialog(cx) {
+        if armado && soltou && atalhos::foco_pelos_modificadores() && window.is_window_active() && !window.has_active_dialog(cx) {
             self.alternar_foco(window, cx);
         }
     }
@@ -2438,12 +2460,22 @@ impl Janela {
         if let Some(motor) = &self.motor {
             crate::tema::definir_transparencia(motor.read(cx).config.transparencia);
             crate::tema::definir_letra_da_conversa(motor.read(cx).config.letra_da_conversa);
-            // As cores da Aparência: este desenho já sai com elas; o tema do kit (menus, campos) e
-            // as vistas guardadas (a lista, as mensagens) acompanham no seguinte.
+            // As escolhas que mudam o desenho (a largura da conversa, a hora, o que vem aberto): as
+            // vistas em cache se refazem.
+            if crate::escolhas::aplicar(&motor.read(cx).config) {
+                cx.defer(|cx| cx.refresh_windows());
+            }
+            // Os atalhos trocados: o keymap se refaz fora do desenho, que o consulta.
+            if atalhos::mudaram(&motor.read(cx).config) {
+                let config = motor.read(cx).config.clone();
+                cx.defer(move |cx| atalhos::aplicar(&config, cx));
+            }
             // A língua da interface: trocada, todas as vistas se refazem (as em cache também).
             if crate::i18n::definir(crate::i18n::da_configuracao(&motor.read(cx).config.lingua)) {
                 cx.defer(|cx| cx.refresh_windows());
             }
+            // As cores da Aparência: este desenho já sai com elas; o tema do kit (menus, campos) e
+            // as vistas guardadas (a lista, as mensagens) acompanham no seguinte.
             if crate::tema::definir_paleta(&motor.read(cx).config.paleta) {
                 cx.defer(|cx| {
                     crate::tema::reaplicar_cores(cx);
@@ -2826,6 +2858,7 @@ impl Janela {
                 atalhos::abrir(window, cx);
             }))
             .on_action(cx.listener(|this, acao: &links_arquivo::AbrirLinkVitral, window, cx| this.abrir_link_vitral(&acao.0, window, cx)))
+            .on_action(cx.listener(|this, acao: &links_arquivo::AbrirLinkDaWeb, window, cx| this.abrir_link_da_web(acao, window, cx)))
             .on_action(cx.listener(|this, acao: &edicao::AbrirEdicao, window, cx| this.abrir_edicao(acao, window, cx)))
             .child(
                 v_flex()

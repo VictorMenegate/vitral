@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::{Configuracoes, botao_cfg};
+use super::{Configuracoes, botao_cfg, partes::Bloco};
 use crate::{
     celular::{Aparelho, Celular, Estado},
     tema::{Cores, Lucide, dentro_da_borda, esp, r, raio, tam},
@@ -39,7 +39,7 @@ impl Configuracoes {
         self.celular.update(cx, Celular::tirar_convite);
     }
 
-    pub(super) fn grupos_do_celular(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn grupos_do_celular(&self, estreito: bool, window: &Window, cx: &Context<Self>) -> Vec<Bloco> {
         let celular = self.celular.read(cx);
         let config = &self.motor.read(cx).config;
         let (ligado, acordado, sem_janela, ao_ligar) = (config.celular, config.celular_acordado, config.celular_sem_janela, config.celular_ao_ligar);
@@ -64,7 +64,7 @@ impl Configuracoes {
         }
         let mut geral = GrupoDeOpcoes::new(None).linha(linha);
         if !ligado {
-            return vec![geral.into_any_element()];
+            return vec![geral.into()];
         }
         geral = geral.linha(
             LinhaDeOpcao::new("cfg-celular-sem-janela", tr!("Continuar com a janela fechada"))
@@ -96,10 +96,10 @@ impl Configuracoes {
                 LinhaDeOpcao::new("cfg-celular-novo", tr!("Conectar um celular")).descricao(tr!("Com um QR code que vale uma vez.")).controle(botao),
             )
         };
-        let mut grupos = vec![geral.into_any_element(), conectar.into_any_element()];
+        let mut grupos: Vec<Bloco> = vec![geral.into(), conectar.into()];
         if !celular.aparelhos.is_empty() {
             let grupo = celular.aparelhos.iter().fold(GrupoDeOpcoes::new(Some(tr!("Celulares"))), |grupo, a| grupo.linha(self.linha_do_aparelho(a, celular.conectado(a), window, cx)));
-            grupos.push(grupo.into_any_element());
+            grupos.push(grupo.into());
         }
         grupos
     }

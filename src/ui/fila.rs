@@ -182,7 +182,8 @@ impl Janela {
             return false;
         };
         self.devolver_a_caixa(painel, chat, entrada, window, cx);
-        window.push_notification(aviso(Tom::Info, tr!("Trouxe da fila a última mensagem; Ctrl+Enter a devolve à fila.")), cx);
+        let texto = super::composer::na_tecla_do_outro(tr!("Trouxe da fila a última mensagem; Ctrl+Enter a devolve à fila."), self.enviar_com(cx));
+        window.push_notification(aviso(Tom::Info, texto), cx);
         true
     }
 

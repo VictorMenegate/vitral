@@ -129,6 +129,14 @@ impl Motor {
         cx.notify();
     }
 
+    /// Um link clicado que abre no Vitral ("Links no Vitral"): a página vai para a aba do chat, mas
+    /// o site não fica liberado para o agente. O link pode ter sido escrito por ele, e o clique não
+    /// é o mesmo que digitar o endereço: para mexer na página, ele pede.
+    pub fn abrir_link_na_aba_do_chat(&mut self, chat: &str, url: &str, cx: &mut Context<Self>) {
+        self.navegador().pedir(chat, Pedido::Abrir(url.to_string()));
+        cx.notify();
+    }
+
     /// A página aberta na aba do chat, para o agente saber dela na próxima mensagem sua (você
     /// pode ter aberto ou mexido nela pelo navegador ao lado). Só o endereço: o título é da
     /// página, texto de terceiros.
@@ -198,7 +206,7 @@ impl Motor {
         self.esperar_voce(&chat.id);
         self.registrar("permissao", &chat.id, &chat.id, &pedido);
         if !self.janela_ativa {
-            self.notificar(chat, &pedido, true);
+            self.notificar(chat, &pedido, Assunto::Pedido);
         }
         cx.spawn(async move |motor, cx| {
             // O cartão responde como responde ao Claude Code: `{"behavior": "allow" | "deny", …}`.

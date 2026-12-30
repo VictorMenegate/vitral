@@ -1,8 +1,9 @@
 //! Abrir coisas fora do Vitral (editor, terminal, gerenciador de arquivos, Lixeira), o bash dos
 //! comandos de Rodar e o que precisa estar instalado.
 //!
-//! - No Linux (`linux.rs`): o VS Code, o Ptyxis, o `gio` e o bash do sistema.
-//! - No Windows (`windows.rs`): o VS Code, um console novo (PowerShell, ou o Git Bash para rodar um
+//! - No Linux (`linux.rs`): o editor e o terminal escolhidos (`programas.rs`), o `gio` e o bash do
+//!   sistema.
+//! - No Windows (`windows.rs`): o editor escolhido, um console novo (PowerShell, ou o Git Bash para rodar um
 //!   comando), a Lixeira do Explorer e o bash do Git para Windows (o mesmo que o Claude Code usa).
 
 use std::{
@@ -18,6 +19,8 @@ use linux as plataforma;
 mod windows;
 #[cfg(windows)]
 use windows as plataforma;
+
+pub mod programas;
 
 pub use plataforma::{abrir_no_editor, abrir_powershell, abrir_terminal};
 
@@ -62,6 +65,21 @@ pub fn argumentos_do_editor(caminho: &Path, linha: Option<u32>) -> Vec<std::ffi:
         }
         None => vec![caminho.as_os_str().to_os_string()],
     }
+}
+
+/// O caminho leva a uma pasta de outro computador (`\\servidor\pasta\foto.png`) fora de `base`, a
+/// pasta em que a conversa trabalha. No Windows, só conferir se um caminho desses existe já manda ao
+/// servidor a senha embaralhada de quem usa o computador, e um que a IA escreveu pode ter vindo de
+/// uma página mal-intencionada: ele não é aberto nem conferido.
+pub fn na_rede(caminho: &Path, base: Option<&Path>) -> bool {
+    cfg!(windows) && de_outro_computador(&caminho.to_string_lossy()) && !base.is_some_and(|base| caminho.starts_with(base))
+}
+
+/// Começa por duas barras, de qualquer lado; o `\\?\C:\…` é daqui mesmo.
+fn de_outro_computador(caminho: &str) -> bool {
+    let caminho = caminho.replace('/', "\\");
+    let daqui = caminho.strip_prefix(r"\\?\").is_some_and(|resto| matches!(resto.as_bytes(), [letra, b':', ..] if letra.is_ascii_alphabetic()));
+    caminho.starts_with(r"\\") && !daqui
 }
 
 /// Abre o arquivo no aplicativo padrão do sistema (o leitor de PDF, a planilha, o visor de
@@ -166,6 +184,20 @@ fn no_onedrive(pasta: &Path, nuvens: &[PathBuf]) -> bool {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_caminho_de_outro_computador_se_reconhece() {
+        for fora in [r"\\servidor\fotos\a.png", "//servidor/fotos/a.png", r"\\?\UNC\servidor\a.png", r"\\.\UNC\servidor\a.png", r"\/servidor/a.png"] {
+            assert!(de_outro_computador(fora), "{fora}");
+        }
+        for daqui in [r"C:\fotos\a.png", r"\\?\C:\fotos\a.png", "/tmp/a.png", r"fotos\a.png", "a.png", ""] {
+            assert!(!de_outro_computador(daqui), "{daqui}");
+        }
+        // A pasta da conversa pode ser da rede: foi você quem a abriu.
+        let rede = Path::new(r"\\servidor\loja");
+        assert!(!na_rede(&rede.join("a.png"), Some(rede)));
+        assert_eq!(na_rede(&rede.join("a.png"), None), cfg!(windows));
+    }
 
     #[test]
     fn bash_do_git_nunca_e_o_do_system32() {

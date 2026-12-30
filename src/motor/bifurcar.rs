@@ -40,7 +40,12 @@ use std::io::BufRead as _;
 use serde::Deserialize;
 
 use super::*;
-use crate::modelo::Bifurcacao;
+use crate::{
+    a2ui::Superficie,
+    fotos::{self, Foto},
+    imagens_recebidas::levar,
+    modelo::Bifurcacao,
+};
 
 /// O que o Claude Code diz quando o uuid do corte não está na sessão retomada.
 const SEM_O_PONTO: &str = "No message found with message.uuid of";
@@ -257,7 +262,8 @@ impl Motor {
             Item::Usuario { texto, anexos, .. } => Some((texto.clone(), anexos.clone())),
             _ => None,
         };
-        let itens: Vec<Item> = origem.itens[..fim].to_vec();
+        let mut itens: Vec<Item> = origem.itens[..fim].to_vec();
+        let (fotos, interfaces) = (origem.fotos.clone(), origem.interfaces.clone());
         let (pasta, titulo) = (origem.cwd.clone(), format!("{} (ramo)", origem.titulo));
         let (agente, modelo, esforco, permissao, conta, permitidas, importada) = (
             origem.agente,
@@ -271,12 +277,13 @@ impl Motor {
         );
         // Na mesma pasta, sempre (a do chat Sem pasta inclusive): a sessão copiada é achada por ela.
         let id = self.novo_chat(Some(&pasta), "", cx)?;
+        let (fotos, interfaces) = levar_as_imagens(&mut itens, fotos, interfaces, &self.dados.pasta_imagens(chat_id), &self.dados.pasta_imagens(&id));
         let com_sessao = bifurcacao.is_some();
         if let Some(c) = self.chat_mut(&id) {
             c.titulo = titulo;
             (c.agente, c.modelo, c.esforco, c.permissao, c.conta, c.permitidas) = (agente, modelo, esforco, permissao, conta, permitidas);
             c.importada = importada;
-            c.itens = itens;
+            (c.itens, c.fotos, c.interfaces) = (itens, fotos, interfaces);
             // O chat novo não paga de novo o que a sessão de origem já custou (`custo_visto`).
             if com_sessao {
                 c.custo_da_sessao = visto.map(|v| (c.sessao.clone(), v));
@@ -328,9 +335,58 @@ impl Motor {
     }
 }
 
+/// As fotos e as interfaces da parte copiada vão com ela. Os arquivos moram na pasta do chat de
+/// origem, que sai do disco com ele: os da cópia ficam na pasta do chat novo.
+fn levar_as_imagens(itens: &mut [Item], mut fotos: Vec<Foto>, mut interfaces: Vec<Superficie>, de: &Path, para: &Path) -> (Vec<Foto>, Vec<Superficie>) {
+    let (mut chamadas, mut quem_mostra) = (Vec::new(), Vec::new());
+    for item in itens {
+        match item {
+            Item::Assistente { em, .. } => quem_mostra.push(fotos::da_resposta(*em)),
+            Item::Ferramenta { id, imagens, .. } => {
+                chamadas.push(id.clone());
+                imagens.iter_mut().for_each(|imagem| *imagem = levar(imagem, de, para));
+            }
+            _ => {}
+        }
+    }
+    interfaces.retain(|s| chamadas.contains(&s.ancora));
+    quem_mostra.extend(interfaces.iter().map(|s| fotos::da_interface(&s.id)));
+    fotos.retain(|foto| quem_mostra.contains(&foto.onde));
+    fotos.iter_mut().for_each(|foto| foto.arquivo = levar(&foto.arquivo, de, para));
+    (fotos, interfaces)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_copia_da_conversa_leva_as_fotos_dela() {
+        let raiz = std::env::temp_dir().join(format!("vitral-ramo-{}", novo_id()));
+        let (de, para) = (raiz.join("origem"), raiz.join("nova"));
+        std::fs::create_dir_all(&de).unwrap();
+        for nome in ["resposta.png", "depois.png", "tela.png", "print.png"] {
+            std::fs::write(de.join(nome), nome).unwrap();
+        }
+        let foto = |onde: String, arquivo: &str| Foto { onde, de: format!("/tmp/{arquivo}"), arquivo: de.join(arquivo) };
+        let superficie = |id: &str, ancora: &str| Superficie { id: id.into(), ancora: ancora.into(), mensagens: Vec::new() };
+        let mut chamada = ferramenta();
+        if let Item::Ferramenta { imagens, .. } = &mut chamada {
+            *imagens = vec![de.join("print.png"), PathBuf::from("/outro/lugar.png")];
+        }
+        let mut itens = vec![usuario("oi", None), chamada, Item::Assistente { texto: "![](/tmp/resposta.png)".into(), em: 7 }];
+        let fotos = vec![foto(fotos::da_resposta(7), "resposta.png"), foto(fotos::da_resposta(9), "depois.png"), foto(fotos::da_interface("s"), "tela.png")];
+        let (fotos, interfaces) = levar_as_imagens(&mut itens, fotos, vec![superficie("s", "t"), superficie("depois", "t9")], &de, &para);
+        // Só o que a parte copiada mostra, e na pasta da conversa nova.
+        assert_eq!(fotos.iter().map(|f| f.arquivo.clone()).collect::<Vec<_>>(), [para.join("resposta.png"), para.join("tela.png")]);
+        assert_eq!(interfaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s"]);
+        assert!(matches!(&itens[1], Item::Ferramenta { imagens, .. } if *imagens == [para.join("print.png"), PathBuf::from("/outro/lugar.png")]));
+        // A conversa de origem sai do disco, e as da nova ficam.
+        std::fs::remove_dir_all(&de).unwrap();
+        assert_eq!(std::fs::read(para.join("resposta.png")).unwrap(), b"resposta.png");
+        assert!(!para.join("depois.png").exists());
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
 
     fn usuario(texto: &str, marca: Option<&str>) -> Item {
         Item::Usuario { texto: texto.into(), anexos: Vec::new(), ultrathink: false, ultracode: false, em: 0, marca: marca.map(str::to_string) }

@@ -170,6 +170,15 @@ fn tecla_especial(tecla: &str) -> Option<(&'static str, i64)> {
     })
 }
 
+/// O nome do botão que abre o navegador inteiro, com a tecla de agora.
+fn dica_de_abrir() -> SharedString {
+    let nome = tr!("Abrir o navegador");
+    match super::atalhos::de_agora("AbrirNavegador") {
+        Some(teclas) => format!("{nome} ({teclas})").into(),
+        None => nome,
+    }
+}
+
 /// A página que vale mostrar: com endereço e fora do branco.
 pub(super) fn tem_pagina(estado: &Estado) -> bool {
     !estado.url.is_empty() && estado.url != "about:blank"
@@ -1444,7 +1453,7 @@ impl Janela {
             .when_some(para_flutuar, |linha, dono| {
                 linha.child(botao_icone("flutuar-do-painel", Lucide::PictureInPicture2, tr!("Deixar flutuando"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_flutuante(dono.clone(), window, cx))))
             })
-            .child(botao_icone("abrir-navegador-cheio", Lucide::Maximize, tr!("Abrir o navegador (Ctrl+Shift+B)"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_navegador_cheio(dono_novo.clone(), window, cx))))
+            .child(botao_icone("abrir-navegador-cheio", Lucide::Maximize, dica_de_abrir(), TamanhoBotao::Linha, window, cx).on_click(cx.listener(move |this, _, window, cx| this.abrir_navegador_cheio(dono_novo.clone(), window, cx))))
             .child(botao_icone("fechar-navegador", Lucide::X, tr!("Fechar o navegador"), TamanhoBotao::Linha, window, cx).on_click(cx.listener(|this, _, _, cx| this.fechar_navegador(cx))));
         let corpo = if cartoes.is_empty() {
             let dono_vazio = ao_lado.unwrap_or_default();
@@ -1473,6 +1482,23 @@ impl Janela {
             self.selecionar(Some(chat.to_string()), window, cx);
         }
         self.abrir_navegador_cheio(chat.to_string(), window, cx);
+    }
+
+    /// Um link da web clicado numa conversa, num arquivo ou numa página: no navegador do computador
+    /// ou, com "Links no Vitral", na aba do chat à vista (a sua, com o time ou as Ideias na frente).
+    /// Aí o Ctrl+clique segue abrindo no do computador. Sem um Chromium, o do sistema abre todos.
+    pub(super) fn abrir_link_da_web(&mut self, link: &super::links_arquivo::AbrirLinkDaWeb, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(motor) = self.motor.clone() else {
+            return cx.open_url(&link.url);
+        };
+        let pagina = link.url.get(..4).is_some_and(|c| c.eq_ignore_ascii_case("http"));
+        let no_vitral = pagina && motor.read(cx).config.links_no_vitral && !link.no_computador;
+        if !no_vitral || crate::navegador::achar_programa().is_none() {
+            return cx.open_url(&link.url);
+        }
+        let dono = self.selecionado.clone().filter(|_| self.time.is_none() && self.quadro.is_none()).unwrap_or_default();
+        motor.update(cx, |m, cx| m.abrir_link_na_aba_do_chat(&dono, &link.url, cx));
+        self.abrir_navegador_cheio(dono, window, cx);
     }
 }
 

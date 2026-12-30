@@ -1043,7 +1043,7 @@ impl Janela {
                             .rounded(raio::CARTAO)
                             .bg(super::imagens::fundo_da_imagem(&completo))
                             .overflow_hidden()
-                            .child(img(completo.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain)),
+                            .child(super::figuras::do_disco(&completo).max_w_full().max_h_full().object_fit(ObjectFit::Contain)),
                     )
                     .when(!detalhe.is_empty(), |s| {
                         s.child(div().flex_none().metadado().text_color(Cores::tenue()).child(detalhe))
@@ -1074,11 +1074,11 @@ impl Janela {
                             .child(
                                 TextView::markdown(SharedString::from(format!("arquivo-{caminho}")), corpo)
                                     .selectable(true)
-                                    .on_link_click(|url, _, window, cx| match super::previa_markdown::destino_do_link(url) {
+                                    .on_link_click(|url, evento, window, cx| match super::previa_markdown::destino_do_link(url) {
                                         super::previa_markdown::Destino::Arquivo => {
                                             window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(url.to_string())), cx)
                                         }
-                                        super::previa_markdown::Destino::Web => cx.open_url(url),
+                                        super::previa_markdown::Destino::Web => super::links_arquivo::abrir_da_web(url, evento.modifiers(), window, cx),
                                         super::previa_markdown::Destino::Nenhum => {}
                                     }),
                             ),
@@ -1438,8 +1438,8 @@ impl Janela {
         // Com uma linha em vista (a escolhida, a da mudança ou a do link), o VS Code abre nela.
         let linha_editor = linha_do_editor(self.arquivo_selecao, self.alvo_da_mencao(), self.arquivo_marcada.get());
         let dica_editor = SharedString::from(match linha_editor {
-            Some(linha) => tr!("Abrir no VS Code, na linha {linha}", linha = linha).to_string(),
-            None => tr!("Abrir no VS Code").to_string(),
+            Some(linha) => tr!("Abrir no {editor}, na linha {linha}", editor = crate::sistema::programas::editor().nome, linha = linha).to_string(),
+            None => tr!("Abrir no {editor}", editor = crate::sistema::programas::editor().nome).to_string(),
         });
         let menu = {
             let (conteudo, relativo, inteiro, fora) =
@@ -1519,10 +1519,12 @@ impl Janela {
                 }))
         });
         // O que falta gravar (âmbar; vermelho quando a gravação falhou), ao lado do nome.
+        let sozinho = self.motor.as_ref().is_none_or(|m| m.read(cx).config.salvar_sozinho);
         let ponto_do_editor = editando.map(|e| {
             let (cor, estado) = match (&e.erro, e.por_salvar) {
                 (Some(erro), _) => (Cores::vermelho(), tr!("Não salvou, tente Ctrl+S: {erro}", erro = erro).to_string()),
-                (None, true) => (Cores::ambar(), tr!("Ainda não salvo: grava sozinho quando você para de digitar, ou no Ctrl+S").to_string()),
+                (None, true) if sozinho => (Cores::ambar(), tr!("Ainda não salvo: grava sozinho quando você para de digitar, ou no Ctrl+S").to_string()),
+                (None, true) => (Cores::ambar(), tr!("Ainda não salvo: Ctrl+S grava, e sair do arquivo também").to_string()),
                 (None, false) => (gpui_kit::transparent_black().into(), tr!("Salvo").to_string()),
             };
             div()
@@ -2303,7 +2305,7 @@ fn aviso_do_arquivo(
             }
             Saida::Editor => {
                 let alvo = completo.clone();
-                botao_fantasma("aviso-editor", Some(Lucide::CodeXml.into()), tr!("Abrir no VS Code"), TamanhoBotao::Barra, window, cx)
+                botao_fantasma("aviso-editor", Some(Lucide::CodeXml.into()), tr!("Abrir no {editor}", editor = crate::sistema::programas::editor().nome), TamanhoBotao::Barra, window, cx)
                     .on_click(move |_, _, _| crate::sistema::abrir_no_editor(&alvo, None))
                     .into_any_element()
             }

@@ -54,7 +54,7 @@ pub(super) fn dialogo_de_lista(dialogo: Dialog, lista: &Entity<ListaDeEscolha>, 
 }
 
 /// Versão estreita: o diálogo não coube na largura da classe (zoom alto ou janela pequena). Os
-/// controles das linhas descem para baixo do texto.
+/// controles largos das linhas descem para baixo do texto.
 pub(super) fn estreito(window: &Window, largura: f32) -> bool {
     tam(window, largura) > window.viewport_size().width - px(32.)
 }
@@ -355,28 +355,35 @@ impl Janela {
         self.abrir_configuracoes_em(|c| c.na_ia(agente), window, cx);
     }
 
+    /// As Configurações já procurando `texto` (a última linha da paleta).
+    pub(super) fn buscar_nas_configuracoes(&mut self, texto: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(aberta) = self.abrir_configuracoes_em(|c| c, window, cx) {
+            aberta.update(cx, |c, cx| c.buscar(texto, window, cx));
+        }
+    }
+
     /// As Configurações numa das partes, para as capturas da bancada.
     pub(super) fn configuracoes_na_parte(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.abrir_configuracoes_em(|c| c.na_parte(n), window, cx);
     }
 
-    fn abrir_configuracoes_em(&mut self, onde: impl FnOnce(Configuracoes) -> Configuracoes, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(motor) = self.motor.clone() else {
-            return;
-        };
-        // O caminho só na dica: no cabeçalho, ele não diz nada a quem usa.
-        let dica: SharedString = tr!("Gravadas em {caminho}", caminho = com_til(&motor.read(cx).dados.arquivo_config()));
+    fn abrir_configuracoes_em(
+        &mut self,
+        onde: impl FnOnce(Configuracoes) -> Configuracoes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Configuracoes>> {
+        let motor = self.motor.clone()?;
         let janela = cx.entity().downgrade();
         let celular = self.celular.clone();
-        let vista = cx.new(|cx| onde(Configuracoes::new(motor, celular, janela, cx)));
+        let vista = cx.new(|cx| onde(Configuracoes::new(motor, celular, janela, window, cx)));
         // Aberta direto numa parte, ela lê o que a parte mostra (as versões, a conta), como ao
         // entrar nela pela coluna.
         vista.update(cx, Configuracoes::ler_da_parte);
         self.foco_antes_do_dialogo(window, cx);
         // Protótipo Linear (25/11/2026): o diálogo é a própria peça, no preto, sem o cabeçalho de
-        // cima (o título fica na coluna das partes e o da parte, ao lado do ×). Gravam na hora; o
-        // arquivo fica na dica da coluna.
-        let _ = dica;
+        // cima (o título fica na coluna das partes e o da parte, ao lado do ×).
+        let aberta = vista.clone();
         window.open_dialog(cx, move |dialogo, window, _| {
             // Sobe de baixo com o fade, como o `cartao-entra` do protótipo; antes descia do topo
             // da janela (dono, 27/11/2026: "tá faltando um monte de animações").
@@ -386,6 +393,8 @@ impl Janela {
                 .border_color(gpui_kit::transparent_black())
                 .child(vista.clone())
         });
+        aberta.update(cx, |c, cx| c.focar_ao_abrir(window, cx));
+        Some(aberta)
     }
 }
 

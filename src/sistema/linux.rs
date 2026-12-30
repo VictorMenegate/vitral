@@ -1,7 +1,8 @@
-//! No Linux: VS Code, terminal (Ptyxis) e a Lixeira do GNOME.
+//! No Linux: o editor, o terminal e a Lixeira do GNOME.
 
 use std::{path::Path, process::Command};
 
+use super::programas;
 use crate::processos::novo_comando;
 
 fn soltar(comando: &mut Command) {
@@ -16,13 +17,11 @@ fn soltar(comando: &mut Command) {
     }
 }
 
-/// Abre a pasta ou o arquivo no VS Code; com a linha, o arquivo já nela (`--goto`).
+/// Abre a pasta ou o arquivo no editor escolhido; com a linha, o arquivo já nela.
 pub fn abrir_no_editor(pasta: &Path, linha: Option<u32>) {
-    let editor = ["/usr/bin/code", "code"]
-        .into_iter()
-        .find(|e| !e.starts_with('/') || Path::new(e).exists())
-        .unwrap_or("code");
-    soltar(novo_comando(editor).args(super::argumentos_do_editor(pasta, linha)));
+    let editor = programas::editor();
+    let programa = editor.achar().unwrap_or_else(|| "code".into());
+    soltar(novo_comando(programa).args(editor.argumentos(pasta, linha)));
 }
 
 /// Só o Windows tem o PowerShell dos instaladores: aqui não é chamado, e abre o terminal comum.
@@ -33,15 +32,11 @@ pub fn abrir_powershell(pasta: &Path, comando: &str) {
 
 /// Abre um terminal na pasta; com `comando`, roda ele e deixa o shell aberto depois.
 pub fn abrir_terminal(pasta: &Path, comando: Option<&str>) {
-    let mut terminal = novo_comando("ptyxis");
-    match comando {
-        Some(comando) => {
-            let pasta = pasta.display().to_string().replace('\'', "'\\''");
-            terminal.args(["--", "bash", "-lc", &format!("cd '{pasta}' && {comando}; exec bash")]);
-        }
-        None => {
-            terminal.arg("--new-window").arg("--working-directory").arg(pasta);
-        }
-    }
-    soltar(&mut terminal);
+    let Some(terminal) = programas::terminal() else {
+        eprintln!("vitral: não achei um terminal neste computador");
+        return;
+    };
+    let programa = terminal.achar().unwrap_or_else(|| terminal.id.into());
+    // O xterm não tem opção de pasta: ele começa na do processo.
+    soltar(novo_comando(programa).current_dir(pasta).args(terminal.argumentos(pasta, comando)));
 }

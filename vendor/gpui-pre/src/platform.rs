@@ -54,7 +54,7 @@ use futures::channel::oneshot;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 use image::RgbaImage;
 use image::codecs::gif::GifDecoder;
-use image::{AnimationDecoder as _, DynamicImage, Frame};
+use image::{DynamicImage, Frame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use scheduler::Instant;
 pub use scheduler::RunnableMeta;
@@ -3349,6 +3349,63 @@ pub(crate) fn decode_static_image_from_decoder(
     Ok(SmallVec::from_elem(Frame::new(data), 1))
 }
 
+/// Vitral: quanto os quadros de uma animação ocupam no máximo, abertos.
+pub(crate) const TETO_DA_ANIMACAO: usize = 128 * 1024 * 1024;
+
+/// Vitral: até quantos quadros de uma animação valem (cinco minutos, a dez por segundo).
+const QUADROS_DA_ANIMACAO: usize = 3000;
+
+/// Vitral: os quadros de um GIF ou de um WebP animado, em BGRA, sem passar de `teto` bytes. Um
+/// arquivo de poucos MB pode ter centenas de quadros, e cada um aberto ocupa a tela inteira dela: o
+/// que não cabe fica menor, todos por igual. O arquivo cortado no meio vale até o corte: o original
+/// pulava o erro e pedia o quadro seguinte, e o decodificador devolvia o mesmo erro para sempre.
+pub fn quadros_da_animacao<'a>(
+    animacao: impl image::AnimationDecoder<'a> + image::ImageDecoder,
+    teto: usize,
+) -> Result<SmallVec<[Frame; 1]>> {
+    let (largura, altura) = animacao.dimensions();
+    anyhow::ensure!(
+        u64::from(largura) * u64::from(altura) * 4 <= teto as u64,
+        "the animation is too large ({largura}x{altura})"
+    );
+    let mut quadros: SmallVec<[Frame; 1]> = SmallVec::new();
+    let (mut ocupado, mut divisor) = (0, 1);
+    let lidos = animacao.into_frames().take(QUADROS_DA_ANIMACAO);
+    for quadro in lidos.map_while(std::result::Result::ok) {
+        let mut quadro = quadro_menor(quadro, divisor);
+        // Convert from RGBA to BGRA.
+        for pixel in quadro.buffer_mut().chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        ocupado += quadro.buffer().len();
+        quadros.push(quadro);
+        while ocupado > teto && divisor < largura.max(altura) {
+            divisor *= 2;
+            quadros = quadros
+                .into_iter()
+                .map(|quadro| quadro_menor(quadro, 2))
+                .collect();
+            ocupado = quadros.iter().map(|quadro| quadro.buffer().len()).sum();
+        }
+    }
+    anyhow::ensure!(
+        !quadros.is_empty(),
+        "the animation could not be decoded: no readable frame"
+    );
+    Ok(quadros)
+}
+
+fn quadro_menor(quadro: Frame, divisor: u32) -> Frame {
+    if divisor == 1 {
+        return quadro;
+    }
+    let (esquerda, topo, demora) = (quadro.left(), quadro.top(), quadro.delay());
+    let inteiro = quadro.into_buffer();
+    let lado = |lado: u32| (lado / divisor).max(1);
+    let menor = image::imageops::thumbnail(&inteiro, lado(inteiro.width()), lado(inteiro.height()));
+    Frame::from_parts(menor, esquerda, topo, demora)
+}
+
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.id);
@@ -3413,29 +3470,7 @@ impl Image {
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
         let frames = match self.format {
             ImageFormat::Gif => {
-                let decoder = GifDecoder::new(Cursor::new(&self.bytes))?;
-                let mut frames = SmallVec::new();
-
-                for frame in decoder.into_frames() {
-                    match frame {
-                        Ok(mut frame) => {
-                            // Convert from RGBA to BGRA.
-                            for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                                pixel.swap(0, 2);
-                            }
-                            frames.push(frame);
-                        }
-                        Err(err) => {
-                            log::debug!("Skipping GIF frame due to decode error: {err}");
-                        }
-                    }
-                }
-
-                if frames.is_empty() {
-                    anyhow::bail!("GIF could not be decoded: all frames failed");
-                }
-
-                frames
+                quadros_da_animacao(GifDecoder::new(Cursor::new(&self.bytes))?, TETO_DA_ANIMACAO)?
             }
             ImageFormat::Png => decode_static_image(&self.bytes, image::ImageFormat::Png)?,
             ImageFormat::Jpeg => decode_static_image(&self.bytes, image::ImageFormat::Jpeg)?,

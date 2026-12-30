@@ -9,6 +9,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::escolhas::{
+    Agrupar, AoAbrir, Aparelho, Buscador, Densidade, EnviarCom, Esc, Imagens, Largura, Ordem, Pensamento, Previa, Relogio, Saida, Som, TempoNaLista,
+};
+
 /// O formato dos dados no disco. Sobe quando uma migração muda o formato; o atualizador só volta
 /// para uma versão que leia o formato que está no disco (`dados::formato_em`). O 1 é o Vitral antigo
 /// (o `.vitral/` em cada pasta de trabalho, que a migração não muda), o 2 os dados globais com
@@ -606,6 +610,12 @@ pub struct Chat {
     /// (`mostrar_interface`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<crate::a2ui::Superficie>,
+    /// As cópias das fotos que a IA mandou, nas respostas e nas interfaces (`fotos.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fotos: Vec<crate::fotos::Foto>,
+    /// As que estão a caminho; só na memória.
+    #[serde(skip)]
+    pub fotos_vindo: Vec<crate::fotos::Vindo>,
     /// Campos de versões mais novas, regravados como vieram.
     #[serde(flatten)]
     pub resto: serde_json::Map<String, serde_json::Value>,
@@ -662,6 +672,8 @@ impl Chat {
             importada: None,
             bifurcado_de: None,
             interfaces: Vec::new(),
+            fotos: Vec::new(),
+            fotos_vindo: Vec::new(),
             resto: Default::default(),
             itens: Vec::new(),
         }
@@ -985,6 +997,87 @@ pub struct Config {
     pub consultar_versoes: bool,
     /// A caixa de mensagem usa também a letra da conversa.
     pub letra_na_caixa: bool,
+
+    // ---------- as opções de 30/12/2026 (`crate::escolhas`) ----------
+    // O padrão de cada uma é o que o Vitral fazia antes de ela existir.
+    /// O que aparece ao abrir: as abas de quando fechou, a última conversa ou uma nova.
+    pub ao_abrir: AoAbrir,
+    /// Fechar a janela deixa o Vitral trabalhando (o que o Celular ligado já fazia).
+    pub segundo_plano: bool,
+    /// Fechar com conversa trabalhando pergunta antes. O arquivo com texto não salvo pergunta
+    /// sempre.
+    pub confirmar_ao_fechar: bool,
+    pub relogio: Relogio,
+    /// O link clicado numa conversa abre no navegador do Vitral, na aba dela.
+    pub links_no_vitral: bool,
+    /// O programa que abre arquivo e pasta ("Abrir no editor"); vazio é o VS Code.
+    pub editor: String,
+    /// O terminal dos logins e das instalações; vazio é o primeiro que o Vitral achar.
+    pub terminal: String,
+    pub lista_agrupar: Agrupar,
+    pub lista_ordem: Ordem,
+    pub lista_densidade: Densidade,
+    pub lista_tempo: TempoNaLista,
+    /// As conversas com novidade não lida ficam na seção delas, no alto da lista.
+    pub novas_no_alto: bool,
+    pub largura_da_conversa: Largura,
+    pub imagens_na_conversa: Imagens,
+    /// A hora de cada mensagem à vista, e não só com o ponteiro em cima.
+    pub hora_sempre: bool,
+    /// A sua mensagem fica presa no alto enquanto se lê a resposta dela.
+    pub mensagem_presa: bool,
+    /// O código, o diff e a saída quebram a linha em vez de rolar de lado.
+    pub quebrar_codigo: bool,
+    /// O trabalho da resposta (as ferramentas, os passos) continua aberto depois que ela termina.
+    pub trabalho_aberto: bool,
+    pub pensamento: Pensamento,
+    pub saida_de_comando: Saida,
+    /// O diff de cada edição já aparece aberto.
+    pub diffs_abertos: bool,
+    pub enviar_com: EnviarCom,
+    /// Até quantas linhas a caixa de mensagem cresce.
+    pub linhas_da_caixa: u32,
+    pub esc_para: Esc,
+    /// O que é copiado de uma página entra na caixa como Markdown.
+    pub colar_formatado: bool,
+    /// A fala vira mensagem enviada, sem passar pela caixa.
+    pub voz_envia: bool,
+    /// O editor de arquivos quebra a linha comprida.
+    pub editor_quebra_linha: bool,
+    /// O editor de arquivos grava sozinho enquanto se escreve.
+    pub salvar_sozinho: bool,
+    /// Linhas iguais em volta de cada mudança do diff (0 = o arquivo inteiro).
+    pub contexto_do_diff: u32,
+    pub buscador: Buscador,
+    /// O programa do navegador do Vitral, entre os instalados; vazio é o primeiro que ele achar.
+    pub navegador_programa: String,
+    pub previa_do_navegador: Previa,
+    pub aparelho_do_navegador: Aparelho,
+    /// Minutos sem uso até a aba do navegador descansar (0 = nunca).
+    pub navegador_descansa_min: u32,
+    /// O esforço das conversas novas; vazio é o padrão do modelo.
+    pub esforco_padrao: String,
+    /// O modelo das conversas novas de cada agente que não é o Claude (o dele é o `modelo_chats`),
+    /// pelo nome do agente; sem a chave, o padrão dele.
+    pub modelos_padrao: std::collections::BTreeMap<String, String>,
+    /// Quantos agentes por vez um fluxo do Ultracode roda.
+    pub agentes_do_ultracode: u32,
+    /// Minutos sem sinal do agente até a conversa avisar (0 = nunca).
+    pub aviso_sem_sinal_min: u32,
+    /// Os avisos do sistema, por assunto.
+    pub avisar_fim: bool,
+    /// "Terminou" só da resposta que levou pelo menos tantos segundos.
+    pub avisar_fim_apos: u32,
+    pub avisar_pedidos: bool,
+    pub avisar_erros: bool,
+    pub avisar_bots: bool,
+    pub som_dos_avisos: Som,
+    /// Das `nao_perturbe_de` às `nao_perturbe_ate` (horas cheias), só o que trava trabalho avisa.
+    pub nao_perturbe: bool,
+    pub nao_perturbe_de: u32,
+    pub nao_perturbe_ate: u32,
+    /// Os atalhos trocados: a ação da tabela (`ui::atalhos`) e as teclas; vazio desliga o atalho.
+    pub atalhos: std::collections::BTreeMap<String, String>,
 }
 
 /// Um instante Unix no fuso local (o do sistema, como o `localtime_r`); fora do alcance do chrono,
@@ -1000,11 +1093,11 @@ pub fn data_curta(segundos: u64) -> String {
     format!("{:02}/{:02}", local.day(), local.month())
 }
 
-/// "14:32", no fuso local: a hora de um item da conversa.
+/// "14:32" (ou "2:32 PM", pelo Relógio das Configurações), no fuso local.
 pub fn hora_local(segundos: u64) -> String {
     use chrono::Timelike as _;
     let local = no_fuso_local(segundos as i64);
-    format!("{:02}:{:02}", local.hour(), local.minute())
+    crate::opcoes::texto_da_hora(local.hour(), local.minute(), crate::escolhas::na_tela().relogio)
 }
 
 /// A primeira letra em maiúscula: "o processo caiu." vira "O processo caiu.".
@@ -1060,9 +1153,9 @@ pub fn nome_do_dia(segundos: u64, agora: u64) -> String {
 
 /// "às 15:42", ou "em 03/11 às 15:42" quando não é hoje, no fuso local.
 pub fn quando_local(segundos: u64) -> String {
-    use chrono::{Datelike as _, Timelike as _};
+    use chrono::Datelike as _;
     let (local, hoje) = (no_fuso_local(segundos as i64), no_fuso_local(agora() as i64));
-    let hora = format!("às {:02}:{:02}", local.hour(), local.minute());
+    let hora = format!("às {}", hora_local(segundos));
     if (local.year(), local.ordinal()) == (hoje.year(), hoje.ordinal()) {
         hora
     } else {
@@ -1129,6 +1222,54 @@ impl Default for Config {
             anel_gemini: true,
             consultar_versoes: true,
             letra_na_caixa: false,
+            ao_abrir: AoAbrir::default(),
+            segundo_plano: false,
+            confirmar_ao_fechar: true,
+            relogio: Relogio::default(),
+            links_no_vitral: false,
+            editor: String::new(),
+            terminal: String::new(),
+            lista_agrupar: Agrupar::default(),
+            lista_ordem: Ordem::default(),
+            lista_densidade: Densidade::default(),
+            lista_tempo: TempoNaLista::default(),
+            novas_no_alto: true,
+            largura_da_conversa: Largura::default(),
+            imagens_na_conversa: Imagens::default(),
+            hora_sempre: false,
+            mensagem_presa: true,
+            quebrar_codigo: false,
+            trabalho_aberto: false,
+            pensamento: Pensamento::default(),
+            saida_de_comando: Saida::default(),
+            diffs_abertos: false,
+            enviar_com: EnviarCom::default(),
+            linhas_da_caixa: 12,
+            esc_para: Esc::default(),
+            colar_formatado: true,
+            voz_envia: false,
+            editor_quebra_linha: false,
+            salvar_sozinho: true,
+            contexto_do_diff: 3,
+            buscador: Buscador::default(),
+            navegador_programa: String::new(),
+            previa_do_navegador: Previa::default(),
+            aparelho_do_navegador: Aparelho::default(),
+            navegador_descansa_min: 15,
+            esforco_padrao: String::new(),
+            modelos_padrao: std::collections::BTreeMap::new(),
+            agentes_do_ultracode: crate::claude::AGENTES_DO_ULTRACODE,
+            aviso_sem_sinal_min: 10,
+            avisar_fim: true,
+            avisar_fim_apos: 0,
+            avisar_pedidos: true,
+            avisar_erros: true,
+            avisar_bots: true,
+            som_dos_avisos: Som::default(),
+            nao_perturbe: false,
+            nao_perturbe_de: 22,
+            nao_perturbe_ate: 7,
+            atalhos: std::collections::BTreeMap::new(),
         }
     }
 }

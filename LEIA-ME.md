@@ -50,8 +50,8 @@ componentes do GPUI Kit.
   pede pela entrada: o `generate_session_title` com a primeira fala e o `persist`
   (`Processo::pedir_titulo`), até duas vezes por chat em cada abertura do app, num Claude Code 2.1.323
   ou mais novo. É uma chamada pequena a mais do Claude Code por chat novo.
-  **Título pelo modelo escolhido** (27/11/2026, `src/titulo.rs`): em Configurações › Chats,
-  **Quem dá o título** escolhe entre o **Automático** (o de cima no chat do Claude; nos outros
+  **Título pelo modelo escolhido** (27/11/2026, `src/titulo.rs`): em Configurações › Conversas,
+  a **IA do título** escolhe entre o **Automático** (o de cima no chat do Claude; nos outros
   chats, um pedido avulso ao Claude Haiku) e Claude, Codex ou Gemini fixos, com o **Modelo do
   título**. O pedido avulso roda em paralelo ao primeiro turno, numa pasta vazia do cache, sem
   gravar sessão: `claude -p` sem ferramentas, MCP, configurações e hooks (2,5 s no Haiku, medido),
@@ -1311,8 +1311,9 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   `Direto::TODOS`. **Com algo escrito**, a paleta acha também as conversas pelo título (todas menos a do
   painel ativo, com a pasta embaixo; o Enter a abre no painel ativo) e os arquivos da pasta do
   chat ativo pelo nome (o Enter abre à direita), em duas seções depois dos comandos, **Ir para a
-  conversa** e **Abrir arquivo**, com até 6 linhas cada (`grupos_com_achados`); sem nada
-  escrito, só os comandos, como antes.
+  conversa** e **Abrir arquivo**, com até 6 linhas cada (`grupos_com_achados`), e a última linha
+  procura o mesmo texto nas Configurações (uma opção não é um comando); sem nada escrito, só os
+  comandos, como antes.
 - **Abrir arquivo pelo nome (Ctrl+P)** (`paleta::abrir_arquivo_pelo_nome`; também na paleta). A
   lista dos arquivos da pasta do chat do painel ativo, na mesma lista de escolha do "@"
   (`seletor_arquivos::grupos_de_arquivos`: o nome em cima, a pasta embaixo, o nome batendo antes
@@ -1539,6 +1540,33 @@ anel girando. O clique abre o turno inteiro, e a busca (Ctrl+F) acha e abre o qu
   do tamanho de uma letra). Lado a lado, quando uma figura tem legenda as outras também ganham a
   delas, nem que seja o nome do arquivo (`imagens::legendas_da_fileira`). O arquivo de imagem
   citado em código (`produto.png`) vira o cartão de entrega com a própria miniatura e as medidas.
+  **As fotos que a IA manda** (`src/fotos.rs` e `src/motor/fotos.rs`; dono, 30/12/2026: "a UI que a IA
+  consegue mandar, tipo mandar foto dentro do chat, não está funcionando"). As dezesseis interfaces que
+  as IAs tinham mostrado usavam fotos do computador, e a interface só desenhava as da internet; e
+  nenhuma IA sabia que o `![legenda](caminho)` da resposta já aparecia. Agora o prompt de sistema conta
+  (`prompts::IMAGENS`), e as duas aceitam um caminho, `file://`, `data:` ou `https://`. Cada foto ganha
+  uma cópia na pasta de imagens do chat, com o nome do conteúdo, e é ela que aparece: a IA costuma
+  gravar a versão nova por cima do mesmo arquivo, e o que ela deixa em `/tmp` some. O chat guarda só de
+  qual endereço veio cada cópia (`Chat::fotos`), e continuar a conversa em outro chat leva as cópias
+  junto (`bifurcar::levar_as_imagens`). Enquanto a cópia é feita, a caixa e a legenda já ficam no lugar
+  (`Chat::fotos_vindo`): mostrar antes o arquivo original fazia a foto aparecer, sumir e voltar. A da internet é um pedido a um site com um endereço que a IA
+  escreveu: segue a licença por site do navegador (`licenca.rs`), que vale também para os subdomínios
+  dele e para cada redirecionamento (`fotos::baixar`), e sem ela espera o seu clique em **Mostrar**, que
+  traz todas as daquele site que a mesma resposta mostra. A que não veio diz por quê ("O arquivo não
+  está mais aqui"), na conversa e no resultado da chamada, para a IA saber. No máximo 40 por resposta ou
+  interface, uma aberta por vez.
+  **O que pesa e o que não se abre.** Até 10 MB da internet e 64 MB do computador; a do computador com
+  mais de 10 MB ganha uma cópia mais leve (o GIF aparece de onde está). O arquivo é aberto de verdade
+  antes de entrar: o nome não conta. A foto de celular, que vem deitada com a posição anotada (EXIF),
+  aparece de pé na miniatura, no visor e no app do celular. Na cópia do GPUI (`vendor/gpui-pre`), o SVG
+  não lê outros arquivos do disco (`svg_renderer.rs`), e a animação ocupa até 128 MB, com os quadros
+  menores se for preciso, e termina no ponto em que o arquivo foi cortado (`quadros_da_animacao`: antes
+  um GIF pela metade prendia uma thread para sempre). O GIF e o WebP animado se mexem na conversa e no
+  visor, menos com as animações reduzidas ou com a janela atrás de outra; o GPUI só anda a imagem que tem
+  `id` (`figuras::do_disco`), e o daqui acorda a vista na hora do quadro seguinte, em vez de a cada volta
+  do monitor (`img.rs`, `passo_da_animacao`). No Windows, um caminho de outro computador
+  (`\\servidor\…`) que a IA escreveu não é aberto nem conferido, a não ser dentro da pasta da conversa
+  (`sistema::na_rede`): só olhar se ele existe já entrega ao servidor a senha embaralhada de quem usa.
   **O visor** (`src/ui/visor_imagem.rs`) passa por todas as imagens do chat com as setas ou pela
   tira de miniaturas embaixo, e o título da que veio do navegador é o passo dela ("Clicou em
   Comprar"), com o nome do arquivo embaixo. O **Tamanho real** fica desligado na imagem que já
@@ -1770,9 +1798,8 @@ O padrão é o mínimo, e o resto aparece quando faz falta:
   guardado e não perdido (`Motor::claude_conectado`, de `busca::tem_login`, lido ao abrir e a cada
   busca do uso), o do Codex com o `auth.json` dele e uso lido. Sem conta, ou fora do modo foco, a
   fileira do painel da direita não guarda lugar (`reserva_dos_aneis`); sem conta, o anel some e o "Entrar" e o "Instalar o
-  Codex…" seguem no menu do logo. **Uso do plano**, em
-  Configurações > Aparência
-  (`Config.uso_no_canto`, ligada por padrão), os esconde; o uso continua em Contas do Claude.
+  Codex…" seguem no menu do logo. **Mostrar embaixo da
+  lista**, em Configurações > Lista (`Config.uso_no_canto`, ligada por padrão), os esconde; o uso continua em Contas do Claude.
 - **O cabeçalho da conversa tem pouca coisa:** as abas e o **+** (novo
   chat ou histórico). O resto do painel, inclusive abrir e fechar a direita, mora no menu do botão
   direito no cabeçalho (ou Shift+F10).
@@ -2202,8 +2229,8 @@ também com uso lido). Cada um é o disco da marca com **um** anel em volta (com
 embaixo), que mostra a janela mais apertada das duas (5 h ou semana), na cor do serviço até 69%,
 âmbar de 70 a 89% e vermelho daí para cima; no limite, o anel fica cheio em vermelho. As duas
 porcentagens ficam na dica e no popover. Com mais de uma conta, o do Claude leva a inicial da
-conta em uso. **Uso do plano**, em Configurações > Aparência
-(`Config.uso_no_canto`, ligada por padrão), esconde os anéis; o uso continua em **Contas do
+conta em uso. **Mostrar embaixo da lista**, em
+Configurações > Lista (`Config.uso_no_canto`, ligada por padrão), esconde os anéis; o uso continua em **Contas do
 Claude**. Sem o Codex instalado, o anel dele não aparece: o **Instalar…** dele, em Configurações >
 Agentes, abre o terminal com o instalador oficial e o login. O clique num anel abre o popover de detalhes,
 para cima, alinhado à direita: o plano, as duas janelas, cada uma com um anel de 44 que enche ao
@@ -2688,64 +2715,123 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   `ArquivosLidos::ignoradas_abertas`, e a releitura de 20 s e o ↻ as releem também. A busca da
   aba acha os ignorados que já estão na árvore; o "@", o Ctrl+P e os links continuam só com o que
   o git acompanha. Vale até fechar o Vitral.
-- **Configurações** (Ctrl+,), gravando na hora, valem para todos os chats (o caminho do
-  `config.json` fica na dica do subtítulo). Desde 23/11/2026 são um diálogo largo
-  (`LARGURA_DAS_CONFIGURACOES`) com uma coluna à esquerda das partes (`Parte`: Conversas, Agentes,
-  Revisão, Notificações, Memória, Aparência, Atalhos e Atualizações; no diálogo estreito, só os
-  ícones). Desde 26/11/2026, **Agentes** junta todas as IAs no alto (dono: "uma
-  aba que junte todas"), desde 18/12/2026 em dois grupos, **Neste computador** e **Para
-  instalar** (o painel de providers do T3 Code): cada uma com a marca e o estado numa linha,
-  "Versão 2.1.328 · com login · nova 2.1.330" ("sem login" em azul-claro; a versão dos ACP sai do
-  `--version` deles, lido ao abrir a parte, `Motor::versoes_acp`), ou "Não instalado", o
-  **Instalar…** quando falta (o instalador oficial no terminal; o do Claude Code entrou junto) e a
-  seta que abre a parte dela (Claude Code, com as contas do Claude; Codex; Gemini), com a seta de
-  voltar no cabeçalho. Os "Instalar…" saíram do menu do logo. À
-  direita, as opções da parte escolhida, que rolam sozinhas numa altura que nunca passa da da
-  janela (`altura_do_corpo`: 520 a 100%, ou a janela menos a folga do cabeçalho; a navegação e o
-  cabeçalho ficam parados e só a coluna rola). Tudo começa na mesma margem (o título da parte, o nome
-  do grupo e o nome da opção), e todo grupo tem nome. Os menus de escolha abrem no preto dos
-  flutuantes com o nome à esquerda (`menu_escolha`; `menu_escolha_campo`, do tamanho do que mostra),
-  e o controle que não cabe ao lado do texto desce para baixo dele (`LinhaDeOpcao`). O que mora em
-  cada parte (`src/ui/configuracoes.rs`):
+- **Configurações** (Ctrl+,), gravando na hora, valem para todas as conversas. Um diálogo largo
+  (`LARGURA_DAS_CONFIGURACOES`) com a coluna das partes à esquerda (no diálogo estreito, só os ícones,
+  e os controles largos descem para baixo do nome) e, à direita, as opções da parte escolhida, que
+  rolam sozinhas numa altura que nunca passa da da janela (`altura_do_corpo`: 620 a 100%, ou a janela
+  menos a folga do cabeçalho). Refeitas em 30/12/2026 (dono: "melhora mais a parte de configuração e
+  ter mais opções em todo o app"): eram dez partes seguidas, e a Conversas juntava a lista, a caixa, as
+  abas, a voz e os arquivos. Agora são quatorze, em quatro turmas separadas por um vão
+  (`partes::TURMAS`): o app, a conversa e o que fica em volta dela, as IAs, e o que liga para fora.
+  Reabrem na última parte usada, até o Vitral fechar.
+  - **Buscar** (`src/ui/configuracoes/busca.rs`), no alto da coluna (é só digitar, ou Ctrl+F; no
+    estreito, a lupa): acha a opção pelo nome, por outras palavras ("fonte" acha a Letra;
+    `LinhaDeOpcao::chaves`), pelo grupo e pela parte, sem acento e por começo de palavra, e mostra a
+    própria linha, para mudar ali mesmo. O nome mais parecido vem antes, e a explicação da dica só
+    entra quando nenhum nome serve. O título de cada grupo leva à parte de onde ele veio. O Esc limpa a
+    busca antes de fechar.
+  - **Voltar ao padrão** (`padrao.rs`): a linha trocada ganha um ↺ (menos os interruptores, que
+    voltam num clique), e a parte com algo trocado, o **Restaurar** no alto, que por 10 s vira
+    **Desfazer**. Em Geral, **Voltar tudo ao padrão** pergunta antes. As conversas, as contas, os
+    bots, as pastas e os textos seus nunca entram na volta, nem o zoom, as animações e o modo de
+    permissão (`SO_NA_LINHA`): o de fábrica é o que roda sem perguntar, e só se escolhe pelo nome.
+  - **Opção nova:** a linha nasce de `partes::linha(id, título, campos)`, com os campos do `Config`
+    que ela muda, e cada parte lista os dela em `Parte::campos`. Um campo novo do `Config` que não
+    esteja numa parte, nem de fora de propósito (`DESTE_COMPUTADOR`), quebra um teste. A escolha com
+    nomes é um enum de `src/escolhas.rs`, com o código que vai ao disco: um código que esta versão não
+    conhece vira o padrão, sem derrubar a configuração inteira. As opções de uma escolha ficam lado a
+    lado quando os nomes cabem, e viram menu quando não (`cabe_lado_a_lado`). O nome da opção tem de
+    uma a três palavras, a descrição só existe quando muda a decisão, e o resto mora na dica do nome.
+
+  O que mora em cada parte (`src/ui/configuracoes/partes.rs`):
+  - **Geral:** o **Idioma** e o **Relógio** (24 h ou 12 h, no app todo). **Janela:** **Ao abrir**
+    (como estava, a última conversa ou uma nova), **Seguir com a janela fechada** (as conversas e os
+    bots continuam, como já era com o celular ligado) e **Perguntar ao fechar** (só com conversa
+    trabalhando). **Abrir com:** o **Editor** e o **Terminal**, entre os instalados
+    (`src/sistema/programas.rs`; no automático, o primeiro da lista). **Suas opções:** **Levar para
+    outro computador** copia as opções trocadas e as instruções como texto, e o **Importar** do outro
+    as lê da área de transferência; as contas, as pastas, o celular e o modo de permissão ficam de fora.
+    Uma opção que ele não entende é pulada, e as outras entram (`dados::config_com`, que também lê o
+    `config.json`: um valor estragado não leva a configuração inteira).
+  - **Aparência:** o **Tamanho**: o **Zoom** (o mesmo do Ctrl+roda), a **Letra** da conversa (de 80% a
+    150% do resto: só as mensagens crescem, com o texto, o código e os cartões delas; a lista, a caixa
+    e os menus seguem o zoom) e **Também na caixa**, desligada. As **Cores** (o tema, o destaque, o
+    fundo, o contraste, **Colorir a lista**, o **Fundo animado**, as **Bordas finas** e
+    **Compartilhar**, com **Importar…** e **Copiar**). A **Interface**: as **Animações** (seguir o
+    sistema ou desligadas; vale para o app todo e muda na hora; seguindo um GNOME sem animações, a
+    linha diz isso) e a **Transparência**.
+  - **Notificações:** **Avisar no canto da janela** (o aviso dentro do app). **No sistema**, um
+    interruptor para cada coisa: **Quando termina** (com **Só se demorar**: 30 s, 2 min ou 5 min),
+    **Pedidos**, **Falhas** e **Bots**; o **Som** (não, quando precisa de você ou sempre; no Windows
+    quem decide é o sistema) e o **Testar**, que manda uma notificação na hora (sem o `notify-send`, a
+    linha diz o que falta). **Não perturbe**, com o horário: nele, só o que espera você ou falhou
+    avisa, e sem som.
+  - **Atalhos** (`teclas.rs`): a mesma tabela do teclado, com a tecla de cada comando em cápsulas. O
+    clique nela espera a nova; a que já é de outro comando diz de qual, e o **Usar aqui** a tira dele.
+    Esc desiste, Backspace deixa sem atalho e o ↺ volta à de fábrica. Sozinha, uma tecla que escreve
+    não serve, nem a que o campo de texto, o arquivo ou a página em edição já usam (Ctrl+C, Ctrl+S,
+    Ctrl+B): a trocada vale na janela toda e passaria por cima delas (`atalhos::proibida`). Ficam fixas as que só existem num lugar (o Esc que para a resposta, as do visor, as do
+    menu “/”) e as que andam em série (Alt+1 a 4). `Config.atalhos` guarda só as trocadas, e a tela
+    "?", a paleta e as dicas mostram a tecla de agora (`atalhos::ligar`, `Linha::partes`).
   - **Conversas:** **Pasta das novas conversas** (com **Trocar…**, que abre o seletor do sistema;
-    `trocar_pasta_de_trabalho`), **Arquivar inativas** (nunca, 3, 7 ou 30 dias; só as já lidas, não
-    fixadas e sem fila), **Sugerir mensagem** e **Título automático** (desligado, o título fica o das
-    primeiras palavras e nem o pedido do título sai), com a **IA do título** e, com um agente fixo, o
-    **Modelo do título** (`motor::caminho_do_titulo`). Mais quatro grupos, todos gravando na hora em
-    `Config`: **Abas** (**Conversa chamada em aba**, ligada, e **Parar ao fechar**, ligada), **Caixa
-    de mensagem** (**Seta ↑**: Corrigir a última, como era, ou Histórico, que percorre as enviadas;
-    **Enter durante resposta**: Enviar já, como era, ou Na fila), **Voz** (o **Microfone**) e
-    **Arquivos** (**Lembrar filtros**, desligada). O padrão de cada opção é o de antes dela, menos as
-    duas das abas.
-  - **Notificações:** **No app** (o aviso do canto) e **No sistema**, com o **Testar**, que manda uma
-    notificação na hora (sem o `notify-send`, a linha diz o que falta).
-  - **Agentes:** as IAs (acima) e **Novas conversas** (o **Modo** de permissão, o **Agente**, o
-    **Modelo** do Claude e as **Páginas pelo navegador**); as **Instruções** para todas as conversas
-    (um texto seu, de até 4.000 caracteres, que entra no fim do prompt de sistema de cada chat, do
-    Claude e do Codex, depois do que o Vitral manda; vale a partir da próxima mensagem;
-    `prompts::com_instrucoes`); e **Versões** (**Buscar versão nova**: Automático, como era, ou
-    Manual, que traz o **Consultar agora**).
+    `trocar_pasta_de_trabalho`). **Leitura:** a **Largura** da coluna, o tamanho das **Imagens**, a
+    **Hora das mensagens** (ao apontar ou sempre), **Sua mensagem no alto** e **Quebrar linhas de
+    código**. **Trabalho do agente:** **Passos abertos** (o turno pronto não recolhe), o
+    **Pensamento** (recolhido, aberto ou escondido), a **Saída dos comandos** (recolhida, só se
+    falhar ou aberta) e **Diffs abertos**; o que você fecha à mão continua fechado (`esta_aberto`).
+    **Caixa de mensagem:** **Enviar com** (Enter ou Ctrl+Enter), **Enter durante resposta** (enviar já
+    ou na fila), **Esc para parar** (1 vez, 2 vezes ou automático: dois só quando há agentes
+    trabalhando), a **Seta ↑** (corrigir a última ou o histórico), a **Altura em linhas**, **Colar com
+    formatação** e **Sugerir mensagem**. **Voz:** o **Microfone** e **Enviar ao terminar de falar**.
+    **Título:** **Título automático** (desligado, fica o das primeiras palavras e nem o pedido do
+    título sai), a **IA do título** e, com um agente fixo, o **Modelo do título**
+    (`motor::caminho_do_titulo`). **Abas:** **Conversa chamada em aba** e **Parar ao fechar**, as duas
+    ligadas.
+  - **Lista:** **Agrupar por** (data, pasta, agente ou nada), **Ordenar por** (atividade, criação ou
+    nome), a **Altura das linhas**, o **Tempo** (há quanto tempo, a hora ou nada), os **Números** nas
+    abas e na lista (sempre, como era, ou Com Ctrl: o selo aparece depois de 150 ms com o Ctrl apertado
+    e some ao soltar, guardando o lugar para a aba não mudar de largura; `Janela.ctrl_desde`, que zera
+    a cada desenho com o Ctrl de fato solto: o `Ctrl+,` que abre as Configurações soltava o Ctrl com o
+    foco no diálogo, e o número ficava à vista), **Respostas novas no alto** e **Arquivar inativas**
+    (nunca, 3, 7 ou 30 dias; só as já lidas, não fixadas e sem fila). **Uso do plano:** os anéis
+    embaixo da lista, com um interruptor por IA (cada um ainda depende da conta conectada,
+    `opcoes::aneis_escolhidos`).
+  - **Arquivos:** **Salvar sozinho**, **Quebrar linhas ao editar**, as **Linhas em volta no diff** (1,
+    3, 10 ou o arquivo todo) e **Lembrar filtros**.
+  - **Navegador:** **Abrir links no Vitral** (o link da conversa abre ao lado dela; com Ctrl, no do
+    computador; o clique não libera o site para o agente), **Páginas pelo navegador**, a **Prévia na
+    conversa** (ao vivo, uma linha ou nada), o **Buscador** e a **Tela de celular**.
+    **Funcionamento:** o **Programa** (qual Chromium abre), **Fechar aba parada** e os **Dados das
+    páginas**, com o **Apagar…**.
+  - **Agentes:** todas as IAs no alto (dono, 26/11/2026: "uma aba que junte todas"), desde 18/12/2026
+    em dois grupos, **Neste computador** e **Para instalar** (o painel de providers do T3 Code): cada
+    uma com a marca e o estado numa linha, "Versão 2.1.328 · com login · nova 2.1.330" ("sem login" em
+    azul-claro; a versão dos ACP sai do `--version` deles, lido ao abrir a parte,
+    `Motor::versoes_acp`), ou "Não instalado", e o **Instalar…** quando falta (o instalador oficial no
+    terminal; o do Claude Code entrou junto). A linha inteira abre a parte dela (Claude Code, com as
+    contas do Claude; Codex; Gemini), com a seta de voltar no cabeçalho. **Novas conversas:** o
+    **Agente**, o
+    **Modelo** dele, o **Esforço** e o **Modo** de permissão. **Trabalho longo:** **Agentes por vez**
+    (os de um fluxo do Ultracode) e **Avisar sem sinal** (quanto tempo calado até a conversa dizer que
+    o agente pode ter travado). **Versões:** **Buscar versão nova**, automático ou manual, que traz o
+    **Consultar agora**.
+  - **Bots:** a lista e os campos de cada um (ver **Bots, canais e fluxos**).
   - **Revisão:** **Revisão automática** (ver **A revisão do turno pelo outro agente**), com **Quando**
     (Com edições, Toda resposta ou Manual), o **Mínimo de linhas** e **Pular modo Planejar**; o
     **Revisor** (a IA, o modelo, o foco e as instruções) e o **Resultado** (**Enviar achados direto**
     e **Avisar sem achados**). Desligada, só fica o interruptor: as opções que não valem somem, em vez
     de ficarem cinza.
-  - **Memória:** a **Conexão** da memória da equipe e **Guardar aprendizados** (a revisão da memória
-    ao terminar).
-  - **Aparência:** as **Cores** (o tema, o destaque, o fundo, o contraste, **Colorir a lista**, o
-    **Fundo animado**, as **Bordas finas** e **Compartilhar**, com **Importar…** e **Copiar**); a
-    **Interface**: **Uso do plano** no canto da janela, ligado por padrão, com um interruptor por anel
-    (Claude, Codex e Gemini, todos ligados; cada um ainda depende da conta conectada,
-    `opcoes::aneis_escolhidos`), as **Animações** (seguir o sistema ou desligadas; vale para o app
-    todo e muda na hora; seguindo um GNOME sem animações, a linha diz isso), a **Transparência** e os
-    **Números** nas abas e na lista (sempre, como era, ou Com Ctrl: o selo aparece depois de 150 ms
-    com o Ctrl apertado e some ao soltar, guardando o lugar para a aba não mudar de largura;
-    `Janela.ctrl_desde`, que zera a cada desenho com o Ctrl de fato solto: o `Ctrl+,` que abre as
-    Configurações soltava o Ctrl com o foco no diálogo, e o número ficava à vista); e o **Tamanho**: o
-    **Zoom** (o mesmo do Ctrl+roda), a **Letra** da conversa (de 80% a 150% do resto: só as mensagens
-    crescem, com o texto, o código e os cartões delas; a lista, a caixa e os menus seguem o zoom) e
-    **Também na caixa**, desligada.
-  - **Atalhos:** cada combinação em cápsulas, uma por tecla, como no diálogo dos atalhos.
+  - **Memória:** as **Instruções** para todas as conversas (um texto seu, de até 4.000 caracteres, que
+    entra no fim do prompt de sistema de cada uma, do Claude e do Codex, depois do que o Vitral manda;
+    vale a partir da próxima mensagem; `prompts::com_instrucoes`), **Guardar aprendizados** (a revisão
+    da memória ao terminar) e a **Memória da equipe**.
+  - **Celular:** ver **No celular (Android)**.
+  - **Atualizações:** as atualizações do Vitral, a **Pasta de dados** (com **Abrir**) e, em **Ajuda**,
+    o **Diagnóstico**: o **Copiar** põe na área de transferência um texto com as versões (Vitral, Claude
+    Code, Codex, Gemini), o sistema, as pastas dos dados, as opções trocadas (`padrao::resumo`) e as
+    últimas 40 linhas do `queda.log`. O que tem cara de chave ou token é coberto, a pasta pessoal vira
+    `~`, as suas instruções entram só pelo tamanho, o endereço da memória da equipe só como "ligada", e
+    nenhuma conversa entra (`src/diagnostico.rs`).
   - **Claude Code:** a versão instalada, a que os turnos abrem, e **Atualizar**, que roda `claude
     update` fora de qualquer turno, espera os chats que estão trabalhando ou com mensagem na fila
     e mostra o que ele respondeu, em âmbar se falhar (a versão nova vale no turno seguinte, sem
@@ -2753,7 +2839,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
     **Lista dos servidores MCP**, que abre a lista de cada servidor e o estado dele.
   - **Codex** e **Gemini** (`src/ui/configuracoes/agentes_fora.rs`, o mesmo molde do cartão do
     Claude Code; o que roda processo mora em `src/cli_agentes.rs` e `src/motor/cli_fora.rs`): a
-    **Versão instalada** (`codex --version`, `agy --version`) com **Atualizar**, que roda `codex
+    **Versão** instalada (`codex --version`, `agy --version`) com **Atualizar**, que roda `codex
     update` ou `agy update` fora de qualquer turno, em segundo plano, com spinner, espera os chats
     daquele agente (como agente ou como parceiro da dupla) que estão trabalhando ou com mensagem
     na fila e mostra o que o comando respondeu, em âmbar se falhar (o `agy update` responde um JSON
@@ -2776,16 +2862,6 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
     consulta são as etiquetas do pacote de cada um no npm (a `stable` para quem escolheu esse
     canal no Claude Code), sem nenhum dado seu, feita só quando a parte Agentes, a do Claude
     Code ou a do Codex abre (ou pelo botão, com **Manual**) e guardada por uma hora (`src/versoes_agentes.rs`).
-  - **Atualizações:** as atualizações do Vitral, a **Pasta de dados** (com **Abrir**) e, em **Ajuda**,
-    o **Diagnóstico**: o **Copiar**
-    põe na área de transferência um texto com as versões (Vitral, Claude Code, Codex, Gemini), o sistema,
-    as pastas dos dados, as opções ligadas e as últimas 40 linhas do `queda.log`. O que tem cara de
-    chave ou token é coberto, a pasta pessoal vira `~`, as suas instruções entram só pelo tamanho,
-    o endereço da memória da equipe só como "ligada", e nenhuma conversa entra
-    (`src/diagnostico.rs`).
-  A organização é a das partes da 0.9.6. O ramo que desenhou as Configurações em seis seções
-  (Chats, Agentes, Perfis, Aparência, Avisos e Vitral, com a lista em `Secao::grupos`) trouxe as
-  opções novas, que entraram dentro das partes; as seções dele não ficaram.
 - **Conversa chamada por outra numa aba, e fechar a aba para a resposta** (Configurações >
   Conversas > Abas).
   Quando `mensagem_para_chat` entrega a mensagem (não quando o freio de ciclo a guarda como nota)
@@ -2815,9 +2891,7 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   recusa a versão de agora e reinicia na anterior; se a anterior não lê o formato das conversas (como
   a 0.2.0 depois da migração), a linha fica apagada e diz isso. No compilado no PC: "Compilado no PC ·
   sem atualização automática", com **Instalar a 0.3.1 como app**. Os menus mostram o ícone e a cor do
-  modo, ou a marca do Claude e uma linha sobre cada modelo; os prazos são escolhas lado a lado. O nome
-  da opção tem de uma a três palavras, a descrição só existe quando muda a decisão, e o resto mora no
-  (i).
+  modo, ou a marca do Claude e uma linha sobre cada modelo.
 - **Diálogos** opacos, com cantos de 20, o título grande e o × com a dica; o rodapé fica sempre à
   vista e só o meio rola. **Mencionar arquivo** e **Conversa como contexto** são listas com busca
   e teclado, uma linha por item (os arquivos são lidos em segundo plano, com o ícone do tipo e a
@@ -2843,9 +2917,9 @@ do turno seguinte, como já era, e os tempos dele se perdem (`Livro::abrir`).
   sozinho quando é respondido em outro lugar; o × o dispensa. Ele nunca pega o foco, e o Enter da
   caixa nunca cai num botão dele. Três ou mais de uma vez viram um aviso só, "3 chats precisam de
   você · Ver", que abre o sino. O turno começado por outro chat nunca avisa, e o "Terminou" fica
-  no sino. Desliga em Configurações > Notificações, **No app**.
+  no sino. Desliga em Configurações > Notificações, **Avisar no canto da janela**.
 
-Atalhos: `Ctrl+N` novo chat (na hora, na pasta do chat aberto), `Ctrl+K` buscar (`↓` entra na
+Atalhos (os de fábrica: quase todos se trocam em Configurações > Atalhos): `Ctrl+N` novo chat (na hora, na pasta do chat aberto), `Ctrl+K` buscar (`↓` entra na
 lista; nela, `Enter` abre, `Ctrl+Enter` abre ao lado e `F2` renomeia), `Ctrl+J` painel da direita,
 `Ctrl+B` recolhe ou mostra a lista, `Alt+1…4` painel N, `F10` menu do Vitral, `Ctrl+,`
 configurações, `Ctrl+G` próxima pendência (`Ctrl+Shift+G` a anterior), `Ctrl+W` fecha a aba à vista (na última, o painel),
@@ -3145,7 +3219,8 @@ dados, numa lista fechada de componentes, e quem desenha é o Vitral, com os com
   pedido ao MCP; sem ele, pela última chamada da ferramenta ainda sem resultado; e a superfície
   que chega antes da linha da chamada ganha o lugar dela quando a linha chegar.
 - **O desenho** (`ui/interface.rs`, uma vista por superfície, guardada na Janela): Text (markdown
-  como as respostas; `caption` pequeno), Image (baixada para o cache, até 8 MB, só http e https),
+  como as respostas; `caption` pequeno), Image (um arquivo do
+  computador, `data:` ou https: ver **As fotos que a IA manda**),
   Icon (os nomes do Material viram ícones Lucide), Row, Column, List, Card, Tabs, Divider, Button,
   TextField (uma linha, várias linhas, número, senha), CheckBox, ChoicePicker (lista ou fichas,
   uma ou várias), Slider e DateTimeInput (escreve-se dd/mm/aaaa e hh:mm; grava ISO 8601). Os
@@ -3174,7 +3249,7 @@ Páginas que você vê dentro do Vitral e que os chats e os bots abrem, leem, cl
 
 **O navegador padrão das IAs** (dono, 02/12/2026: "queria que as IAs usassem o navegador embutido
 por padrão pra coisas que não precise de login e que desse pra mim ver o que estão fazendo").
-Com **Páginas pelo navegador** ligado (Configurações > Agentes, de fábrica ligado,
+Com **Páginas pelo navegador** ligado (Configurações > Navegador, de fábrica ligado,
 `Config::paginas_pelo_navegador`):
 
 - o prompt do Claude e do Codex leva `prompts::NAVEGADOR`: página sem login pelo navegador do
@@ -3384,8 +3459,10 @@ lugar em 6 s é pedida de novo uma vez.
 cartão de permissão do Vitral, para qualquer agente. **Permitir** vale para aquela chamada;
 **Não perguntar de novo** guarda `site:<servidor>` na conversa. O chat em "Sem perguntar" (o bot
 solto) passa direto. Depois de abrir, clicar ou escrever, se a página foi parar num site não
-liberado (um redirecionamento, um link), o conteúdo não volta ao agente. Os endereços da faixa
-169.254 e fe80 não abrem para agente nenhum. O modo "só HTTPS" do perfil fica desligado (o http
+liberado (um redirecionamento, um link), o conteúdo não volta ao agente. O site sai do endereço lido
+como o navegador o lê (`site_do_endereco`, com o crate `url`): `https:///outra.com` não tinha site e
+abria sem perguntar, e `https://outra.com\@loja.com` passava pela loja (30/12/2026). Os endereços da
+faixa 169.254 e fe80 não abrem para agente nenhum, nem escritos como um número só. O modo "só HTTPS" do perfil fica desligado (o http
 pede licença como qualquer site).
 
 **O que volta ao agente:** a leitura vem entre as marcas `<conteudo_da_pagina
@@ -3450,6 +3527,8 @@ de voz não pegou direito"; não se sabe qual foi a causa lá, estes são os def
   sistema). O escolhido que sumiu cai no do sistema.
 - **Computador lento.** Se transcrever passa de 45% do tempo da fala (`RITMO_LENTO`), o texto só
   aparece a cada frase fechada; as threads vão de 1 a 4, conforme o processador.
+- **A fala é da conversa em que começou.** Se outra entra no painel no meio (ou ele fecha), a fala
+  termina ali e o texto fica na caixa da conversa dela, sem ser enviado, com um aviso que diz qual é.
 - **O que aconteceu fica registrado.** As últimas 8 falas (aparelho, formato, volume, tempo, erro;
   nunca o texto) ficam em `voz/registro.txt`, nos dados, e entram no **Diagnóstico** que se copia em
   Configurações > Atualizações.
@@ -3570,7 +3649,7 @@ cd celular
 ## Línguas
 
 Português, inglês e espanhol (26/11/2026; dono: "faz várias línguas pra escolher"). A escolha fica
-em Configurações, Aparência (e na tela inicial), em `Config.lingua`: vazio segue o sistema, e fora
+em Configurações, Geral (e na tela inicial), em `Config.lingua`: vazio segue o sistema, e fora
 das três o Vitral cai no inglês. O agente recebe no prompt de sistema o pedido de responder na
 língua escolhida; os pedidos internos do Vitral aos agentes continuam em português.
 
@@ -4031,6 +4110,9 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `ponte/` | A conexão cifrada entre o computador e o celular (iroh), usada dos dois lados, com os testes que ligam os dois de verdade |
 | `celular/` | O app Android (Kotlin e Compose), a biblioteca nativa dele (`nucleo/`, por JNI) e os scripts `nucleo.sh`, `assinar.sh` e `desenhos.py` |
 | `src/imagens_recebidas.rs` | As imagens que uma ferramenta devolve no resultado: o bloco em base64 (o da API do Claude e o do MCP) vira `ImagemRecebida`, que o motor grava em `imagens/<chat>/` com o hash do conteúdo no nome (`guardar`, `guardar_na_chamada`); os tetos por imagem, por chat e de todas (`podar`), e a faxina de quando o Vitral abre (`varrer`) |
+| `src/fotos.rs`, `src/motor/fotos.rs` | As fotos que a IA manda (`![legenda](endereço)` e o `Image` das interfaces): de onde cada uma vem, a cópia na pasta de imagens do chat, a licença da que vem da internet e por que uma não apareceu |
+| `src/escolhas.rs` | As escolhas das Configurações com mais de dois valores (o código do disco e o nome da tela de cada uma) e o retrato delas que o desenho lê (`na_tela`) |
+| `src/ui/configuracoes.rs`, `src/ui/configuracoes/` | A tela das Configurações: a janela, as Cores e a Revisão (`configuracoes.rs`), o que cada parte mostra (`partes.rs`), a busca (`busca.rs`), a troca de atalho (`teclas.rs`), voltar ao padrão e levar a outro computador (`padrao.rs`), as instruções, o Codex e o Gemini (`agentes_fora.rs`) e o celular |
 | `src/importar.rs` | Leitura das conversas do Claude Code (só leitura): a listagem com título, datas, mensagens e se está aberta (o `Filtro.desde` da vigia pula o que não mudou), o histórico como itens da conversa e o registro do que já veio; `importar/subagente.rs` acha e lê o arquivo que o Claude Code grava para cada subagente (`subagents/agent-<id>.jsonl`) |
 | `src/claude.rs` | Processo do Claude Code em `stream-json` (argumentos e ambiente do turno), leitura dos eventos, versão do Claude Code, conferência da sessão, os modelos que ele oferece (o `initialize`, em `atualizar_modelos_oferecidos`) e o detalhe de cada chamada de ferramenta (`detalhe_ferramenta`: o diff do Edit, o começo do Write, o comando do Bash, até 60 linhas de cada lado) |
 | `src/mcp.rs` | Servidor MCP local com as ferramentas do Vitral (`listar_chats`, `mensagem_para_chat`, `abrir_chat` e `permissao`), uma rota por chat com o token da sessão |
@@ -4040,7 +4122,7 @@ nota usando), que vira as notas do Release e, depois, o **Novidades** do app; um
 | `src/cli_agentes.rs` | O Codex e o Gemini como programas instalados: versão, `login status`, listas de MCP, `update`, `logout`, o comando do terminal para o login e o arquivo de configuração de cada um (a leitura do que eles imprimem é pura, com testes) |
 | `src/diagnostico.rs` | O texto do diagnóstico para pedir ajuda e a cobertura do que tem cara de segredo (`cobrir`) |
 | `src/processos/` | Todo processo que o Vitral abre (`novo_comando`, sem janela de console no Windows) e os que ele para por inteiro: escopos do systemd ou grupos de processos (`unix.rs`), Job Objects (`windows.rs`); `entrada.rs` escreve na entrada do claude e do codex numa thread própria, porque o pipe enche em 64 KiB e a janela não pode esperar o processo ler |
-| `src/sistema/` | O que abre fora do Vitral, nos dois sistemas: editor, terminal, gerenciador de arquivos, o bash dos comandos (no Windows, o do Git para Windows, nunca o do WSL) e o aviso do que falta instalar (`linux.rs`, `windows.rs`) |
+| `src/sistema/` | O que abre fora do Vitral, nos dois sistemas: editor, terminal, gerenciador de arquivos, o bash dos comandos (no Windows, o do Git para Windows, nunca o do WSL) e o aviso do que falta instalar (`linux.rs`, `windows.rs`); quais editores e terminais o Vitral conhece e o escolhido (`programas.rs`) |
 | `src/contas.rs`, `src/contas/` | Contas extras (`CLAUDE_CONFIG_DIR`), login e o uso e o plano (o que o Claude Code guarda em `.claude.json` e a busca direta na Anthropic, `busca.rs`) |
 | `src/ligacoes.rs` | Os links das contas extras com a principal nos dois sistemas (link simbólico no Linux; junção e hard link no Windows) e a conferência que refaz o hard link partido antes de cada turno |
 | `src/codex.rs` | Uso do plano do Codex, lido das sessões em `~/.codex/sessions` |

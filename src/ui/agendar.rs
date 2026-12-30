@@ -55,10 +55,16 @@ pub(super) fn itens_do_menu(menu: PopupMenu, dados: &DadosDoMenu) -> PopupMenu {
     }))
 }
 
-/// A hora e o minuto que a pessoa escreveu: "15:10", "15h10", "15h", "15", "1510", "8.30".
+/// A hora e o minuto que a pessoa escreveu: "15:10", "15h10", "15h", "15", "1510", "8.30" e, no
+/// relógio de 12 h, "3:10 PM", "3pm".
 pub(super) fn hora_e_minuto(texto: &str) -> Option<(u32, u32)> {
     let texto = texto.trim().to_lowercase();
     let texto = texto.strip_prefix("às").or_else(|| texto.strip_prefix("as")).unwrap_or(&texto).trim();
+    let metade = [("am", 0), ("a.m.", 0), ("pm", 12), ("p.m.", 12)].into_iter().find_map(|(m, soma)| Some((texto.strip_suffix(m)?, soma)));
+    if let Some((texto, soma)) = metade {
+        let (hora, minuto) = hora_e_minuto(texto)?;
+        return (1..=12).contains(&hora).then_some((hora % 12 + soma, minuto));
+    }
     let texto = texto.strip_suffix("min").unwrap_or(texto).trim();
     let partes: Vec<&str> = texto.split([':', 'h', '.', ' ']).filter(|p| !p.is_empty()).collect();
     let numero = |p: &str| p.chars().all(|c| c.is_ascii_digit()).then(|| p.parse::<u32>().ok()).flatten();
@@ -187,6 +193,14 @@ mod testes {
         assert_eq!(hora_e_minuto("8.30"), Some((8, 30)));
         assert_eq!(hora_e_minuto("às 9:05"), Some((9, 5)));
         assert_eq!(hora_e_minuto("0:00"), Some((0, 0)));
+        // O relógio de 12 h: o que o Vitral mostra ("2:32 PM") também se escreve.
+        assert_eq!(hora_e_minuto("2:32 PM"), Some((14, 32)));
+        assert_eq!(hora_e_minuto("3pm"), Some((15, 0)));
+        assert_eq!(hora_e_minuto("9:05 a.m."), Some((9, 5)));
+        assert_eq!(hora_e_minuto("12 am"), Some((0, 0)));
+        assert_eq!(hora_e_minuto("12:15 pm"), Some((12, 15)));
+        assert_eq!(hora_e_minuto("15 pm"), None);
+        assert_eq!(hora_e_minuto("pm"), None);
         // O que não é hora não agenda nada.
         for torto in ["", "24:00", "12:60", "meio-dia", "não", "amanhã", "12:3o", "1:2:3", "-5", "15100"] {
             assert_eq!(hora_e_minuto(torto), None, "{torto}");

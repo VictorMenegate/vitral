@@ -1511,7 +1511,7 @@ impl Vitrine {
                 .gap(r(8.))
                 .w(r(640.))
                 .child(legenda(nome))
-                .child(atualizacao_ui::grupo(&vista, 2, false, window, cx))
+                .child(atualizacao_ui::grupo(&vista, 2, window, cx))
         });
         um(
             "Atualizações",

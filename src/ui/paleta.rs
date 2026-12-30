@@ -321,6 +321,7 @@ fn motivo_do_contexto(contexto: Option<&str>) -> Option<&'static str> {
         "Visor" => Some("Só com o visor de imagem aberto"),
         "Gaveta" => Some("Só com o foco numa gaveta aberta"),
         "BuscaConversa" => Some("Só com a busca da conversa aberta"),
+        "PaginaMd" => Some("Só com um trecho da página em edição"),
         _ => None,
     }
 }
@@ -340,7 +341,7 @@ fn entradas(m: &Momento) -> Vec<Entrada> {
             icone: a_vista.unwrap_or(Lucide::Keyboard),
             so_na_busca: a_vista.is_none(),
             grupo: l.grupo,
-            teclas: Some(l.partes()),
+            teclas: Some(l.partes()).filter(|t| !t.is_empty()),
             motivo: match l.rotulo {
                 ROTULO_DA_PALETA => Some(tr!("É esta lista").to_string()),
                 MOSTRAR_A_LISTA if m.lista_a_vista => Some(tr!("Já está à vista").to_string()),
@@ -460,6 +461,15 @@ fn grupos_com_achados(todas: &[Entrada], conversas: &[ConversaNaPaleta], arquivo
     if !achados.is_empty() {
         saida.push(GrupoDeEscolha { titulo: Some(SharedString::from(crate::i18n::traduzir(GRUPO_ARQUIVOS))), itens: achados });
     }
+    // Uma opção não é um comando: a última linha a procura nas Configurações.
+    let busca = busca.trim();
+    saida.push(GrupoDeEscolha {
+        titulo: None,
+        itens: vec![ItemDeEscolha {
+            simbolo: Some(Simbolo::icone(Lucide::Settings)),
+            ..ItemDeEscolha::new(format!("config:{busca}"), tr!("Buscar “{busca}” nas Configurações", busca = busca))
+        }],
+    });
     saida
 }
 
@@ -665,6 +675,10 @@ impl Janela {
             if let Some(pasta) = self.pasta_do_chat_ativo(cx) {
                 self.abrir_arquivo(pasta, caminho.to_string(), window, cx);
             }
+            return;
+        }
+        if let Some(busca) = chave.strip_prefix("config:") {
+            self.buscar_nas_configuracoes(busca.to_string(), window, cx);
             return;
         }
         let Some(direto) = chave.strip_prefix("direto:").and_then(|n| n.parse::<usize>().ok()).and_then(|i| Direto::TODOS.get(i)) else {
@@ -903,6 +917,8 @@ mod testes {
         assert!(comandos > 0 && achados.len() >= comandos);
         let titulos: Vec<String> = achados.iter().map(|g| g.titulo.clone().unwrap_or_default().to_string()).collect();
         assert!(!titulos[..comandos].iter().any(|t| t == GRUPO_CONVERSAS || t == GRUPO_ARQUIVOS), "{titulos:?}");
+        // Por último, e só com algo escrito, a busca nas Configurações.
+        assert_eq!(achados.last().map(|g| g.itens[0].chave.to_string()), Some("config:conversa".into()));
         // De cada tipo, só os primeiros: o resto aparece refinando a busca.
         let muitos: Vec<String> = (0..40).map(|i| format!("src/modulo{i}/cupom.rs")).collect();
         let achados = grupos_com_achados(&todas, &conversas, &muitos, "cupom");

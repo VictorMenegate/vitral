@@ -4,17 +4,14 @@
 //! novas da IA entram por cima, uma vez cada (`sincronizar`). O clique num botão com ação vai à IA
 //! como mensagem (`Motor::acao_da_interface`).
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
     Disableable as _, h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     slider::{Slider, SliderEvent, SliderState},
     v_flex,
+    tooltip::ManagedTooltipExt as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,10 +20,13 @@ use serde_json::{Value, json};
 use super::{
     Janela,
     componentes::{TamanhoBotao, botao_fantasma, botao_primario, icone},
+    figuras,
+    imagens::{self, Album},
 };
 use crate::{
     a2ui::{self, Escopo, Estado},
-    motor::Motor,
+    fotos,
+    motor::{Motor, fotos::Falta},
     tema::{Cores, Lucide, Tipo as _, altura, esp, r, raio},
 };
 
@@ -38,14 +38,6 @@ struct Lugar {
     indice: Option<usize>,
     profundidade: usize,
     acima: Vec<String>,
-}
-
-/// Uma imagem da web: baixando, baixada (o arquivo) ou que não veio.
-#[derive(Clone)]
-enum Imagem {
-    Baixando,
-    Pronta(PathBuf),
-    Falhou,
 }
 
 pub struct VistaDaInterface {
@@ -60,18 +52,15 @@ pub struct VistaDaInterface {
     textos: HashMap<String, Entity<TextareaState>>,
     reguas: HashMap<String, Entity<SliderState>>,
     abas: HashMap<String, usize>,
-    imagens: HashMap<String, Imagem>,
     /// Os campos em que o usuário já mexeu: só eles mostram o erro da checagem.
     tocados: HashSet<String>,
     /// O botão que mandou a ação por último (diz "Enviado" do lado).
     enviado: Option<String>,
-    pasta_das_imagens: PathBuf,
     _assinaturas: Vec<Subscription>,
 }
 
 impl VistaDaInterface {
-    pub fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, chat: String, superficie: String, cx: &mut Context<Self>) -> Self {
-        let pasta_das_imagens = motor.read(cx).pasta_do_cache().join("interfaces");
+    pub fn new(motor: Entity<Motor>, janela: WeakEntity<Janela>, chat: String, superficie: String) -> Self {
         VistaDaInterface {
             motor,
             janela,
@@ -83,10 +72,8 @@ impl VistaDaInterface {
             textos: HashMap::new(),
             reguas: HashMap::new(),
             abas: HashMap::new(),
-            imagens: HashMap::new(),
             tocados: HashSet::new(),
             enviado: None,
-            pasta_das_imagens,
             _assinaturas: Vec::new(),
         }
     }
@@ -157,7 +144,7 @@ impl VistaDaInterface {
                     div().w_full().child(super::mensagens::markdown(id_do_texto, t, cx)).into_any_element()
                 }
             }
-            "Image" => self.imagem(&componente, &texto("url"), &texto("description"), window, cx),
+            "Image" => self.imagem(&componente, &chave, &texto("url"), &texto("description"), window, cx),
             "Icon" => {
                 let nome = texto("name");
                 div().flex_none().text_color(Cores::tenue()).child(icone(icone_do_nome(&nome), 18., window)).into_any_element()
@@ -619,61 +606,76 @@ impl VistaDaInterface {
             .into_any_element()
     }
 
-    fn imagem(&mut self, componente: &Value, url: &str, descricao: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (largura, altura, redonda): (Option<f32>, f32, bool) = match componente["variant"].as_str().unwrap_or("mediumFeature") {
-            "icon" => (Some(24.), 24., false),
-            "avatar" => (Some(40.), 40., true),
-            "smallFeature" => (Some(80.), 80., false),
-            "largeFeature" => (None, 280., false),
-            "header" => (None, 160., false),
-            _ => (Some(160.), 160., false),
+    /// Uma foto: a cópia que o Vitral guardou dela (`fotos.rs`), que abre no visor. A que não está
+    /// aqui diz o que falta.
+    fn imagem(&self, componente: &Value, chave: &str, url: &str, descricao: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let motor = self.motor.read(cx);
+        let Some(chat) = motor.chat(&self.chat) else {
+            return div().into_any_element();
         };
-        let caixa = |d: Div| {
-            let d = d.h(r(altura)).overflow_hidden().flex_none();
+        let variante = componente["variant"].as_str().unwrap_or("mediumFeature");
+        let id = format!("foto-a2ui-{}-{}-{chave}", self.chat, self.superficie);
+        // O ícone, o rosto, a miniatura e a faixa do alto têm caixa certa; as outras seguem a foto.
+        let fixa: Option<(Option<f32>, f32)> = match variante {
+            "icon" => Some((Some(24.), 24.)),
+            "avatar" => Some((Some(40.), 40.)),
+            "smallFeature" => Some((Some(80.), 80.)),
+            "header" => Some((None, 160.)),
+            _ => None,
+        };
+        let caixa = |(largura, altura): (Option<f32>, f32)| {
+            let d = div().relative().h(r(altura)).overflow_hidden();
             let d = match largura {
-                Some(l) => d.w(r(l)),
+                Some(l) => d.flex_none().w(r(l)),
                 None => d.w_full(),
             };
-            if redonda { d.rounded_full() } else { d.rounded(raio::controle()) }
+            if variante == "avatar" { d.rounded_full() } else { d.rounded(raio::controle()) }
         };
-        let vazio = |icone_: Lucide, texto: &str| {
-            caixa(div()).bg(Cores::cartao_elevado()).flex().items_center().justify_center().text_color(Cores::apagado()).child(
-                v_flex().items_center().gap(esp::E4).child(icone(icone_, 18., window)).when(!texto.is_empty() && altura >= 80., |d| d.child(div().metadado().text_center().child(texto.to_string()))),
-            )
-        };
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return vazio(Lucide::ImageOff, descricao).into_any_element();
-        }
-        match self.imagens.get(url).cloned() {
-            Some(Imagem::Pronta(caminho)) => {
-                let ajuste = match componente["fit"].as_str().unwrap_or("cover") {
-                    "contain" | "scaleDown" => ObjectFit::Contain,
-                    "fill" => ObjectFit::Fill,
-                    "none" => ObjectFit::None,
-                    _ => ObjectFit::Cover,
+        let Some(caminho) = Album::da_interface(chat, &self.superficie).achar(url) else {
+            let onde = fotos::da_interface(&self.superficie);
+            let falta = motor.falta_da_foto(chat, &onde, url);
+            let nome = imagens::nome_da_foto(url, descricao);
+            let buscar = figuras::buscar(&self.motor, motor, &self.chat, &onde, url);
+            // Na caixa pequena não cabem o motivo nem o botão: um vai na dica, e o outro é a caixa toda.
+            if let Some(medidas) = fixa.filter(|(_, altura)| *altura <= 80. || matches!(falta, Falta::ACaminho(_))) {
+                let (simbolo, motivo, clique) = match &falta {
+                    Falta::ACaminho(_) => return caixa(medidas).bg(Cores::preto()).into_any_element(),
+                    Falta::Espera(site) => (Lucide::Image, Some(tr!("Imagem de {site}", site = site)), Some(tr!("Clique para mostrar"))),
+                    Falta::Falhou(falha) => (Lucide::ImageOff, Some(falha.na_tela()), Some(tr!("Clique para tentar de novo"))),
                 };
-                caixa(div()).child(super::componentes::imagem_na_moldura(caminho).when(redonda, |i| i.rounded_full()).when(!redonda, |i| i.rounded(raio::controle())).object_fit(ajuste)).into_any_element()
+                let clique = clique.filter(|_| buscar.is_some());
+                let dica = [Some(nome.into()), motivo, clique].into_iter().flatten().collect::<Vec<SharedString>>().join("\n");
+                return caixa(medidas)
+                    .id(SharedString::from(id))
+                    .bg(Cores::cartao_elevado())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(Cores::apagado())
+                    .child(icone(simbolo, if medidas.1 < 40. { 14. } else { 18. }, window))
+                    .when_some(buscar, |s, buscar| s.cursor_pointer().on_click(move |_, _, cx| buscar(cx)))
+                    .dica_no_ponteiro(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(dica.clone()).build(window, cx))
+                    .into_any_element();
             }
-            Some(Imagem::Falhou) => vazio(Lucide::ImageOff, descricao).into_any_element(),
-            Some(Imagem::Baixando) => vazio(Lucide::Image, "").into_any_element(),
-            None => {
-                self.imagens.insert(url.to_string(), Imagem::Baixando);
-                let (url, pasta) = (url.to_string(), self.pasta_das_imagens.clone());
-                cx.spawn(async move |this, cx| {
-                    let baixada = cx.background_executor().spawn({
-                        let url = url.clone();
-                        async move { baixar_imagem(&url, &pasta) }
-                    });
-                    let resultado = baixada.await;
-                    let _ = this.update(cx, |v, cx| {
-                        v.imagens.insert(url, resultado.map_or(Imagem::Falhou, Imagem::Pronta));
-                        cx.notify();
-                    });
-                })
-                .detach();
-                vazio(Lucide::Image, "").into_any_element()
-            }
+            let medidas = if fixa.is_none() { Some(figuras::medidas_na_interface(variante == "largeFeature")) } else { None };
+            return figuras::foto_que_falta(id, nome, falta, medidas, buscar);
+        };
+        let abrir = figuras::no_visor(self.janela.clone(), &self.chat, &caminho);
+        let Some(medidas) = fixa else {
+            return figuras::da_interface(id, &caminho, variante == "largeFeature", abrir);
+        };
+        let inteira = matches!(componente["fit"].as_str(), Some("contain" | "scaleDown" | "none"));
+        let foto = if inteira {
+            super::componentes::na_moldura(figuras::do_disco(&caminho)).object_fit(ObjectFit::Contain).into_any_element()
+        } else {
+            figuras::imagem(&caminho, medidas.0.unwrap_or(720.), medidas.1, if variante == "avatar" { raio::PILULA } else { raio::controle() })
+        };
+        let caixa = caixa(medidas).child(foto);
+        // O ícone faz parte do texto ao lado: só as fotos abrem no visor.
+        if matches!(variante, "icon" | "avatar") {
+            return caixa.into_any_element();
         }
+        caixa.id(SharedString::from(id)).cursor_pointer().on_click(move |_, window, cx| abrir(window, cx)).into_any_element()
     }
 }
 
@@ -748,32 +750,6 @@ pub fn iso_da_data(texto: &str, com_data: bool, com_hora: bool) -> Option<String
         (false, true) => hora(t).map(|h| h.format("%H:%M").to_string()),
         _ => data(t).map(|d| d.format("%Y-%m-%d").to_string()),
     }
-}
-
-/// Baixa uma imagem da web para a pasta (uma vez por endereço), até 8 MB, em 15 s.
-fn baixar_imagem(url: &str, pasta: &std::path::Path) -> Option<PathBuf> {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    url.hash(&mut h);
-    let arquivo = pasta.join(format!("{:016x}", h.finish()));
-    if arquivo.exists() {
-        return Some(arquivo);
-    }
-    let agente = ureq::Agent::config_builder()
-        .user_agent(&format!("Vitral/{}", crate::atualizacao::VERSAO))
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .new_agent();
-    let mut resposta = agente.get(url).call().ok()?;
-    let bytes = resposta.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().ok()?;
-    // Só o que é imagem (o GPUI desenha PNG, JPEG, GIF, WebP, BMP, TIFF e SVG).
-    let comeco = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]).to_lowercase();
-    if image::guess_format(&bytes).is_err() && !comeco.contains("<svg") {
-        return None;
-    }
-    std::fs::create_dir_all(pasta).ok()?;
-    std::fs::write(&arquivo, &bytes).ok()?;
-    Some(arquivo)
 }
 
 /// O ícone do Vitral para cada nome do catálogo básico (os do Material); o que não há vira o "i".
@@ -875,7 +851,7 @@ impl Janela {
                 Some(v) => v.clone(),
                 None => {
                     let (motor, janela, chat, id) = (motor.clone(), cx.entity().downgrade(), chat.to_string(), superficie.id.clone());
-                    let v = cx.new(|cx| VistaDaInterface::new(motor, janela, chat, id, cx));
+                    let v = cx.new(|_| VistaDaInterface::new(motor, janela, chat, id));
                     self.interfaces.insert(chave, v.clone());
                     v
                 }

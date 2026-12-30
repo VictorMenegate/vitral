@@ -134,7 +134,6 @@
  "Mensagem agendada: {selo}. Ela espera na fila desta conversa.": "Message scheduled: {selo}. It waits in this chat's queue.",
  "Modelo: {nome}": "Model: {nome}",
  "Modelo: {nome}\n{detalhe}": "Model: {nome}\n{detalhe}",
- "Modo de permissão\nShift+Tab na caixa troca": "Permission mode\nShift+Tab in the box switches it",
  "Modo de permissão: {modo}\n{descricao}": "Permission mode: {modo}\n{descricao}",
  "Modo foco": "Focus mode",
  "Modo: {modo}": "Mode: {modo}",

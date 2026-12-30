@@ -19,7 +19,7 @@
 //! clicava na página dele): a sua (o dono "") e uma de cada chat que usa o navegador. Cada aba
 //! tem a thread dela, com a ligação dela; um pedido demorado de um bot não segura o seu clique na
 //! sua aba. O Chromium é um só para todas, sobe no primeiro pedido, e a aba que fica parada
-//! `OCIOSA` sem ninguém olhando se fecha (a última leva o Chromium junto). Tudo morre com o
+//! 15 min (ou o escolhido) sem ninguém olhando se fecha (a última leva o Chromium junto). Tudo morre com o
 //! Vitral (`processos::Escopo`).
 //!
 //! O que a primeira versão errava e está tratado aqui: o `alert()` da página travava tudo por
@@ -34,7 +34,7 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, PoisonError, RwLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -42,6 +42,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
+
+use crate::escolhas::{Aparelho, Buscador};
 
 /// O tamanho da página, em pontos dela: fixo, para o que os agentes veem não depender do
 /// tamanho da janela do Vitral.
@@ -73,8 +75,42 @@ fn nova_versao() -> u64 {
 const ESPERA_DA_PAGINA: Duration = Duration::from_secs(15);
 /// Quanto do texto da página vai para o agente.
 const TEXTO_DA_PAGINA: usize = 12_000;
-/// A aba sem pedido nem ninguém olhando há este tempo se fecha.
-const OCIOSA: Duration = Duration::from_secs(15 * 60);
+/// O que as Configurações › Navegador escolhem. As threads das abas leem na hora: trocar o
+/// buscador ou o descanso vale na ação seguinte, sem abrir o navegador de novo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Escolhas {
+    pub buscador: Buscador,
+    /// O programa, pelo `id` em `PROGRAMAS`; vazio é o primeiro instalado.
+    pub programa: String,
+    /// O celular que a aba finge ser quando o agente pede um.
+    pub aparelho: Aparelho,
+    /// A aba sem pedido nem ninguém olhando há tantos minutos se fecha (0 = nunca).
+    pub descansa_min: u32,
+}
+
+impl Escolhas {
+    pub fn da(c: &crate::modelo::Config) -> Escolhas {
+        Escolhas { buscador: c.buscador, programa: c.navegador_programa.clone(), aparelho: c.aparelho_do_navegador, descansa_min: c.navegador_descansa_min }
+    }
+}
+
+static ESCOLHAS: RwLock<Escolhas> = RwLock::new(Escolhas { buscador: Buscador::DuckDuckGo, programa: String::new(), aparelho: Aparelho::Medio, descansa_min: 15 });
+
+/// As escolhas de agora (`crate::escolhas::aplicar`).
+pub fn usar(novas: Escolhas) {
+    if *ESCOLHAS.read().unwrap_or_else(PoisonError::into_inner) != novas {
+        *ESCOLHAS.write().unwrap_or_else(PoisonError::into_inner) = novas;
+    }
+}
+
+fn escolhas() -> Escolhas {
+    ESCOLHAS.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Uma aba parada há `ha`, sem ninguém olhando, se fecha?
+fn descansa(ha: Duration, minutos: u32) -> bool {
+    minutos > 0 && ha > Duration::from_secs(u64::from(minutos) * 60)
+}
 
 // ---------- o WebSocket ----------
 
@@ -390,6 +426,8 @@ struct Cdp {
     avisos: Vec<String>,
     /// A aba finge ser um celular (`navegador_abrir` com `aparelho: "celular"`).
     celular: bool,
+    /// O tamanho dele em px de CSS e a densidade (`Escolhas::aparelho`, de quando ela virou um).
+    aparelho: (u32, u32, f64),
     /// O tamanho da página como computador (o lugar em que a tela a mostra).
     tamanho: (u32, u32),
     /// Como o navegador se apresenta no computador (sem o "HeadlessChrome").
@@ -398,9 +436,6 @@ struct Cdp {
     /// clicar. Depois de um clique ou de escrever no mesmo endereço, vai só o que mudou.
     ultima: Option<(String, HashSet<String>, HashSet<String>)>,
 }
-
-/// O celular que a aba finge ser: o tamanho de um iPhone 14 em px de CSS e a densidade dele.
-const CELULAR: (u32, u32, f64) = (390, 844, 3.);
 
 impl Cdp {
     /// Chama um método do protocolo. O erro pode ser da página (o comando foi recusado: a ligação
@@ -649,18 +684,21 @@ impl Cdp {
 
     /// O tamanho da página em px de CSS: o do celular, ou o do computador.
     fn viewport(&self) -> (u32, u32) {
-        if self.celular { (CELULAR.0, CELULAR.1) } else { self.tamanho }
+        if self.celular { (self.aparelho.0, self.aparelho.1) } else { self.tamanho }
     }
 
     /// Finge ser um celular (o tamanho, a densidade, o navegador do Android e o toque) ou volta a
     /// ser o computador. Vale para as próximas páginas: `navegador_abrir` troca antes de abrir.
     fn aparelho(&mut self, celular: bool) -> Result<(), String> {
-        if celular == self.celular {
+        let tela = escolhas().aparelho.tela();
+        // Já é: só se refaz como celular quando o tamanho escolhido mudou.
+        if celular == self.celular && (!celular || tela == self.aparelho) {
             return Ok(());
         }
         let agente = self.agente.clone().unwrap_or_default();
         if celular {
-            let (largura, altura, densidade) = CELULAR;
+            self.aparelho = tela;
+            let (largura, altura, densidade) = tela;
             self.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": largura, "height": altura, "deviceScaleFactor": densidade, "mobile": true, "screenWidth": largura, "screenHeight": altura }))?;
             let versao = agente.split("Chrome/").nth(1).and_then(|v| v.split('.').next()).filter(|v| !v.is_empty()).unwrap_or("140").to_string();
             let movel = format!("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{versao}.0.0.0 Mobile Safari/537.36");
@@ -715,7 +753,7 @@ impl Cdp {
     /// A foto de uma parte do documento (em px de CSS), mesmo fora da vista, no máximo 1600 px
     /// de largura na imagem.
     fn fotografar_area(&mut self, x: f64, y: f64, largura: f64, altura: f64) -> Result<Vec<u8>, String> {
-        let densidade = if self.celular { CELULAR.2 } else { 1. };
+        let densidade = if self.celular { self.aparelho.2 } else { 1. };
         let escala = (1600. / (largura * densidade).max(1.)).min(1.);
         let clip = json!({ "x": x.max(0.), "y": y.max(0.), "width": largura.max(1.), "height": altura.clamp(1., 16_000.), "scale": escala });
         let foto = self.chamar("Page.captureScreenshot", json!({ "format": "png", "captureBeyondViewport": true, "clip": clip }))?;
@@ -1086,24 +1124,41 @@ pub fn leitura_do_que_mudou(dados: &Value, linhas_antes: &HashSet<String>, itens
 /// O site de um endereço, como a permissão o guarda: o nome do servidor em minúscula, sem o
 /// "www." da frente, com a porta quando ela vem escrita ("localhost:3000"). `None` para o que não
 /// é página da web (`about:blank`, endereço sem servidor).
+///
+/// Quem lê o endereço é o mesmo leitor dos navegadores (o crate `url`): numa conta feita nas letras,
+/// `https:///outra.com` não tinha site (e abria sem perguntar), `https://outra.com\@loja.com` parecia
+/// ser da loja, e um IP escrito como um número só não parecia um IP.
 pub fn site_do_endereco(endereco: &str) -> Option<String> {
-    let resto = endereco.trim().strip_prefix("https://").or_else(|| endereco.trim().strip_prefix("http://"))?;
-    let servidor = resto.split(['/', '?', '#']).next().unwrap_or_default();
-    // Sem o "usuário:senha@" da frente.
-    let servidor = servidor.rsplit('@').next().unwrap_or_default().to_lowercase();
-    let servidor = servidor.strip_prefix("www.").unwrap_or(&servidor).trim_end_matches('.').to_string();
-    (!servidor.is_empty()).then_some(servidor)
+    let url = url::Url::parse(endereco.trim()).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    let servidor = url.host_str()?;
+    let servidor = servidor.strip_prefix("www.").unwrap_or(servidor).trim_end_matches('.');
+    let porta = url.port().map(|porta| format!(":{porta}")).unwrap_or_default();
+    (!servidor.is_empty()).then(|| format!("{servidor}{porta}"))
 }
 
-/// O site é um endereço que só existe na rede do aparelho e nunca é página para um agente abrir:
-/// a faixa 169.254 (onde mora o serviço de credenciais das nuvens) e a `fe80:` do IPv6.
+/// O site (de `site_do_endereco`) é um endereço que só existe na rede do aparelho e nunca é página
+/// para um agente abrir: a faixa 169.254 (onde mora o serviço de credenciais das nuvens) e a `fe80:`
+/// do IPv6.
 pub fn so_do_aparelho(site: &str) -> bool {
-    site.starts_with("169.254.") || site.starts_with("[fe80:")
+    let servidor = match site.strip_prefix('[') {
+        Some(resto) => resto.split(']').next(),
+        None => site.split(':').next(),
+    };
+    match servidor.and_then(|servidor| servidor.parse::<std::net::IpAddr>().ok()) {
+        Some(std::net::IpAddr::V4(ip)) => ip.is_link_local(),
+        Some(std::net::IpAddr::V6(ip)) => ip.is_unicast_link_local() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_link_local()),
+        None => false,
+    }
 }
 
 /// O endereço que a pessoa (ou o agente) escreveu, completo: com `https://` quando falta, ou uma
 /// busca quando não é endereço. Só páginas da web: `None` para `file:`, `chrome:` e parecidos.
 pub fn endereco_completo(texto: &str) -> Option<String> {
+    endereco_com(texto, escolhas().buscador)
+}
+
+/// O mesmo, com o buscador dito.
+fn endereco_com(texto: &str, buscador: Buscador) -> Option<String> {
     let texto = texto.trim();
     if texto.is_empty() {
         return None;
@@ -1120,38 +1175,126 @@ pub fn endereco_completo(texto: &str) -> Option<String> {
         return Some(format!("{}://{texto}", if local { "http" } else { "https" }));
     }
     let busca: String = texto.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-    Some(format!("https://duckduckgo.com/?q={busca}"))
+    Some(format!("{}{busca}", buscador.endereco()))
 }
 
 // ---------- achar e abrir o navegador ----------
 
-/// Os nomes pelos quais um Chromium costuma estar no PATH.
-const PROGRAMAS: [&str; 8] = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser", "microsoft-edge", "microsoft-edge-stable", "helium"];
+/// Um navegador da família do Chromium que o Vitral sabe usar.
+pub struct Programa {
+    pub id: &'static str,
+    pub nome: &'static str,
+    /// Os nomes pelos quais ele costuma estar no PATH.
+    comandos: &'static [&'static str],
+    /// Onde ele mora no Windows, dentro de cada pasta de programas.
+    no_windows: Option<&'static str>,
+    no_mac: Option<&'static str>,
+}
 
-/// O Chromium que há no computador: o de `VITRAL_NAVEGADOR`, um do PATH, ou o do lugar de costume
-/// no Windows e no macOS.
-pub fn achar_programa() -> Option<PathBuf> {
-    if let Some(escolhido) = std::env::var_os("VITRAL_NAVEGADOR").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(escolhido);
-    }
-    let do_path = std::env::var_os("PATH").and_then(|path| {
+/// Na ordem em que o PATH é procurado.
+pub const PROGRAMAS: [Programa; 5] = [
+    Programa { id: "chromium", nome: "Chromium", comandos: &["chromium", "chromium-browser"], no_windows: Some("Chromium/Application/chrome.exe"), no_mac: Some("/Applications/Chromium.app/Contents/MacOS/Chromium") },
+    Programa {
+        id: "chrome",
+        nome: "Google Chrome",
+        comandos: &["google-chrome", "google-chrome-stable"],
+        no_windows: Some("Google/Chrome/Application/chrome.exe"),
+        no_mac: Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    },
+    Programa {
+        id: "brave",
+        nome: "Brave",
+        comandos: &["brave-browser"],
+        no_windows: Some("BraveSoftware/Brave-Browser/Application/brave.exe"),
+        no_mac: Some("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+    },
+    Programa {
+        id: "edge",
+        nome: "Microsoft Edge",
+        comandos: &["microsoft-edge", "microsoft-edge-stable"],
+        no_windows: Some("Microsoft/Edge/Application/msedge.exe"),
+        no_mac: Some("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+    },
+    Programa { id: "helium", nome: "Helium", comandos: &["helium"], no_windows: None, no_mac: None },
+];
+
+/// A ordem fora do PATH (o lugar de costume no Windows e no macOS): a de sempre e, sem nenhum deles,
+/// o Chromium.
+const FORA_DO_PATH: [&[&str]; 2] = [&["chrome", "edge", "brave"], &["chromium"]];
+
+/// As pastas de programas do Windows.
+fn pastas_de_programas() -> Vec<PathBuf> {
+    ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect()
+}
+
+/// Os lugares de costume de `programas`, na ordem em que se procura: no Windows, uma pasta por vez (o
+/// Edge de `Program Files` vem antes de um Chrome só do usuário), e depois os do macOS.
+fn lugares_de_costume(programas: &[&'static Programa], pastas: &[PathBuf]) -> Vec<(&'static Programa, PathBuf)> {
+    let no_windows = pastas.iter().flat_map(|pasta| programas.iter().filter_map(move |p| Some((*p, pasta.join(p.no_windows?)))));
+    let no_mac = programas.iter().filter_map(|p| Some((*p, PathBuf::from(p.no_mac?))));
+    no_windows.chain(no_mac).collect()
+}
+
+/// Os lugares em que o automático procura, fora do PATH.
+fn lugares_do_automatico(pastas: &[PathBuf]) -> Vec<(&'static Programa, PathBuf)> {
+    let programa = |id: &&str| PROGRAMAS.iter().find(|p| p.id == *id);
+    FORA_DO_PATH.iter().flat_map(|turma| lugares_de_costume(&turma.iter().filter_map(programa).collect::<Vec<_>>(), pastas)).collect()
+}
+
+impl Programa {
+    fn no_path(&self) -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
         let pastas: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        PROGRAMAS.iter().find_map(|nome| pastas.iter().map(|p| p.join(format!("{nome}{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file()))
-    });
-    let casa = std::env::var_os("HOME").map(PathBuf::from);
-    let do_path = do_path.map(|programa| sem_a_porta_do_lancador(programa, casa.as_deref()));
-    do_path.or_else(|| {
-        let mut lugares: Vec<PathBuf> = Vec::new();
-        for raiz in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"].iter().filter_map(std::env::var_os) {
-            let raiz = PathBuf::from(raiz);
-            lugares.push(raiz.join("Google/Chrome/Application/chrome.exe"));
-            lugares.push(raiz.join("Microsoft/Edge/Application/msedge.exe"));
-            lugares.push(raiz.join("BraveSoftware/Brave-Browser/Application/brave.exe"));
-        }
-        lugares.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into());
-        lugares.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge".into());
-        lugares.into_iter().find(|p| p.is_file())
-    })
+        let achado = self.comandos.iter().find_map(|nome| pastas.iter().map(|p| p.join(format!("{nome}{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file()))?;
+        let casa = std::env::var_os("HOME").map(PathBuf::from);
+        Some(sem_a_porta_do_lancador(achado, casa.as_deref()))
+    }
+
+    fn achar(&'static self) -> Option<PathBuf> {
+        self.no_path().or_else(|| lugares_de_costume(&[self], &pastas_de_programas()).into_iter().map(|(_, caminho)| caminho).find(|p| p.is_file()))
+    }
+}
+
+/// O navegador do automático: o primeiro do PATH, ou o do lugar de costume.
+fn automatico() -> Option<(&'static Programa, PathBuf)> {
+    let no_path = PROGRAMAS.iter().find_map(|p| Some((p, p.no_path()?)));
+    no_path.or_else(|| lugares_do_automatico(&pastas_de_programas()).into_iter().find(|(_, caminho)| caminho.is_file()))
+}
+
+/// Os que há neste computador, para o menu das Configurações: o do automático e os outros.
+pub fn programas_instalados() -> Vec<&'static Programa> {
+    let automatico = automatico().map(|(p, _)| p);
+    let outros = PROGRAMAS.iter().filter(|p| automatico.is_none_or(|a| a.id != p.id) && p.achar().is_some());
+    automatico.into_iter().chain(outros).collect()
+}
+
+/// O Chromium que há no computador: o de `VITRAL_NAVEGADOR`, o escolhido nas Configurações, um do
+/// PATH, ou o do lugar de costume no Windows e no macOS.
+pub fn achar_programa() -> Option<PathBuf> {
+    programa_e_perfil(Path::new("perfil")).map(|(programa, _)| programa)
+}
+
+/// O programa que abre agora e a pasta do perfil dele, a partir da do automático.
+fn programa_e_perfil(perfil: &Path) -> Option<(PathBuf, PathBuf)> {
+    if let Some(escolhido) = std::env::var_os("VITRAL_NAVEGADOR").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some((escolhido, perfil.to_path_buf()));
+    }
+    let id = escolhas().programa;
+    let escolhido = PROGRAMAS.iter().find(|p| p.id == id).and_then(|p| Some((p, p.achar()?)));
+    match escolhido {
+        Some((programa, caminho)) => Some((caminho, pasta_do_perfil(perfil, programa.id, automatico().map(|(p, _)| p.id)))),
+        None => automatico().map(|(_, caminho)| (caminho, perfil.to_path_buf())),
+    }
+}
+
+/// Cada navegador com o perfil dele: um Chromium não abre o perfil de outro mais novo. O do
+/// automático fica na pasta de sempre, para escolhê-lo pelo nome não perder o que já estava lá.
+fn pasta_do_perfil(perfil: &Path, escolhido: &str, automatico: Option<&str>) -> PathBuf {
+    if automatico == Some(escolhido) {
+        return perfil.to_path_buf();
+    }
+    let nome = perfil.file_name().unwrap_or_default().to_string_lossy();
+    perfil.with_file_name(format!("{nome}-{escolhido}"))
 }
 
 /// O lançador que abre a porta de depuração em toda abertura (um script no PATH com
@@ -1258,9 +1401,9 @@ fn preparar_perfil(perfil: &Path) {
 }
 
 fn abrir_processo(perfil: &Path) -> Result<Processo, String> {
-    let programa = achar_programa().ok_or("Não achei um navegador para usar: instale o Chrome, o Chromium, o Edge ou o Brave.")?;
-    std::fs::create_dir_all(perfil).map_err(|e| format!("{}: {e}", perfil.display()))?;
-    preparar_perfil(perfil);
+    let (programa, perfil) = programa_e_perfil(perfil).ok_or("Não achei um navegador para usar: instale o Chrome, o Chromium, o Edge ou o Brave.")?;
+    std::fs::create_dir_all(&perfil).map_err(|e| format!("{}: {e}", perfil.display()))?;
+    preparar_perfil(&perfil);
     let mut comando = crate::processos::comando(&programa, "navegador");
     comando
         .arg("--headless=new")
@@ -1334,7 +1477,7 @@ fn abrir_aba(via: Via) -> Result<(String, Cdp), String> {
             (id, Ligacao::Cano { cano, sessao, chegam })
         }
     };
-    let mut cdp = Cdp { ligacao, proximo: 0, caiu: false, avisos: Vec::new(), celular: false, tamanho: (LARGURA, ALTURA), agente: None, ultima: None };
+    let mut cdp = Cdp { ligacao, proximo: 0, caiu: false, avisos: Vec::new(), celular: false, aparelho: Aparelho::default().tela(), tamanho: (LARGURA, ALTURA), agente: None, ultima: None };
     cdp.chamar("Page.enable", json!({}))?;
     cdp.chamar("Emulation.setDeviceMetricsOverride", json!({ "width": LARGURA, "height": ALTURA, "deviceScaleFactor": 1, "mobile": false }))?;
     // Sem janela, o Chromium se apresenta como "HeadlessChrome", e há loja que responde 401 a
@@ -1515,6 +1658,31 @@ struct Centro {
     parou: AtomicBool,
 }
 
+/// As pastas de perfil que existem: a de sempre e a de cada navegador escolhido.
+fn perfis(perfil: &Path) -> Vec<PathBuf> {
+    let nome = perfil.file_name().unwrap_or_default().to_string_lossy().to_string();
+    std::iter::once(perfil.to_path_buf())
+        .chain(PROGRAMAS.iter().map(|p| perfil.with_file_name(format!("{nome}-{}", p.id))))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+/// Apaga a pasta inteira. O Chromium que acabou de sair ainda grava (ou, no Windows, segura) alguns
+/// arquivos por um instante: tenta de novo antes de desistir.
+fn apagar_pasta(pasta: &Path) -> io::Result<()> {
+    let mut restam = 10;
+    loop {
+        match std::fs::remove_dir_all(pasta) {
+            Err(erro) if erro.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if restam > 0 => {
+                restam -= 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            fim => return fim,
+        }
+    }
+}
+
 fn travar<T>(trava: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     trava.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1629,6 +1797,25 @@ impl Navegador {
         donos
     }
 
+    /// Fecha as abas e o Chromium: a próxima ação abre tudo de novo, com o programa de agora.
+    pub fn reiniciar(&self) {
+        travar(&self.centro.abas).clear();
+        *travar(&self.centro.processo) = None;
+    }
+
+    /// Apaga o que as páginas guardaram neste computador (os logins, os cookies, o cache), de todos
+    /// os perfis do Vitral. As abas fecham.
+    pub fn apagar_dados(&self) -> Result<(), String> {
+        travar(&self.centro.abas).clear();
+        // Com a trava na mão, nenhum pedido abre o Chromium no meio.
+        let mut processo = travar(&self.centro.processo);
+        *processo = None;
+        for perfil in perfis(&self.centro.perfil) {
+            apagar_pasta(&perfil).map_err(|e| format!("{}: {e}", perfil.display()))?;
+        }
+        Ok(())
+    }
+
     /// Fecha a aba do dono (a thread dela fecha a página e sai). Fora dos testes, a aba fecha
     /// sozinha quando fica parada fora da vista.
     #[cfg(test)]
@@ -1645,7 +1832,7 @@ impl Drop for Navegador {
 }
 
 /// A thread de uma aba: atende os pedidos dela, um de cada vez, e tira as fotos enquanto a tela a
-/// mostra. Sai quando a aba é fechada, quando o Vitral fecha, ou parada há `OCIOSA` sem ninguém
+/// mostra. Sai quando a aba é fechada, quando o Vitral fecha, ou parada (`descansa`) sem ninguém
 /// olhando; a última a sair leva o Chromium.
 fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>, estado: Arc<Mutex<Estado>>) {
     let mut aberta: Option<(String, Cdp)> = None;
@@ -1747,15 +1934,15 @@ fn laco_da_aba(centro: Weak<Centro>, dono: String, fila: mpsc::Receiver<Pedido>,
                 (aberta, transmitindo) = (None, None);
                 continue;
             }
-        } else if !a_vista && ultimo_uso.elapsed() > OCIOSA {
+        } else if !a_vista && descansa(ultimo_uso.elapsed(), escolhas().descansa_min) {
             break;
         }
         // O vídeo da página (só pelo cano): no tamanho dela com a aba à vista, menor com ela em
         // miniatura, nenhum sem ninguém olhando. Chega como quadros JPEG só quando a página muda
         // (02/12/2026; antes era uma foto PNG a cada meio segundo, só na janela inteira).
         if let Some((_, cdp)) = aberta.as_mut().filter(|(_, c)| c.por_cano()) {
-            // Como celular, o quadro vem no dobro do tamanho em CSS (a densidade é 3).
-            let (vista, nitidez) = if cdp.celular { ((CELULAR.0, CELULAR.1), 2.) } else { (tamanho, 1.) };
+            // Como celular, o quadro vem no dobro do tamanho em CSS (a densidade é 2 ou 3).
+            let (vista, nitidez) = if cdp.celular { (cdp.viewport(), 2.) } else { (tamanho, 1.) };
             let desejado = if a_vista {
                 Some(((vista.0 as f32 * nitidez) as u32, (vista.1 as f32 * nitidez) as u32, 2))
             } else if miniatura {
@@ -2031,7 +2218,7 @@ fn ferramenta(cdp: &mut Cdp, nome: &str, a: &Value, liberados: Option<&[String]>
                 outro => return Err(format!("O aparelho é \"celular\" ou \"computador\", não \"{outro}\".")),
             }
             cdp.navegar(&url, ESPERA_DA_PAGINA)?;
-            let aparelho = if cdp.celular { "(A página está aberta como num celular, 390x844.)\n\n" } else { "" };
+            let aparelho = if cdp.celular { format!("(A página está aberta como num celular, {}x{}.)\n\n", cdp.aparelho.0, cdp.aparelho.1) } else { String::new() };
             lida(cdp, false).map(|l| format!("{aparelho}{l}"))
         }
         "navegador_ler" => lida(cdp, false),
@@ -2147,6 +2334,58 @@ mod testes {
     use super::*;
 
     #[test]
+    fn as_escolhas_de_fabrica_sao_as_da_configuracao() {
+        assert_eq!(*ESCOLHAS.read().unwrap(), Escolhas::da(&crate::modelo::Config::default()));
+    }
+
+    #[test]
+    fn a_aba_parada_descansa_no_tempo_escolhido_ou_nunca() {
+        let min = |m: u64| Duration::from_secs(m * 60);
+        assert!(!descansa(min(15), 15) && descansa(min(16), 15));
+        assert!(!descansa(min(6000), 0), "0 é nunca");
+    }
+
+    #[test]
+    fn cada_navegador_tem_o_perfil_dele_e_o_do_automatico_continua_no_de_sempre() {
+        let perfil = Path::new("/c/navegador/perfil");
+        assert_eq!(pasta_do_perfil(perfil, "chrome", Some("chrome")), perfil);
+        assert_eq!(pasta_do_perfil(perfil, "brave", Some("chrome")), Path::new("/c/navegador/perfil-brave"));
+        assert_eq!(pasta_do_perfil(perfil, "brave", None), Path::new("/c/navegador/perfil-brave"));
+    }
+
+    #[test]
+    fn fora_do_path_o_automatico_procura_na_ordem_de_sempre() {
+        let pastas = ["pf", "pf86", "local"].map(PathBuf::from);
+        let ordem: Vec<(&str, String)> = lugares_do_automatico(&pastas)
+            .into_iter()
+            .map(|(p, caminho)| (p.id, caminho.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default()))
+            .collect();
+        let de = |pasta: &str| ["chrome", "edge", "brave"].map(|id| (id, pasta.to_string()));
+        // No Windows, uma pasta por vez: o Edge de Program Files vem antes do Chrome só do usuário.
+        let esperada: Vec<_> = ["pf", "pf86", "local"].iter().flat_map(|p| de(p)).collect();
+        assert_eq!(ordem[..9], esperada);
+        // Depois os do macOS, e o Chromium só sem nenhum deles.
+        assert!(ordem[9..12].iter().map(|(id, _)| *id).eq(["chrome", "edge", "brave"]));
+        assert!(ordem[12..].iter().all(|(id, _)| *id == "chromium") && ordem.len() == 16);
+    }
+
+    #[test]
+    fn apagar_os_dados_leva_todos_os_perfis_e_so_eles() {
+        let pasta = std::env::temp_dir().join(format!("vitral-apagar-nav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        for dentro in ["perfil/Default", "perfil-brave/Default", "capturas"] {
+            std::fs::create_dir_all(pasta.join(dentro)).unwrap();
+        }
+        let navegador = Navegador::novo(pasta.join("perfil"), pasta.join("capturas"));
+        navegador.apagar_dados().unwrap();
+        assert!(!pasta.join("perfil").exists() && !pasta.join("perfil-brave").exists());
+        assert!(pasta.join("capturas").is_dir(), "as fotos que a conversa mostra ficam");
+        // Sem nada para apagar, também dá certo.
+        navegador.apagar_dados().unwrap();
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
     fn so_as_abas_com_pagina_contam_como_abertas() {
         let pasta = std::env::temp_dir().join(format!("vitral-com-pagina-{}", std::process::id()));
         let navegador = Navegador::novo(pasta.join("perfil"), pasta.clone());
@@ -2187,6 +2426,9 @@ mod testes {
         assert_eq!(endereco_completo("localhost:3000/painel").as_deref(), Some("http://localhost:3000/painel"));
         assert_eq!(endereco_completo("exemplo.com:8080").as_deref(), Some("https://exemplo.com:8080"));
         assert_eq!(endereco_completo("cozinha infantil rosa").as_deref(), Some("https://duckduckgo.com/?q=cozinha%20infantil%20rosa"));
+        assert_eq!(endereco_com("cozinha rosa", Buscador::Google).as_deref(), Some("https://www.google.com/search?q=cozinha%20rosa"));
+        // O endereço é o mesmo em qualquer buscador.
+        assert_eq!(endereco_com("exemplo.com", Buscador::Bing).as_deref(), Some("https://exemplo.com"));
         assert_eq!(endereco_completo("about:blank").as_deref(), Some("about:blank"));
         // Só páginas da web: nada de arquivo do disco nem página interna do navegador.
         for recusado in ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "data:text/html,oi", ""] {
@@ -2222,8 +2464,17 @@ mod testes {
         assert_eq!(site_do_endereco("about:blank"), None);
         assert_eq!(site_do_endereco("data:text/html,oi"), None);
         assert_eq!(site_do_endereco("https://"), None);
-        assert!(so_do_aparelho("169.254.169.254") && so_do_aparelho("[fe80::1]"));
-        assert!(!so_do_aparelho("192.168.0.1") && !so_do_aparelho("localhost:3000"));
+        // Lido como o navegador lê: as barras a mais e a invertida não escondem o site de verdade.
+        assert_eq!(site_do_endereco("https:///outra.com/a").as_deref(), Some("outra.com"));
+        assert_eq!(site_do_endereco("https://outra.com\\@loja.com/a").as_deref(), Some("outra.com"));
+        assert_eq!(site_do_endereco("https://loja.com@outra.com/a").as_deref(), Some("outra.com"));
+        assert_eq!(site_do_endereco("https://loja.com:443/a").as_deref(), Some("loja.com"));
+        assert!(so_do_aparelho("169.254.169.254") && so_do_aparelho("169.254.1.1:8080") && so_do_aparelho("[fe80::1]"));
+        assert!(!so_do_aparelho("192.168.0.1") && !so_do_aparelho("localhost:3000") && !so_do_aparelho("169.254.exemplo.com"));
+        // O mesmo endereço escrito de outros jeitos.
+        for disfarce in ["http://2852039166/", "http://0xa9fea9fe/", "http://169.254.43518/", "http://[::ffff:169.254.169.254]:80/x"] {
+            assert!(site_do_endereco(disfarce).is_some_and(|site| so_do_aparelho(&site)), "{disfarce}");
+        }
     }
 
     /// Abre o navegador de verdade e confere, numa aba com páginas de dados: a leitura sem o valor

@@ -136,7 +136,7 @@ impl Janela {
         self.gravar_editor_ao_sair(cx);
         self.gravar_arranjo_ao_sair();
         if let Some(motor) = &self.motor {
-            // Com o celular ligado, o motor continua sem a janela: não há o que ele largar.
+            // Seguindo sem a janela, o motor continua: não há o que ele largar.
             if crate::sem_janela::segue(motor.read(cx)) {
                 motor.update(cx, |m, _| m.janela_fechou());
             } else {
@@ -164,8 +164,11 @@ impl Janela {
         cx: &mut Context<Self>,
     ) -> bool {
         let n = self.motor.as_ref().map(|m| m.read(cx)).map_or(0, |m| {
-            // Fechar com o celular ligado não para conversa nenhuma.
-            if parar == Parar::Fechar && crate::sem_janela::segue(m) { 0 } else { m.trabalhando() }
+            // Fechar com o Vitral seguindo sem janela não para conversa nenhuma; e "Perguntar ao
+            // fechar" desligado (Configurações › Geral) dispensa a pergunta. O texto do editor que
+            // não foi para o arquivo pergunta sempre.
+            let calada = crate::sem_janela::segue(m) || !m.config.confirmar_ao_fechar;
+            if parar == Parar::Fechar && calada { 0 } else { m.trabalhando() }
         });
         let em_risco = self.texto_do_editor_em_risco(cx);
         if n == 0 && em_risco.is_none() {

@@ -2,7 +2,7 @@
 //! outros chats, pedidos de permissão e plano, a faixa do turno e a rolagem
 //! de cada painel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -35,11 +35,12 @@ use super::{
     composer::{self, PararTurno, nome_do_modo},
     edicao::LinhaDoDiff,
     figuras::{self, Lugar},
-    imagens,
+    imagens::{self, Achada, Album},
     movimento::{self, De},
     paineis::tamanho_da_conversa,
 };
 use crate::{
+    escolhas::{Largura, Pensamento, Saida, na_tela},
     modelo::{Agente, Chat, Execucao, Item, Reforco},
     motor::Motor,
     tema::{
@@ -501,7 +502,7 @@ impl Janela {
             .filter(|(i, item)| match item {
                 Item::Ferramenta { nome, .. } => nome != "ToolSearch",
                 Item::Assistente { .. } => !resposta_repete_o_erro(&chat.itens, *i),
-                _ => true,
+                _ => !pensamento_escondido(item),
             })
             .collect();
         // Só os últimos itens são desenhados (ver `ITENS_NA_TELA`); com a busca aberta, todos, para
@@ -622,7 +623,8 @@ impl Janela {
             }
             if let Some(turno) = turnos.iter().copied().find(|t| t.contem(indice)).filter(|t| turno_posto != Some(t.mensagem)) {
                 turno_posto = Some(turno.mensagem);
-                let aberto = self.expandidos.contains(&turno.chave(&chat.id));
+                // "Passos da resposta: abertos" vale fora do modo foco, que existe para recolher.
+                let aberto = self.esta_aberto(&turno.chave(&chat.id), na_tela().trabalho_aberto && !foco);
                 if aberto && self.abertos_agora.recente(&turno.chave(&chat.id), agora_mesmo_aberto) {
                     abrindo.push((turno.mensagem, turno.resposta, turno.ao_vivo));
                 }
@@ -797,7 +799,7 @@ impl Janela {
                     // As palavras novas acendem aos poucos (280 ms cada, uma depois da outra), em vez
                     // de pular na tela aos pedaços (dono, 11/12/2026: "melhora as animações do chat e o
                     // jeito que aparece as coisas"). Com o movimento reduzido, entram de uma vez.
-                    .child(markdown(id, sem_marcacao_aberta(parcial), cx).stream_fade(true))
+                    .child(markdown(id, sem_marcacao_aberta(&imagens::sem_imagens_ao_vivo(parcial)), cx).stream_fade(true))
                     .into_any_element(),
             ));
         }
@@ -859,7 +861,7 @@ impl Janela {
         // O rem das mensagens é o da janela vezes a letra da conversa (`na_letra_da_conversa`):
         // os espaços entre os blocos saem nele, e trocar a letra invalida as alturas guardadas.
         let rem = window.rem_size() * crate::tema::fator_da_conversa();
-        alturas.borrow_mut().comecar(Assinatura { chat: chat.id.clone(), rem, foco, estreito: minima(nivel) });
+        alturas.borrow_mut().comecar(Assinatura { chat: chat.id.clone(), rem, foco, estreito: minima(nivel), escolhas: na_tela() });
         let altura_da_vista = rolagem.bounds().size.height;
         let vista = {
             let p = &eu.paineis[ix];
@@ -1029,6 +1031,8 @@ impl Janela {
         let (chat_id, n_itens) = (chat.id.clone(), chat.itens.len());
         let suas: Rc<Vec<(usize, String)>> = Rc::new(mensagens_do_usuario(&chat.itens));
         let busca_aberta = self.paineis[ix].busca.aberta;
+        // "Mensagem presa no alto" desligada: nenhuma gruda.
+        let prender = motor.config.mensagem_presa;
         lista = lista.on_prepaint(move |bounds, window, cx| {
             super::medir_conversa(n_blocos, n_blocos - espacos, inicio_do_desenho.elapsed());
             // `redesenhar`: as mensagens deste painel precisam de mais um desenho (a mensagem
@@ -1087,7 +1091,7 @@ impl Janela {
                         }
                     }
                 }
-                let presa = presa.filter(|_| !busca_aberta);
+                let presa = presa.filter(|_| !busca_aberta && prender);
                 // Da seguinte até o alto da vista: o que faltar para caber a faixa inteira é o
                 // quanto ela sobe.
                 let empurrao = match (&presa, seguinte) {
@@ -1687,7 +1691,7 @@ impl Janela {
             }
         };
         let mut acoes: Vec<AnyElement> = Vec::new();
-        acoes.extend(hora_na_barra(em));
+        acoes.extend(hora_do_hover(em));
         // Em qualquer mensagem sua: o texto volta para a caixa e a conversa volta a antes dela.
         if editavel {
             let ix = chave.rsplit(':').next().and_then(|i| i.parse().ok());
@@ -1741,10 +1745,13 @@ impl Janela {
             // Embaixo na linha: mais perto da resposta que ele apresenta que do balão. As ações, de 24,
             // descem 4 para ficar no eixo do nome (18 encostados no pé).
             .child(div().self_end().children(quem_responde))
-            .children(sob_o_ponteiro.then(|| {
-                let acoes = h_flex().gap(esp::E2).items_center().children(acoes);
-                div().relative().top(esp::E4).child(movimento::entrar(acoes, "acoes-do-balao", De::Parado))
-            }));
+            .child(
+                h_flex()
+                    .relative()
+                    .top(esp::E4)
+                    .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-do-balao", De::Parado)))
+                    .children(hora_parada(em)),
+            );
         let painel = contexto.painel;
         v_flex()
             .id(grupo.clone())
@@ -1993,8 +2000,10 @@ impl Janela {
         // Os arquivos citados que estão no disco viram links: abrem no painel da direita. O
         // comando de barra citado em código em linha (`/revisar`) vai para a caixa.
         let ligador = self.ligador(&contexto.chat.cwd, cx);
+        // As imagens vêm das cópias que a resposta guardou (`fotos.rs`), ou do arquivo que ela aponta.
+        let album = Album::da_resposta(contexto.chat, em);
         // A imagem citada no meio de uma frase sai dela (fica o texto alternativo) e vai para o fim.
-        let sem_buracos = imagens::sem_imagens_no_meio(texto, Some(&contexto.chat.cwd));
+        let sem_buracos = imagens::sem_imagens_no_meio(texto, album.clone());
         let ligado = super::links_arquivo::ligar_resposta(&sem_buracos, &mut |c| ligador.resolver(c), &mut |nome| {
             let existe = self.comandos_de(contexto.chat).iter().any(|c| c == nome);
             existe.then(|| super::links_arquivo::link_do_comando(&contexto.chat.id, nome))
@@ -2007,20 +2016,27 @@ impl Janela {
         // nenhum de altura. Nenhum dos dois serve à conversa, então elas ganham aqui uma figura em
         // tamanho de ver (`figuras.rs`), que abre no visor: no ponto do texto em que foram citadas,
         // se estão numa linha só delas; embaixo da resposta, se estão no meio de uma frase.
-        let apontadas = imagens::imagens_do_texto(texto, Some(&contexto.chat.cwd));
+        let apontadas = imagens::imagens_do_texto(texto, album.clone());
         let chat_id = contexto.chat.id.clone();
+        // A que não está aqui: vindo, esperando o "Mostrar" ou com o motivo de não ter vindo.
+        let falta = |id: String, de: &str, alt: &str, caixa: (f32, f32)| {
+            let onde = crate::fotos::da_resposta(em);
+            let falta = contexto.motor.falta_da_foto(contexto.chat, &onde, de);
+            let buscar = self.motor.as_ref().and_then(|motor| figuras::buscar(motor, contexto.motor, &chat_id, &onde, de));
+            figuras::foto_que_falta(id, imagens::nome_da_foto(de, alt), falta, Some(caixa), buscar)
+        };
         // Uma citação em bloco ("> ...") ganha o Copiar dela, como o bloco de código (dono,
         // 16/11/2026: "esse tipo de mensagem aqui tem que ter botão pra copiar": o agente escreve
         // numa citação a mensagem pronta para mandar a outra pessoa). O kit não tem gancho para
         // as ações da citação, então a resposta com citação é partida em trechos, e cada citação
         // é desenhada à parte, com o mesmo estilo e o botão no canto. A busca conta as ocorrências
         // trecho a trecho, na ordem do texto. Sem citação, a resposta é um texto só, como antes.
-        let trechos = trechos_da_resposta(&ligado, &contexto.chat.cwd);
+        let trechos = trechos_da_resposta(&ligado, &album);
         let no_ponto: Vec<PathBuf> = trechos
             .iter()
             .filter_map(|t| if let Trecho::Figuras(lista, _) = t { Some(lista) } else { None })
             .flatten()
-            .map(|(caminho, _)| caminho.clone())
+            .filter_map(|(achada, _)| achada.pronta().cloned())
             .collect();
         let no_fim: Vec<PathBuf> = apontadas.iter().filter(|a| !no_ponto.contains(a)).cloned().collect();
         let corpo = if trechos.iter().any(|t| !matches!(t, Trecho::Texto(_))) {
@@ -2032,7 +2048,7 @@ impl Janela {
                         Trecho::Figuras(lista, cru) => {
                             // A busca conta o texto alternativo, que está no texto da resposta.
                             antes += if realce.vazio() { 0 } else { super::busca_conversa::faixas(&cru, &realce.termo).len() };
-                            return figuras::figuras_com_legenda(&format!("no-ponto-{chave}-{i}"), &lista, &chat_id, cx);
+                            return figuras::figuras_com_legenda(&format!("no-ponto-{chave}-{i}"), &lista, &chat_id, &falta, cx);
                         }
                         Trecho::Citacao(texto) => (true, texto),
                         Trecho::Texto(texto) => (false, texto),
@@ -2103,7 +2119,7 @@ impl Janela {
             // 02/12/2026: "quando tô com o mouse na mensagem que mandei fica aparecendo o da de
             // cima"). Agora o lugar fica reservado e nada se sobrepõe.
             .when(cabe_a_barra, |s| {
-                let acoes: Vec<AnyElement> = hora_na_barra(em)
+                let acoes: Vec<AnyElement> = hora_do_hover(em)
                     .into_iter()
                     // "Continuar daqui em outro chat", só nas respostas da própria conversa.
                     .chain(
@@ -2120,7 +2136,8 @@ impl Janela {
                         .mt(-esp::E6)
                         .w_full()
                         .justify_end()
-                        .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-da-resposta", De::Parado))),
+                        .children(sob_o_ponteiro.then(|| movimento::entrar(h_flex().gap(esp::E2).items_center().children(acoes), "acoes-da-resposta", De::Parado)))
+                        .children(hora_parada(em)),
                 )
             });
         let (esta, painel) = (grupo.clone(), contexto.painel);
@@ -2178,7 +2195,7 @@ impl Janela {
             None => img(LOGO.clone()).flex_none().size(r(16.)).into_any_element(),
         };
         let mut acoes: Vec<AnyElement> = Vec::new();
-        acoes.extend(hora_na_barra(em));
+        acoes.extend(hora_do_hover(em));
         if let Some(c) = de_chat {
             let (alvo, titulo) = (c.id.clone(), c.titulo.clone());
             acoes.push(
@@ -2213,6 +2230,7 @@ impl Janela {
                     .child(nome),
             )
             .child(div().flex_1())
+            .children(hora_parada(em))
             .child(lugar_de_acoes(grupo.clone(), acoes, Some(aberto)))
             .tab_index(0)
             .focus_visible(|s| s.shadow(halo_foco()))
@@ -2350,7 +2368,7 @@ pub(super) fn resposta_repete_o_erro(itens: &[Item], i: usize) -> bool {
 
 /// O estilo da resposta do agente: o das mensagens, com os links de arquivo abrindo no Vitral.
 fn estilo_da_resposta(vista: TextView, cx: &App) -> TextView {
-    estilo_das_mensagens(vista, cx).on_link_click(|url, _, window, cx| {
+    estilo_das_mensagens(vista, cx).on_link_click(|url, evento, window, cx| {
         if url.starts_with("vitral:") {
             if super::links_arquivo::link_permitido(url, true) {
                 window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(url.to_string())), cx);
@@ -2358,7 +2376,7 @@ fn estilo_da_resposta(vista: TextView, cx: &App) -> TextView {
             return;
         }
         match super::links_arquivo::endereco_da_web(url) {
-            Some(endereco) => cx.open_url(&endereco),
+            Some(endereco) => super::links_arquivo::abrir_da_web(&endereco, evento.modifiers(), window, cx),
             // Um caminho que não virou link do Vitral (uma pasta, um arquivo que saiu do disco, um
             // nome com espaço): a janela abre ou diz que não existe. O navegador não fazia nada.
             None => window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(url.to_string())), cx),
@@ -2386,9 +2404,9 @@ fn estilo_do_balao(vista: TextView, cx: &App) -> TextView {
 
 /// O texto cru de um erro: parágrafos juntos e só link da web, aberto no navegador.
 fn estilo_do_erro(vista: TextView, cx: &App) -> TextView {
-    estilo_das_mensagens(vista, cx).style(estilo_texto(cx).paragraph_gap(esp::E4)).on_link_click(|url, _, _, cx| {
+    estilo_das_mensagens(vista, cx).style(estilo_texto(cx).paragraph_gap(esp::E4)).on_link_click(|url, evento, window, cx| {
         if super::links_arquivo::link_permitido(url, false) {
-            cx.open_url(url);
+            super::links_arquivo::abrir_da_web(url, evento.modifiers(), window, cx);
         }
     })
 }
@@ -2432,11 +2450,11 @@ pub(super) enum Trecho {
     /// Uma citação em bloco, com o Copiar dela.
     Citacao(String),
     /// Linhas que só têm imagens: cada uma com o texto alternativo, e o markdown como veio.
-    Figuras(Vec<(PathBuf, String)>, String),
+    Figuras(Vec<(Achada, String)>, String),
 }
 
 /// A resposta em trechos: as citações e as imagens saem do texto corrido, no lugar em que estão.
-pub(super) fn trechos_da_resposta(texto: &str, cwd: &Path) -> Vec<Trecho> {
+pub(super) fn trechos_da_resposta(texto: &str, album: &Album) -> Vec<Trecho> {
     let mut saida = Vec::new();
     for (citacao, trecho) in trechos_com_citacoes(texto) {
         if citacao || !trecho.contains("![") {
@@ -2461,7 +2479,7 @@ pub(super) fn trechos_da_resposta(texto: &str, cwd: &Path) -> Vec<Trecho> {
                 _ => {}
             }
             // Com recuo, a imagem é de um item de lista: tirá-la de lá partiria a lista.
-            let achadas = (cerca.is_none() && linha.starts_with("![")).then(|| imagens::linha_de_imagens(linha, Some(cwd))).flatten();
+            let achadas = (cerca.is_none() && linha.starts_with("![")).then(|| imagens::linha_de_imagens(linha, album)).flatten();
             let Some(achadas) = achadas else {
                 corrido.push_str(linha);
                 corrido.push('\n');
@@ -2655,23 +2673,26 @@ fn estilo_com_titulos(cx: &App, titulos: [f32; 3]) -> TextViewStyle {
 /// à direita. As linhas não quebram, como na saída de comando e no diff: quebrada no meio, a linha
 /// voltava à coluna zero e a indentação se perdia (numa coluna estreita, seis linhas de código
 /// viravam catorze). O bloco rola de lado; a roda em pé continua levando a conversa, porque ele
-/// nunca tem o que rolar para baixo.
+/// nunca tem o que rolar para baixo. Quem prefere ver a linha inteira liga "Quebrar linhas".
 fn poco_de_codigo(raio: Rems) -> StyleRefinement {
-    let mut poco = StyleRefinement::default()
+    let quebra = na_tela().quebrar_codigo;
+    let mut poco = StyleRefinement::default();
+    if !quebra {
         // Em linha (flex), o texto fica com a largura da linha mais longa, e é essa largura que o
         // bloco rola; em bloco, ele seria esticado até a borda e o resto ficaria cortado.
-        .flex()
+        poco = poco.flex().whitespace_nowrap();
+        poco.overflow.x = Some(Overflow::Scroll);
+    }
+    let mut poco = poco
         .p(dentro_da_borda(12.))
         .pr(COLUNA_DO_COPIAR)
         .bg(Cores::preto())
         // Sem o fio claro em volta (o kit põe o traço de 1: fica na cor do fundo), como a caixa
         // de saída de comando e o bloco de código do protótipo Linear.
         .border_color(Cores::preto())
-        .rounded(raio)
-        .whitespace_nowrap();
+        .rounded(raio);
     // Os dois eixos: só com o de pé o kit põe o Copiar fora do que rola (ele fica no canto), e só
     // com os dois a roda em pé não é desviada para o lado.
-    poco.overflow.x = Some(Overflow::Scroll);
     poco.overflow.y = Some(Overflow::Scroll);
     poco
 }
@@ -2735,8 +2756,19 @@ fn lugar_de_acoes(grupo: SharedString, acoes: Vec<AnyElement>, aberto: Option<bo
         )
 }
 
-/// A hora da mensagem na barra de ações ("14:32"), na frente dos botões: aparece no hover, junto
-/// com o Copiar, e nada ocupa a tela em repouso. Item sem hora (conversa de antes dela) não tem.
+/// A hora da mensagem na frente dos botões: aparece no hover, junto com o Copiar, e nada ocupa a
+/// tela em repouso.
+fn hora_do_hover(em: u64) -> Option<AnyElement> {
+    hora_na_barra(em).filter(|_| !na_tela().hora_sempre)
+}
+
+/// Com "Hora nas mensagens", ela fica à vista no fim da linha, parada: os botões do hover aparecem
+/// antes dela.
+fn hora_parada(em: u64) -> Option<AnyElement> {
+    hora_na_barra(em).filter(|_| na_tela().hora_sempre)
+}
+
+/// A hora da mensagem ("14:32"). Item sem hora (conversa de antes dela) não tem.
 fn hora_na_barra(em: u64) -> Option<AnyElement> {
     (em > 0).then(|| {
         div()
@@ -3955,8 +3987,7 @@ impl Janela {
         // de Linear/v0/Cursor, 27/11/2026). A escolha feita à mão vale sempre.
         let (inicio_do_turno, ja_falou) = turno_antes_do_grupo(&contexto.chat.itens, chamadas[0].0);
         let do_turno_atual = contexto.rodando && (inicio_do_turno..contexto.chat.itens.len()).contains(&chamadas[0].0) && contexto.chat.itens.len() - chamadas[0].0 < 200;
-        let aberto = !recolhivel || self.expandidos.contains(&chave)
-            || (ao_vivo && !ja_falou && !self.expandidos.contains(&format!("{chave}:fechado")));
+        let aberto = !recolhivel || self.esta_aberto(&chave, na_tela().trabalho_aberto || (ao_vivo && !ja_falou));
         let mostradas = if aberto {
             chamadas
         } else if ao_vivo {
@@ -4015,12 +4046,7 @@ impl Janela {
                         .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
                 })
                 .on_click(cx.listener({ let chave = chave.clone(); move |j, _, _, cx| {
-                    if aberto { j.expandidos.remove(&chave); j.expandidos.insert(format!("{chave}:fechado")); }
-                    else {
-                        j.expandidos.remove(&format!("{chave}:fechado"));
-                        j.expandidos.insert(chave.clone());
-                        j.abertos_agora.marcar(chave.clone(), std::time::Instant::now());
-                    }
+                    j.abrir_ou_fechar(&chave, !aberto);
                     for p in j.paineis.iter_mut().filter(|p| p.seguindo) { p.manter_lugar = true; }
                     cx.notify();
                 }}))
@@ -4045,9 +4071,7 @@ impl Janela {
             let mais = cx.listener({
                 let chave = chave.clone();
                 move |j, _, _, cx| {
-                    j.expandidos.remove(&format!("{chave}:fechado"));
-                    j.expandidos.insert(chave.clone());
-                    j.abertos_agora.marcar(chave.clone(), std::time::Instant::now());
+                    j.abrir_ou_fechar(&chave, true);
                     cx.notify();
                 }
             });
@@ -4150,7 +4174,7 @@ impl Janela {
                 if turno.ao_vivo { Cores::texto() } else { Cores::tenue() },
             ))
             .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-            .on_click(alternar(chave.clone(), cx));
+            .on_click(alternar_de(chave.clone(), aberto, cx));
         let mut da_linha: Vec<PathBuf> = Vec::new();
         if !aberto {
             for (_, item) in escondidos {
@@ -4167,7 +4191,7 @@ impl Janela {
         // clique abre o arquivo à direita já na edição (dono, 16/11/2026: "tinha que ter como abrir
         // pra ver o arquivo que editou e ver a edição").
         let editados = (!aberto)
-            .then(|| self.editados_do_recolhido(contexto, &format!("{chave}:ed"), escondidos, alternar(chave.clone(), cx)))
+            .then(|| self.editados_do_recolhido(contexto, &format!("{chave}:ed"), escondidos, alternar_de(chave.clone(), aberto, cx)))
             .flatten();
         // No último turno pronto, a ação discreta "Revisar com o Codex" na ponta da linha
         // (`mensagens/revisao.rs`); fora dele, a linha como sempre.
@@ -4423,7 +4447,7 @@ impl Janela {
     fn raciocinio(&self, contexto: &Contexto, indice: usize, texto: &str, milis: u64, ramo: Option<bool>, cx: &Context<Self>) -> AnyElement {
         let chave = format!("{}:{indice}", contexto.chat.id);
         let tem_texto = !texto.trim().is_empty();
-        let aberto = tem_texto && self.expandidos.contains(&chave);
+        let aberto = tem_texto && self.esta_aberto(&chave, na_tela().pensamento == Pensamento::Aberto);
         let linha = h_flex()
             .id(SharedString::from(format!("raciocinio-{chave}")))
             .map(linha_de_log)
@@ -4446,7 +4470,7 @@ impl Janela {
                 s.cursor_pointer()
                     .hover(|s| s.bg(Cores::hover()))
                     .child(div().flex_none().text_color(Cores::apagado()).child(chevron(&chave, aberto)))
-                    .on_click(alternar(chave.clone(), cx))
+                    .on_click(alternar_de(chave.clone(), aberto, cx))
             });
         v_flex()
             .relative()
@@ -4533,7 +4557,7 @@ impl Janela {
                 }))
                 .into_any_element();
         }
-        let aberto = self.expandidos.contains(&chave);
+        let aberto = self.esta_aberto(&chave, aberta_de_fabrica(item, na_tela()));
         let novo = mudanca.is_some_and(|m| m.novo);
         let pendente = contexto.pendente(indice, item);
         // O subagente (Task/Agent): quantas ferramentas usou e há quanto tempo roda (ou quanto
@@ -4737,7 +4761,7 @@ impl Janela {
                 }
                 // Na edição, o chevron é um botão à parte: a linha abre o arquivo; ele, o diff aqui.
                 // No subagente também: a linha abre a conversa dele; ele, os passos e o relatório.
-                let alterna = alternar(chave.clone(), cx);
+                let alterna = alternar_de(chave.clone(), aberto, cx);
                 let dica_chevron = match (edicao.is_some(), aberto) {
                     (true, true) => crate::tr!("Recolher o diff"),
                     (true, false) => crate::tr!("Mostrar o diff aqui"),
@@ -4791,7 +4815,7 @@ impl Janela {
                 (None, Some((painel, chat, chamada))) => s.on_click(cx.listener(move |this, _, window, cx| {
                     this.abrir_subagente(painel, chat.clone(), chamada.clone(), window, cx);
                 })),
-                (None, None) => s.on_click(alternar(chave.clone(), cx)),
+                (None, None) => s.on_click(alternar_de(chave.clone(), aberto, cx)),
             });
         // Aberta, a linha mostra primeiro o que a chamada pediu (o diff, o que gravou). O resultado
         // de uma edição que deu certo é só "o arquivo foi atualizado": fica de fora.
@@ -4903,23 +4927,84 @@ impl Janela {
 
 }
 
+/// O raciocínio, quando a pessoa escolheu não o ver na conversa ("Pensamento: Escondido").
+pub(super) fn pensamento_escondido(item: &Item) -> bool {
+    matches!(item, Item::Raciocinio { .. }) && na_tela().pensamento == Pensamento::Escondido
+}
+
+/// Se uma chamada já nasce aberta, pelas escolhas da Conversa: o comando ("Saída dos comandos") e a
+/// edição ("Diffs abertos"). Só com o que mostrar: a que ainda roda fica numa linha.
+fn aberta_de_fabrica(item: &Item, escolhas: crate::escolhas::NaTela) -> bool {
+    let Item::Ferramenta { nome, resultado, erro, detalhe, .. } = item else {
+        return false;
+    };
+    if resultado.is_none() {
+        return false;
+    }
+    match nome_curto(nome) {
+        "Bash" | "BashOutput" => match escolhas.saida {
+            Saida::Recolhida => false,
+            Saida::SeFalhar => *erro,
+            Saida::Aberta => true,
+        },
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => escolhas.diffs_abertos && !*erro && detalhe.is_some(),
+        _ => false,
+    }
+}
+
+impl Janela {
+    /// Se um item da conversa está aberto. O que você abriu (a chave em `expandidos`) ou fechou à
+    /// mão (a chave com ":fechado") vale mais que o `padrao`, o das Configurações.
+    fn esta_aberto(&self, chave: &str, padrao: bool) -> bool {
+        aberto_em(&self.expandidos, chave, padrao)
+    }
+
+    /// Abre ou fecha à mão (ver `esta_aberto`).
+    fn abrir_ou_fechar(&mut self, chave: &str, abrir: bool) {
+        guardar_aberto(&mut self.expandidos, chave, abrir);
+        if abrir {
+            self.abertos_agora.marcar(chave.to_string(), std::time::Instant::now());
+        }
+    }
+}
+
+fn aberto_em(expandidos: &HashSet<String>, chave: &str, padrao: bool) -> bool {
+    expandidos.contains(chave) || (padrao && !expandidos.contains(&format!("{chave}:fechado")))
+}
+
+fn guardar_aberto(expandidos: &mut HashSet<String>, chave: &str, abrir: bool) {
+    let fechado = format!("{chave}:fechado");
+    let (entra, sai) = if abrir { (chave, fechado.as_str()) } else { (fechado.as_str(), chave) };
+    expandidos.remove(sai);
+    expandidos.insert(entra.to_string());
+}
+
 /// Abre ou fecha um item da conversa (a chave fica em `expandidos`, começando pelo id do chat).
 /// Ao abrir, os painéis dessa conversa no fim ficam onde estão em vez de seguir o fim do bloco.
-pub(super) fn alternar(
-    chave: String,
-    cx: &Context<Janela>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+/// Para o item que sempre nasce fechado; no que pode nascer aberto, `alternar_de`.
+pub(super) fn alternar(chave: String, cx: &Context<Janela>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this: &mut Janela, _: &ClickEvent, _, cx| {
-        if !this.expandidos.remove(&chave) {
-            this.expandidos.insert(chave.clone());
-            this.abertos_agora.marcar(chave.clone(), std::time::Instant::now());
-            for painel in this.paineis.iter_mut().filter(|p| p.seguindo) {
+        let aberto = this.expandidos.contains(&chave);
+        this.alternar_item(&chave, aberto, cx);
+    })
+}
+
+/// O mesmo para o item que as Configurações podem abrir sozinho: `aberto` é como ele está na tela.
+fn alternar_de(chave: String, aberto: bool, cx: &Context<Janela>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this: &mut Janela, _: &ClickEvent, _, cx| this.alternar_item(&chave, aberto, cx))
+}
+
+impl Janela {
+    fn alternar_item(&mut self, chave: &str, aberto: bool, cx: &mut Context<Self>) {
+        self.abrir_ou_fechar(chave, !aberto);
+        if !aberto {
+            for painel in self.paineis.iter_mut().filter(|p| p.seguindo) {
                 let desta = painel.chat.as_deref().and_then(|c| chave.strip_prefix(c));
                 painel.manter_lugar |= desta.is_some_and(|resto| resto.starts_with(':'));
             }
         }
         cx.notify();
-    })
+    }
 }
 
 /// O resultado de uma chamada aberta, na caixa de código do chat (as últimas 40 linhas).
@@ -5527,6 +5612,8 @@ impl Janela {
             .children(self.pilulas_da_linha(&chat.id, &pilulas, painel_id, nova, estreita, cx));
         let direita = armado.then(|| {
             let rotulo = match motor.agentes_no_fundo(&chat.id).max(super::mapa_agentes::agentes_vivos(motor, chat)) {
+                // "Esc para parar: 2 vezes", numa resposta comum.
+                0 if !motor.parar_custa_caro(&chat.id) => crate::tr!("Esc de novo para parar"),
                 0 => crate::tr!("Esc de novo para parar o Ultracode"),
                 1 => crate::tr!("Esc de novo para parar o agente"),
                 n => crate::tr!("Esc de novo para parar os {n} agentes", n = n),
@@ -6284,9 +6371,28 @@ mod testes_do_plano {
 /// Largura máxima da coluna de leitura: 675 px a 100%, uns 80 caracteres por linha de resposta
 /// (eram 806 px e perto de 100, linha longa demais para ler no painel único). Em rem, para o zoom
 /// não mudar quantas letras cabem na linha.
-const COLUNA_DE_LEITURA: Rems = r(760. + 2. * 18.);
+const COLUNA_DE_LEITURA: f32 = 760. + 2. * 18.;
 /// A da caixa: os 768 da moldura com 8 de cada lado.
-const COLUNA_DA_CAIXA: Rems = r(768. + 2. * 8.);
+const COLUNA_DA_CAIXA: f32 = 768. + 2. * 8.;
+
+/// O teto de uma coluna pela "Largura da conversa": a de leitura e a da caixa mudam juntas, para as
+/// bordas continuarem alinhadas. `None` é a cheia, do tamanho do painel.
+fn teto_da_coluna(normal: f32, largura: Largura) -> Option<f32> {
+    match largura {
+        Largura::Estreita => Some(normal - 160.),
+        Largura::Normal => Some(normal),
+        Largura::Larga => Some(normal + 260.),
+        Largura::Cheia => None,
+    }
+}
+
+fn na_coluna<E: Styled>(elemento: E, normal: f32) -> E {
+    let elemento = elemento.w_full().mx_auto();
+    match teto_da_coluna(normal, na_tela().largura) {
+        Some(teto) => elemento.max_w(r(teto)),
+        None => elemento,
+    }
+}
 /// Altura que as mensagens guardam mesmo em janela baixa (120 px).
 pub(super) const MINIMO_MENSAGENS: Rems = rems(7.5);
 /// Até aqui o plano encolhe: o título, umas linhas do texto e os botões (200 px).
@@ -6296,13 +6402,13 @@ const MINIMO_PLANO: Rems = rems(12.5);
 /// arquivos mudados): alinham pelas mesmas bordas em qualquer largura de painel, a 8 do cartão
 /// (protótipo Linear, 25/11/2026).
 pub(super) fn coluna<E: Styled>(elemento: E, caixa_estreita: bool) -> E {
-    elemento.w_full().max_w(COLUNA_DA_CAIXA).mx_auto().px(composer::margem_da_caixa(caixa_estreita))
+    na_coluna(elemento, COLUNA_DA_CAIXA).px(composer::margem_da_caixa(caixa_estreita))
 }
 
 /// A coluna das mensagens no protótipo Linear (25/11/2026): até 760 de texto, com 18 de cada lado.
 /// A caixa e o que fica em volta dela (`coluna`) vão 4 além de cada lado, com 8 até o cartão.
 pub(super) fn coluna_de_leitura<E: Styled>(elemento: E) -> E {
-    elemento.w_full().max_w(COLUNA_DE_LEITURA).mx_auto().px(linear::ROLAGEM_LADO)
+    na_coluna(elemento, COLUNA_DE_LEITURA).px(linear::ROLAGEM_LADO)
 }
 
 /// O painel está no fim da conversa (ou a menos de 48 px dele).
@@ -7079,7 +7185,7 @@ mod testes {
     // Sem `super::*`: o `gpui_kit::*` lá de cima traz um `test` que troca o `#[test]`.
     use super::{
         turno_antes_do_grupo,
-        Bloco, ClasseAvisoChat, comando_de_barra, detalhe_da_chamada, entrada_da_chamada, entrada_do_bloco, entrada_do_cabecalho, espaco_antes,
+        Achada, Album, Bloco, ClasseAvisoChat, comando_de_barra, detalhe_da_chamada, entrada_da_chamada, entrada_do_bloco, entrada_do_cabecalho, espaco_antes,
         com_quebras_duras, linhas_da_edicao, resposta_repete_o_erro, texto_da_citacao, trechos_com_citacoes, trechos_da_resposta, Trecho, marco_da_conversa, nome_e_id, previa, erros::partes_do_erro,
         resumo_das_chamadas, sem_marcacao,
         separadores_de_data, regra_do_pedido, servidor_do_pedido, texto_atividade, tipo_aviso,
@@ -7089,6 +7195,57 @@ mod testes {
     use crate::modelo::{Chat, Item, regra_de_permissao};
     use serde_json::json;
     use std::path::Path;
+
+    /// "Saída de comando" e "Mudanças de arquivo" das Configurações: só abre o que terminou, e o
+    /// diff de uma edição que falhou continua fechado (o erro é o que interessa ali).
+    #[test]
+    fn as_configuracoes_dizem_o_que_nasce_aberto() {
+        use super::aberta_de_fabrica;
+        use crate::escolhas::{NaTela, Saida};
+        let com = |saida, diffs_abertos| NaTela { saida, diffs_abertos, ..NaTela::PADRAO };
+        let (certo, falhou) = (ferramenta("Bash", "Rodou os testes", Some("ok"), false), ferramenta("Bash", "Rodou os testes", Some("1 falha"), true));
+        let rodando = ferramenta("Bash", "Rodou os testes", None, false);
+        let abre = |saida| [&certo, &falhou, &rodando].map(|item| aberta_de_fabrica(item, com(saida, false)));
+        assert_eq!(abre(Saida::Recolhida), [false, false, false]);
+        assert_eq!(abre(Saida::SeFalhar), [false, true, false]);
+        assert_eq!(abre(Saida::Aberta), [true, true, false]);
+        // Ler um arquivo nunca abre sozinho.
+        assert!(!aberta_de_fabrica(&ferramenta("Read", "Leu admin.py", Some("ok"), false), com(Saida::Aberta, true)));
+
+        let edicao = |erro, com_diff: bool| {
+            let mut item = ferramenta("Edit", "Editou views.py", Some("ok"), erro);
+            if let Item::Ferramenta { detalhe, .. } = &mut item {
+                *detalhe = com_diff.then(|| "- antes\n+ depois".to_string());
+            }
+            item
+        };
+        assert!(aberta_de_fabrica(&edicao(false, true), com(Saida::Recolhida, true)));
+        assert!(!aberta_de_fabrica(&edicao(false, true), com(Saida::Aberta, false)));
+        assert!(!aberta_de_fabrica(&edicao(true, true), com(Saida::Recolhida, true)));
+        assert!(!aberta_de_fabrica(&edicao(false, false), com(Saida::Recolhida, true)));
+    }
+
+    /// O que a pessoa abriu ou fechou à mão vale mais que as Configurações, nos dois sentidos.
+    #[test]
+    fn o_que_se_fechou_a_mao_continua_fechado() {
+        use super::{aberto_em, guardar_aberto};
+        let mut expandidos = std::collections::HashSet::new();
+        assert!(!aberto_em(&expandidos, "c:3", false) && aberto_em(&expandidos, "c:3", true));
+        guardar_aberto(&mut expandidos, "c:3", false);
+        assert!(!aberto_em(&expandidos, "c:3", true) && aberto_em(&expandidos, "c:4", true));
+        guardar_aberto(&mut expandidos, "c:3", true);
+        assert!(aberto_em(&expandidos, "c:3", false) && aberto_em(&expandidos, "c:3", true));
+        // Abrir e fechar várias vezes não junta chaves.
+        assert_eq!(expandidos.len(), 1);
+    }
+
+    #[test]
+    fn a_largura_da_conversa_muda_o_teto_da_coluna() {
+        use super::teto_da_coluna;
+        use crate::escolhas::{Escolha as _, Largura};
+        let tetos: Vec<Option<f32>> = Largura::TODAS.iter().map(|l| teto_da_coluna(760., *l)).collect();
+        assert_eq!(tetos, [Some(600.), Some(760.), Some(1020.), None]);
+    }
 
     #[test]
     fn duracao_do_raciocinio_e_passo_do_subagente() {
@@ -7461,19 +7618,22 @@ mod testes {
         let pasta = std::env::temp_dir().join(format!("vitral-trechos-{}", crate::modelo::novo_id()));
         std::fs::create_dir_all(&pasta).unwrap();
         for nome in ["a.png", "b.png"] {
-            std::fs::write(pasta.join(nome), b"x").unwrap();
+            std::fs::write(pasta.join(nome), b"\x89PNG\r\n\x1a\n").unwrap();
         }
         let texto = "Antes:\n\n![A tela](a.png)\n\n![](b.png)\n\nDepois, com ![ícone](a.png) no meio.\n\n```md\n![x](a.png)\n```\n- item\n  ![x](a.png)";
-        let trechos = trechos_da_resposta(texto, &pasta);
+        let album = Album::from(Some(pasta.as_path()));
+        let trechos = trechos_da_resposta(texto, &album);
         assert_eq!(trechos.len(), 3, "{trechos:?}");
         assert_eq!(trechos[0], Trecho::Texto("Antes:".into()));
         let Trecho::Figuras(lista, cru) = &trechos[1] else { panic!("{trechos:?}") };
-        assert_eq!(lista.iter().map(|(c, alt)| (c.file_name().unwrap().to_str().unwrap(), alt.as_str())).collect::<Vec<_>>(), [("a.png", "A tela"), ("b.png", "")]);
+        assert_eq!(lista.iter().map(|(c, alt)| (c.pronta().unwrap().file_name().unwrap().to_str().unwrap(), alt.as_str())).collect::<Vec<_>>(), [("a.png", "A tela"), ("b.png", "")]);
         assert_eq!(cru, "![A tela](a.png)\n![](b.png)");
         assert!(matches!(&trechos[2], Trecho::Texto(t) if t.starts_with("Depois") && t.contains("```md\n![x](a.png)\n```") && t.ends_with("![x](a.png)")));
-        // A que não está no disco continua no texto, e a citação segue à parte.
-        assert_eq!(trechos_da_resposta("![x](sumiu.png)", &pasta), [Trecho::Texto("![x](sumiu.png)".into())]);
-        assert!(matches!(trechos_da_resposta("a\n\n> b", &pasta).as_slice(), [Trecho::Texto(_), Trecho::Citacao(_)]));
+        // A que não está no disco também sai no ponto, para a tela dizer que falta; o que não é
+        // imagem continua no texto, e a citação segue à parte.
+        assert!(matches!(trechos_da_resposta("![x](sumiu.png)", &album).as_slice(), [Trecho::Figuras(lista, _)] if lista[0].0 == Achada::Falta("sumiu.png".into(), None)));
+        assert_eq!(trechos_da_resposta("![x](notas.md)", &album), [Trecho::Texto("![x](notas.md)".into())]);
+        assert!(matches!(trechos_da_resposta("a\n\n> b", &album).as_slice(), [Trecho::Texto(_), Trecho::Citacao(_)]));
         let _ = std::fs::remove_dir_all(&pasta);
     }
 

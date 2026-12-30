@@ -20,6 +20,7 @@ use super::{
     navegador::{alvo_a_mostrar, chave_da_miniatura, cursor_sobre_a_pagina, icone_do_passo, tem_pagina, texto_do_passo, titulo_da_pagina},
 };
 use crate::{
+    escolhas::{Previa, na_tela},
     modelo::agora,
     motor::Motor,
     navegador::{Acao, Estado, Foto, Navegador},
@@ -47,9 +48,10 @@ pub(super) struct Mostrado {
     ao_vivo: bool,
 }
 
-/// O agente está usando a página agora: o turno roda e a última ação dele nela é recente.
+/// O agente está usando a página agora: o turno roda e a última ação dele nela é recente. Com a
+/// prévia em "Uma linha", a faixa nunca cresce.
 fn ao_vivo(estado: &Estado, rodando: bool) -> bool {
-    rodando && estado.acao.as_ref().is_some_and(|a| a.em_curso || agora().saturating_sub(a.quando) < SEGUE_AO_VIVO)
+    na_tela().previa == Previa::AoVivo && rodando && estado.acao.as_ref().is_some_and(|a| a.em_curso || agora().saturating_sub(a.quando) < SEGUE_AO_VIVO)
 }
 
 /// O tamanho do vídeo na altura `altura`: na proporção da página, sem passar da largura máxima.
@@ -75,7 +77,8 @@ impl Janela {
         let na_direita = self.navegador_no_painel
             && self.aba_visivel(motor) == super::abas_direita::AbaDireita::Navegador
             && (self.direita_visivel() || self.gaveta == Some(super::Gaveta::Direita));
-        !na_direita && tem_pagina(estado) && !self.faixas_do_navegador_fechadas.contains(&chave_da_faixa(chat, estado))
+        // "Prévia na conversa: Não" (Configurações › Navegador).
+        na_tela().previa != Previa::Nada && !na_direita && tem_pagina(estado) && !self.faixas_do_navegador_fechadas.contains(&chave_da_faixa(chat, estado))
     }
 
     /// As faixas ao vivo acompanham o vídeo da página: devolve as abas que precisam mandá-lo e

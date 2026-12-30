@@ -144,6 +144,8 @@ pub(in crate::ui) struct Assinatura {
     pub rem: Pixels,
     pub foco: bool,
     pub estreito: bool,
+    /// As escolhas da Conversa nas Configurações (a largura, o que nasce aberto, as imagens).
+    pub escolhas: crate::escolhas::NaTela,
 }
 
 /// Acima disto as alturas guardadas recomeçam do zero (ver `Alturas::comecar`).
@@ -276,7 +278,7 @@ mod testes {
     use gpui_kit::px;
 
     use super::{Alturas, Assinatura, ChaveDoBloco, Medida, TipoDaChave, Vista, blocos_a_montar, marca, sobra_da_vista};
-    use crate::ui::mensagens::Bloco;
+    use crate::{escolhas::NaTela, ui::mensagens::Bloco};
 
     fn chave(i: usize) -> ChaveDoBloco {
         ChaveDoBloco { tipo: TipoDaChave::Item, inicio: i, fim: i + 1, marca: 0 }
@@ -429,7 +431,7 @@ mod testes {
 
     #[test]
     fn alturas_valem_para_a_mesma_conversa_e_o_mesmo_tamanho() {
-        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false };
+        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false, escolhas: NaTela::PADRAO };
         let mut alturas = Alturas::default();
         alturas.comecar(a.clone());
         alturas.anotar(chave(3), px(120.), Bloco::Texto);
@@ -446,6 +448,7 @@ mod testes {
             Assinatura { foco: true, ..a.clone() },
             Assinatura { estreito: true, ..a.clone() },
             Assinatura { chat: "b".into(), ..a.clone() },
+            Assinatura { escolhas: NaTela { quebrar_codigo: true, ..NaTela::PADRAO }, ..a.clone() },
         ] {
             let mut alturas = Alturas::default();
             alturas.comecar(a.clone());
@@ -457,7 +460,7 @@ mod testes {
 
     #[test]
     fn largura_nova_esquece_o_que_foi_medido_na_antiga() {
-        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false };
+        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false, escolhas: NaTela::PADRAO };
         let mut alturas = Alturas::default();
         alturas.comecar(a.clone());
         alturas.anotar(chave(1), px(100.), Bloco::Texto);
@@ -487,7 +490,7 @@ mod testes {
     #[test]
     fn a_altura_do_texto_longo_so_vale_depois_de_assentar() {
         use std::time::{Duration, Instant};
-        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false };
+        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false, escolhas: NaTela::PADRAO };
         let mut alturas = Alturas::default();
         alturas.comecar(a.clone());
         let t0 = Instant::now();
@@ -514,7 +517,7 @@ mod testes {
     #[test]
     fn o_texto_longo_que_volta_a_vista_fica_na_altura_guardada() {
         use std::time::{Duration, Instant};
-        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false };
+        let a = Assinatura { chat: "a".into(), rem: px(16.), foco: false, estreito: false, escolhas: NaTela::PADRAO };
         let mut alturas = Alturas::default();
         alturas.comecar(a.clone());
         let t0 = Instant::now();

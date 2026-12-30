@@ -5,16 +5,22 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Hsla, SharedString, hsla};
+use image::metadata::Orientation;
 
-use crate::modelo::Item;
+use crate::{
+    a2ui,
+    fotos::{self, Foto, Vindo},
+    modelo::{Chat, Item},
+};
 
 /// Lado mínimo da caixa da miniatura. Uma imagem de 24 px fica centrada num quadrado em vez de
 /// virar um risco entre as vizinhas, e o alvo do clique continua clicável.
 pub const LADO_MINIMO_MINIATURA: f32 = 56.;
 
-/// O que a bolha e a caixa precisam saber de um anexo, lido do disco uma vez por arquivo.
+/// O que a bolha e a caixa precisam saber de um anexo.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Anexo {
     /// Falso quando o arquivo saiu do disco depois de a mensagem ter sido mandada.
@@ -24,6 +30,12 @@ pub struct Anexo {
     /// Largura e altura em pixels; `None` no que não é imagem (ou num formato que este leitor não
     /// conhece).
     pub medidas: Option<(u32, u32)>,
+    /// O conteúdo é mesmo o de uma imagem, e de um tamanho que se abre: o nome não conta.
+    pub abre: bool,
+    /// Muda quando o arquivo é gravado de novo: a IA costuma pôr a versão nova por cima da de antes.
+    pub versao: u64,
+    /// O GIF e o WebP com mais de um quadro.
+    pub animada: bool,
 }
 
 impl Anexo {
@@ -40,9 +52,13 @@ impl Anexo {
     }
 }
 
+/// Por quanto tempo o que se leu de um arquivo vale sem olhar o disco de novo.
+const VALIDADE: Duration = Duration::from_secs(1);
+
 thread_local! {
-    /// O que já foi lido de cada anexo: o disco é lido uma vez por arquivo, não a cada quadro.
-    static LIDOS: RefCell<HashMap<PathBuf, Anexo>> = RefCell::new(HashMap::new());
+    /// O que já foi lido de cada anexo e quando ele foi conferido: o arquivo é lido uma vez, não a
+    /// cada quadro, e de novo só quando muda.
+    static LIDOS: RefCell<HashMap<PathBuf, (Instant, Anexo)>> = RefCell::new(HashMap::new());
 }
 
 /// Quanto do começo do arquivo basta para achar as medidas. O PNG, o GIF e o WebP dizem tudo nos
@@ -51,7 +67,34 @@ const CABECALHO: usize = 128 * 1024;
 
 /// O anexo visto do disco, com o resultado guardado: a bolha pergunta a cada quadro.
 pub fn anexo(caminho: &Path) -> Anexo {
-    LIDOS.with_borrow_mut(|lidos| lidos.entry(caminho.to_path_buf()).or_insert_with(|| ler(caminho)).clone())
+    let agora = Instant::now();
+    LIDOS.with_borrow_mut(|lidos| {
+        if let Some((conferido, lido)) = lidos.get_mut(caminho) {
+            if agora.duration_since(*conferido) < VALIDADE {
+                return lido.clone();
+            }
+            if versao(caminho) == lido.versao {
+                *conferido = agora;
+                return lido.clone();
+            }
+        }
+        let lido = ler(caminho);
+        lidos.insert(caminho.to_path_buf(), (agora, lido.clone()));
+        lido
+    })
+}
+
+/// O número da versão de um arquivo, pela data e pelo tamanho; 0 quando ele não está lá.
+fn versao(caminho: &Path) -> u64 {
+    std::fs::metadata(caminho).map_or(0, |dados| versao_de(caminho, &dados))
+}
+
+/// Na cópia que o Vitral guarda, a data só diz quando a IA a mostrou por último, e o nome já é o do
+/// conteúdo: contando a data, a mesma foto mostrada de novo era aberta outra vez, com um piscar.
+fn versao_de(caminho: &Path, dados: &std::fs::Metadata) -> u64 {
+    let data = dados.modified().ok().filter(|_| !crate::imagens_recebidas::e_copia(caminho));
+    let data = data.and_then(|quando| quando.duration_since(std::time::UNIX_EPOCH).ok());
+    (data.map_or(0, |d| d.as_nanos() as u64) ^ dados.len().rotate_left(40)).max(1)
 }
 
 fn ler(caminho: &Path) -> Anexo {
@@ -59,12 +102,22 @@ fn ler(caminho: &Path) -> Anexo {
         return Anexo::default();
     };
     let svg = caminho.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    let medidas = if svg {
-        medidas_svg(&comeco(caminho))
-    } else {
-        crate::claude::tipo_imagem(caminho).and_then(|_| medidas_de(&comeco(caminho)))
-    };
-    Anexo { existe: true, tamanho: Some(tamanho_curto(dados.len()).into()), medidas }
+    let comeco = if crate::claude::imagem_de_ver(caminho) { comeco(caminho) } else { Vec::new() };
+    let e_imagem = if svg { fotos::e_svg(&comeco) } else { crate::imagens_recebidas::extensao_do_conteudo(&comeco).is_some() };
+    Anexo {
+        existe: true,
+        tamanho: Some(tamanho_curto(dados.len()).into()),
+        medidas: if svg { medidas_svg(&comeco) } else { medidas_de(&comeco) },
+        abre: e_imagem && dados.len() <= fotos::MAIOR_DO_COMPUTADOR,
+        versao: versao_de(caminho, &dados),
+        animada: animada(&comeco),
+    }
+}
+
+/// As medidas de uma imagem do disco, lidas agora: a que acabou de ser gravada por cima de outra
+/// tem o mesmo nome e outro tamanho.
+pub fn medidas_do_arquivo(caminho: &Path) -> Option<(u32, u32)> {
+    ler(caminho).medidas
 }
 
 /// Os primeiros `CABECALHO` bytes do arquivo (ou ele inteiro, se for menor).
@@ -107,10 +160,13 @@ pub fn medidas_de(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
         return medidas_webp(bytes);
     }
-    if bytes.starts_with(&[0xFF, 0xD8]) {
-        return medidas_jpeg(bytes);
-    }
-    None
+    medidas_jpeg(bytes).map(|(medidas, _)| medidas)
+}
+
+/// A imagem que se mexe: o GIF, e o WebP que diz ter quadros (no VP8X, o segundo bit das marcas).
+fn animada(bytes: &[u8]) -> bool {
+    let webp = bytes.starts_with(b"RIFF") && bytes.get(8..16) == Some(b"WEBPVP8X".as_slice());
+    bytes.starts_with(b"GIF8") || (webp && bytes.get(20).is_some_and(|marcas| marcas & 0b10 != 0))
 }
 
 /// As medidas de um SVG, pela tag `<svg>`: o `width` e o `height` em px ou, sem eles (ou em %), o
@@ -175,9 +231,20 @@ fn medidas_webp(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// A foto está deitada no arquivo, com a posição certa anotada ao lado (o EXIF de um JPEG): é como a
+/// maioria dos celulares grava a que foi tirada com ele em pé.
+pub fn deitada(bytes: &[u8]) -> bool {
+    medidas_jpeg(bytes).is_some_and(|(_, posicao)| posicao != Orientation::NoTransforms)
+}
+
 /// JPEG: anda de marcador em marcador até um SOF (o bloco que diz o tamanho do quadro), pulando
-/// os blocos de metadado pelo comprimento que cada um declara.
-fn medidas_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
+/// os blocos de metadado pelo comprimento que cada um declara. No do EXIF está a posição em que a
+/// foto se vê, e as medidas já saem nela.
+fn medidas_jpeg(bytes: &[u8]) -> Option<((u32, u32), Orientation)> {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut posicao = Orientation::NoTransforms;
     let mut i = 2;
     while i + 9 < bytes.len() {
         if bytes[i] != 0xFF {
@@ -200,10 +267,17 @@ fn medidas_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
         if (0xC0..=0xCF).contains(&marcador) && !matches!(marcador, 0xC4 | 0xC8 | 0xCC) {
             let altura = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
             let largura = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
-            return Some((largura, altura));
+            use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
+            let de_lado = matches!(posicao, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH);
+            return Some((if de_lado { (altura, largura) } else { (largura, altura) }, posicao));
         }
         if comprimento < 2 {
             return None;
+        }
+        if marcador == 0xE1
+            && let Some(exif) = bytes.get(i + 4..i + 2 + comprimento).and_then(|bloco| bloco.strip_prefix(b"Exif\0\0"))
+        {
+            posicao = Orientation::from_exif_chunk(exif).unwrap_or(posicao);
         }
         i += 2 + comprimento;
     }
@@ -254,48 +328,186 @@ pub fn nome_do_arquivo(caminho: &Path) -> String {
         .unwrap_or_else(|| caminho.display().to_string())
 }
 
-/// Os caminhos de imagem que um texto aponta em `![alt](caminho)` e que estão no disco, na ordem
+/// De onde saem as imagens de quem as mostra: as cópias que o Vitral guardou delas (`fotos.rs`), que
+/// valem antes do arquivo de agora, e a pasta do chat, para os caminhos relativos.
+#[derive(Clone, Default)]
+pub struct Album<'a> {
+    base: Option<&'a Path>,
+    fotos: &'a [Foto],
+    vindo: &'a [Vindo],
+    onde: String,
+}
+
+impl<'a> From<Option<&'a Path>> for Album<'a> {
+    fn from(base: Option<&'a Path>) -> Self {
+        Album { base, ..Default::default() }
+    }
+}
+
+impl<'a> Album<'a> {
+    /// O da resposta que chegou na hora `em`.
+    pub fn da_resposta(chat: &'a Chat, em: u64) -> Self {
+        Album { base: Some(&chat.cwd), fotos: &chat.fotos, vindo: &chat.fotos_vindo, onde: fotos::da_resposta(em) }
+    }
+
+    /// O de uma interface da IA.
+    pub fn da_interface(chat: &'a Chat, superficie: &str) -> Self {
+        Album { base: Some(&chat.cwd), fotos: &chat.fotos, vindo: &chat.fotos_vindo, onde: fotos::da_interface(superficie) }
+    }
+
+    /// O arquivo da imagem deste endereço, se ela já está aqui: a cópia guardada, ou o arquivo que
+    /// o endereço aponta (as conversas de antes das cópias, e a cópia que a limpeza tirou). A que está
+    /// sendo copiada espera a cópia: pelo arquivo de agora, ela aparecia, sumia e voltava.
+    pub fn achar(&self, de: &str) -> Option<PathBuf> {
+        let guardada = self.fotos.iter().rev().find(|f| f.de == de && f.onde == self.onde).map(|f| &f.arquivo);
+        if let Some(arquivo) = guardada.filter(|a| a.is_file()) {
+            return Some(arquivo.clone());
+        }
+        fotos::caminho(de, self.base).filter(|caminho| self.vindo(de).is_none() && anexo(caminho).abre)
+    }
+
+    /// A foto deste endereço, se a cópia dela está sendo feita.
+    fn vindo(&self, de: &str) -> Option<&Vindo> {
+        self.vindo.iter().find(|f| f.de == de && f.onde == self.onde)
+    }
+}
+
+/// Uma imagem do texto: o arquivo dela, ou o endereço da que não está aqui (a da internet que
+/// ainda não veio, a que sumiu), com as medidas da que está a caminho e já as tem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Achada {
+    Pronta(PathBuf),
+    Falta(String, Option<(u32, u32)>),
+}
+
+impl Achada {
+    fn de(de: &str, album: &Album) -> Self {
+        let medidas = || album.vindo(de).and_then(|vindo| vindo.medidas);
+        album.achar(de).map_or_else(|| Achada::Falta(de.to_string(), medidas()), Achada::Pronta)
+    }
+
+    pub fn pronta(&self) -> Option<&PathBuf> {
+        match self {
+            Achada::Pronta(caminho) => Some(caminho),
+            Achada::Falta(..) => None,
+        }
+    }
+}
+
+/// As fotos das interfaces que a chamada `item` mostrou, na ordem da tela, cada uma com a descrição
+/// dela.
+pub fn da_interface(chat: &Chat, item: &Item) -> Vec<(PathBuf, String)> {
+    let Item::Ferramenta { id, nome, .. } = item else { return Vec::new() };
+    if nome != crate::motor::interfaces::NOME_DA_CHAMADA {
+        return Vec::new();
+    }
+    let mut lista: Vec<(PathBuf, String)> = Vec::new();
+    for superficie in chat.interfaces.iter().filter(|s| s.ancora == *id) {
+        let estado = a2ui::Estado::de(&superficie.mensagens);
+        if estado.apagada {
+            continue;
+        }
+        let album = Album::da_interface(chat, &superficie.id);
+        for (de, descricao) in a2ui::fotos(&estado) {
+            if let Some(caminho) = album.achar(&de)
+                && !lista.iter().any(|(c, _)| *c == caminho)
+            {
+                lista.push((caminho, descricao));
+            }
+        }
+    }
+    lista
+}
+
+/// O nome de uma foto que não está aqui, para o cartão dela: o que a IA escreveu, o do arquivo, ou o
+/// site da que não diz o nome.
+pub fn nome_da_foto(de: &str, alt: &str) -> String {
+    let alt = alt.trim();
+    if !alt.is_empty() {
+        return alt.to_string();
+    }
+    match fotos::origem(de, Some(Path::new("/"))) {
+        Some(fotos::Origem::Arquivo(caminho)) => nome_do_arquivo(&caminho),
+        Some(fotos::Origem::Web { url, site }) => {
+            let sem_busca = url.split(['?', '#']).next().unwrap_or_default();
+            let ultimo = sem_busca.split("://").nth(1).and_then(|resto| resto.split_once('/')).and_then(|(_, resto)| resto.rsplit('/').next()).unwrap_or_default();
+            if ultimo.contains('.') { ultimo.to_string() } else { site }
+        }
+        _ => crate::tr!("Imagem").to_string(),
+    }
+}
+
+/// Os caminhos de imagem que um texto aponta em `![alt](caminho)` e que estão aqui, na ordem
 /// e sem repetir. É por eles que a resposta do assistente ganha miniatura: o kit desenha a imagem
 /// do markdown na altura de uma linha de texto, tamanho de ícone, e um print não se vê ali.
 /// Caminho citado solto ou entre crases fica de fora de propósito: nem toda menção a um .png é um
 /// convite para abrir a imagem.
-pub fn imagens_do_texto(texto: &str, base: Option<&Path>) -> Vec<PathBuf> {
+pub fn imagens_do_texto<'a>(texto: &str, album: impl Into<Album<'a>>) -> Vec<PathBuf> {
+    let album = album.into();
     let mut achados: Vec<PathBuf> = Vec::new();
-    let mut resto = texto;
-    while let Some(abre) = resto.find("![") {
-        resto = &resto[abre + 2..];
-        let Some(meio) = resto.find("](") else { break };
-        let depois = &resto[meio + 2..];
-        let Some(fim) = depois.find(')') else { break };
-        // A URL vai até o primeiro espaço (o que vem depois é o título) e pode vir entre <>.
-        let alvo = depois[..fim].trim();
-        let alvo = alvo.split_whitespace().next().unwrap_or(alvo).trim_matches(['<', '>']);
-        if let Some(caminho) = caminho_de_imagem(alvo, base)
+    for de in fotos::do_texto(texto) {
+        if let Some(caminho) = album.achar(&de)
             && !achados.contains(&caminho)
         {
             achados.push(caminho);
         }
-        resto = &depois[fim + 1..];
     }
     achados
 }
 
 /// As imagens de uma linha que só tem imagens (`![a](a.png) ![b](b.png)`), cada uma com o texto
-/// alternativo dela. `None` com qualquer outra coisa na linha ou com uma que não está no disco: aí
-/// a linha segue sendo texto.
-pub fn linha_de_imagens(linha: &str, base: Option<&Path>) -> Option<Vec<(PathBuf, String)>> {
+/// alternativo dela. `None` com qualquer outra coisa na linha, ou com um endereço que não é de
+/// imagem: aí a linha segue sendo texto.
+pub fn linha_de_imagens(linha: &str, album: &Album) -> Option<Vec<(Achada, String)>> {
     let mut achadas = Vec::new();
     let mut resto = linha.trim();
     while !resto.is_empty() {
-        let depois = resto.strip_prefix("![")?;
-        let (alt, depois) = depois.split_once("](")?;
-        let (alvo, depois) = depois.split_once(')')?;
-        let alvo = alvo.trim();
-        let alvo = alvo.split_whitespace().next().unwrap_or(alvo).trim_matches(['<', '>']);
-        achadas.push((caminho_de_imagem(alvo, base)?, alt.trim().to_string()));
+        let ((alt, alvo), depois) = fotos::alvo_da_imagem(resto.strip_prefix("![")?)?;
+        let achada = Achada::de(alvo, album);
+        // O que não está aqui só vira figura se é mesmo de uma imagem: a da internet, ou um arquivo
+        // com nome de imagem.
+        if achada.pronta().is_none() {
+            match fotos::origem(alvo, album.base.or(Some(Path::new("/"))))? {
+                fotos::Origem::Arquivo(caminho) if !crate::claude::imagem_de_ver(&caminho) => return None,
+                _ => {}
+            }
+        }
+        achadas.push((achada, alt.to_string()));
         resto = depois.trim_start();
     }
     (!achadas.is_empty()).then_some(achadas)
+}
+
+/// O texto que ainda chega, sem as imagens dele: o kit as desenhava do tamanho que fossem, e um
+/// print inteiro empurrava a conversa por um instante. Elas entram no lugar quando a resposta
+/// pousa. O `![` que ainda não fechou no fim também sai.
+pub fn sem_imagens_ao_vivo(texto: &str) -> String {
+    if !texto.contains("![") {
+        return texto.to_string();
+    }
+    let mut saida = String::with_capacity(texto.len());
+    let mut resto = texto;
+    while let Some(abre) = resto.find("![") {
+        let (antes, depois) = resto.split_at(abre);
+        saida.push_str(antes);
+        // Em código (um número ímpar de crases antes, na linha ou no bloco), fica como está.
+        if saida.matches('`').count() % 2 == 1 {
+            saida.push_str("![");
+            resto = &depois[2..];
+            continue;
+        }
+        match fotos::alvo_da_imagem(&depois[2..]) {
+            Some((_, sobra)) => resto = sobra,
+            // Ainda chegando: some até fechar (só na última linha; antes dela, é texto mesmo).
+            None if !depois.contains('\n') => return saida,
+            None => {
+                saida.push_str("![");
+                resto = &depois[2..];
+            }
+        }
+    }
+    saida.push_str(resto);
+    saida
 }
 
 /// O texto alternativo que vale como legenda: o que só repete o nome do arquivo ou diz "imagem"
@@ -327,7 +539,8 @@ pub fn legendas_da_fileira(lista: &[(PathBuf, String)]) -> Vec<Option<String>> {
 /// desenhava na altura de uma letra, e o que ficava era um buraco no meio da frase ("e o ícone
 /// ␣␣␣ foi para o canto"). As linhas só de imagens ficam (viram figura no ponto), e o que está
 /// em código (cercado ou entre crases) também.
-pub fn sem_imagens_no_meio(texto: &str, base: Option<&Path>) -> String {
+pub fn sem_imagens_no_meio<'a>(texto: &str, album: impl Into<Album<'a>>) -> String {
+    let album = album.into();
     if !texto.contains("![") {
         return texto.to_string();
     }
@@ -344,32 +557,36 @@ pub fn sem_imagens_no_meio(texto: &str, base: Option<&Path>) -> String {
             (Some(aberta), Some(m)) if aberta == m => cerca = None,
             _ => {}
         }
-        let so_imagens = linha.starts_with("![") && linha_de_imagens(linha, base).is_some();
+        let so_imagens = linha.starts_with("![") && linha_de_imagens(linha, &album).is_some();
         if cerca.is_some() || marca.is_some() || so_imagens || !linha.contains("![") {
             saida.push_str(linha);
             continue;
         }
-        saida.push_str(&linha_sem_imagens(linha, base));
+        saida.push_str(&linha_sem_imagens(linha, &album));
     }
     saida
 }
 
-fn linha_sem_imagens(linha: &str, base: Option<&Path>) -> String {
+fn linha_sem_imagens(linha: &str, album: &Album) -> String {
     let mut saida = String::with_capacity(linha.len());
     let mut resto = linha;
     while let Some(abre) = resto.find("![") {
         let (antes, depois) = resto.split_at(abre);
         // Dentro de crases (um número ímpar delas antes, na linha), é código: fica como está.
         let crases = saida.matches('`').count() + antes.matches('`').count();
-        let achada = (crases % 2 == 0)
-            .then(|| {
-                let (alt, depois) = depois[2..].split_once("](")?;
-                let (alvo, depois) = depois.split_once(')')?;
-                let alvo = alvo.trim();
-                let alvo = alvo.split_whitespace().next().unwrap_or(alvo).trim_matches(['<', '>']);
-                caminho_de_imagem(alvo, base).map(|_| (alt.trim(), depois))
-            })
-            .flatten();
+        let lida = (crases % 2 == 0).then(|| fotos::alvo_da_imagem(&depois[2..])).flatten();
+        let mostra = |alvo: &str| album.vindo(alvo).is_some() || album.achar(alvo).is_some();
+        // A da internet que ainda não veio vira um link, que se lê e se abre.
+        if let Some(((alt, alvo), sobra)) = lida
+            && !mostra(alvo)
+            && let Some(fotos::Origem::Web { url, site }) = fotos::origem(alvo, None)
+        {
+            saida.push_str(antes);
+            saida.push_str(&format!("[{}](<{url}>)", if alt.is_empty() { site.as_str() } else { alt }));
+            resto = sobra;
+            continue;
+        }
+        let achada = lida.and_then(|((alt, alvo), sobra)| mostra(alvo).then_some((alt, sobra)));
         let Some((alt, depois)) = achada else {
             saida.push_str(antes);
             saida.push_str("![");
@@ -390,48 +607,6 @@ fn linha_sem_imagens(linha: &str, base: Option<&Path>) -> String {
     }
     saida.push_str(resto);
     saida
-}
-
-/// O caminho do disco que uma URL do markdown aponta, quando ela é uma imagem que está lá.
-fn caminho_de_imagem(uri: &str, base: Option<&Path>) -> Option<PathBuf> {
-    let texto = uri.split(['#', '?']).next().unwrap_or(uri);
-    if texto.is_empty() || texto.contains("://") && !texto.starts_with("file://") {
-        return None;
-    }
-    let caminho = if let Some(resto) = texto.strip_prefix("file://") {
-        let resto = sem_porcentagem(resto.strip_prefix("localhost").unwrap_or(resto));
-        // "file:///C:/x": no Windows, sem a barra da frente (como nos links).
-        let b = resto.as_bytes();
-        let com_unidade = b.len() > 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' && b[3] == b'/';
-        PathBuf::from(if com_unidade { resto[1..].to_string() } else { resto.to_string() })
-    } else if let Some(resto) = texto.strip_prefix("~/") {
-        dirs::home_dir()?.join(sem_porcentagem(resto))
-    } else {
-        let bruto = PathBuf::from(sem_porcentagem(texto));
-        if bruto.is_absolute() { bruto } else { base?.join(bruto) }
-    };
-    crate::claude::tipo_imagem(&caminho)?;
-    caminho.is_file().then_some(caminho)
-}
-
-/// `%20` e companhia de volta ao caractere: o markdown escapa o espaço de um caminho.
-fn sem_porcentagem(texto: &str) -> String {
-    let mut bytes = Vec::with_capacity(texto.len());
-    let mut resto = texto.as_bytes();
-    while let Some((primeiro, depois)) = resto.split_first() {
-        let par = (*primeiro == b'%').then(|| depois.get(..2)).flatten();
-        match par.and_then(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok()) {
-            Some(byte) => {
-                bytes.push(byte);
-                resto = &depois[2..];
-            }
-            None => {
-                bytes.push(*primeiro);
-                resto = depois;
-            }
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]
@@ -458,6 +633,7 @@ mod testes {
         gif.extend(24u16.to_le_bytes());
         gif.extend(36u16.to_le_bytes());
         assert_eq!(medidas_de(&gif), Some((24, 36)));
+        assert!(animada(&gif) && !animada(&png));
 
         // VP8X: a tela vem em 24 bits, menos um.
         let mut webp = b"RIFF\0\0\0\0WEBPVP8X".to_vec();
@@ -465,6 +641,10 @@ mod testes {
         webp.extend(&799u32.to_le_bytes()[..3]);
         webp.extend(&599u32.to_le_bytes()[..3]);
         assert_eq!(medidas_de(&webp), Some((800, 600)));
+        // O WebP só se mexe com a marca da animação.
+        assert!(!animada(&webp));
+        webp[20] = 0b10;
+        assert!(animada(&webp));
     }
 
     #[test]
@@ -479,6 +659,21 @@ mod testes {
         jpeg.extend(900u16.to_be_bytes());
         jpeg.extend([0u8; 8]);
         assert_eq!(medidas_de(&jpeg), Some((900, 600)));
+        assert!(!deitada(&jpeg));
+        // A foto do celular em pé: deitada no arquivo, com a posição anotada (EXIF 6).
+        let exif = [b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0".as_slice()].concat();
+        let mut em_pe = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        em_pe.extend((exif.len() as u16 + 2).to_be_bytes());
+        em_pe.extend(&exif);
+        em_pe.extend(&jpeg[2..]);
+        assert_eq!(medidas_de(&em_pe), Some((600, 900)));
+        assert!(deitada(&em_pe) && !deitada(b"nada disso"));
+        // E aberta, ela sai de pé.
+        let mut foto = Vec::new();
+        image::RgbImage::from_pixel(8, 4, image::Rgb([9, 9, 9])).write_to(&mut std::io::Cursor::new(&mut foto), image::ImageFormat::Jpeg).unwrap();
+        let foto = [&em_pe[..4 + 2 + exif.len()], &foto[2..]].concat();
+        let aberta = crate::imagens_recebidas::abrir(&foto, 1 << 20).unwrap();
+        assert_eq!(((aberta.width(), aberta.height()), medidas_de(&foto)), ((4, 8), Some((4, 8))));
         // Um DHT na faixa dos SOF não pode ser confundido com um.
         assert_eq!(medidas_de(&[0xFF, 0xD8, 0xFF, 0xC4, 0x00, 0x04, 0, 0, 0, 0, 0]), None);
         assert_eq!(medidas_de(b"nada disso"), None);
@@ -519,14 +714,15 @@ mod testes {
         std::fs::write(pasta.join("segredo.txt"), b"nada").unwrap();
 
         let absoluto = imagem.display().to_string();
-        assert_eq!(caminho_de_imagem(&absoluto, None), Some(imagem.clone()));
-        assert_eq!(caminho_de_imagem(&format!("file://{absoluto}"), None), Some(imagem.clone()));
-        assert_eq!(caminho_de_imagem("prints/um%20dois.png", Some(&pasta)), Some(imagem.clone()));
+        let achar = |de: &str, base: Option<&PathBuf>| Album::from(base.map(PathBuf::as_path)).achar(de);
+        assert_eq!(achar(&absoluto, None), Some(imagem.clone()));
+        assert_eq!(achar(&format!("file://{absoluto}"), None), Some(imagem.clone()));
+        assert_eq!(achar("prints/um%20dois.png", Some(&pasta)), Some(imagem.clone()));
         // Relativo sem pasta do chat, arquivo que não existe, que não é imagem e URL remota.
-        assert_eq!(caminho_de_imagem("prints/um dois.png", None), None);
-        assert_eq!(caminho_de_imagem("prints/outra.png", Some(&pasta)), None);
-        assert_eq!(caminho_de_imagem("segredo.txt", Some(&pasta)), None);
-        assert_eq!(caminho_de_imagem("https://exemplo.com/a.png", Some(&pasta)), None);
+        assert_eq!(achar("prints/um dois.png", None), None);
+        assert_eq!(achar("prints/outra.png", Some(&pasta)), None);
+        assert_eq!(achar("segredo.txt", Some(&pasta)), None);
+        assert_eq!(achar("https://exemplo.com/a.png", Some(&pasta)), None);
         let _ = std::fs::remove_dir_all(&pasta);
     }
 
@@ -540,10 +736,10 @@ mod testes {
         let texto = "Pronto: ![print](um.png \"o print\") e de novo ![](um.png).\n\
                      Outro ![dois](<dois.png>), um que não existe ![](tres.png) e `quatro.png` solto.";
         assert_eq!(
-            imagens_do_texto(texto, Some(&pasta)),
+            imagens_do_texto(texto, Some(pasta.as_path())),
             vec![pasta.join("um.png"), pasta.join("dois.png")]
         );
-        assert!(imagens_do_texto("sem imagem nenhuma", Some(&pasta)).is_empty());
+        assert!(imagens_do_texto("sem imagem nenhuma", Some(pasta.as_path())).is_empty());
         let _ = std::fs::remove_dir_all(&pasta);
     }
 
@@ -551,14 +747,18 @@ mod testes {
     fn a_linha_so_de_imagens_vira_figura_com_a_legenda() {
         let pasta = std::env::temp_dir().join(format!("vitral-linha-{}", crate::modelo::novo_id()));
         std::fs::create_dir_all(&pasta).unwrap();
-        std::fs::write(pasta.join("a.png"), b"x").unwrap();
-        let base = Some(pasta.as_path());
+        std::fs::write(pasta.join("a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let album = Album::from(Some(pasta.as_path()));
         let a = pasta.join("a.png");
-        assert_eq!(linha_de_imagens("![A tela nova](a.png)", base), Some(vec![(a.clone(), "A tela nova".to_string())]));
-        assert_eq!(linha_de_imagens("![](a.png)  ![b](a.png)", base).map(|l| l.len()), Some(2));
-        // Com texto junto, com uma que sumiu e sem imagem, segue sendo texto.
-        for linha in ["Veja ![x](a.png)", "![x](a.png) ali", "![x](sumiu.png)", "![x](a.png", "texto", ""] {
-            assert_eq!(linha_de_imagens(linha, base), None, "{linha}");
+        assert_eq!(linha_de_imagens("![A tela nova](a.png)", &album), Some(vec![(Achada::Pronta(a.clone()), "A tela nova".to_string())]));
+        assert_eq!(linha_de_imagens("![](a.png)  ![b](a.png)", &album).map(|l| l.len()), Some(2));
+        // A que sumiu e a da internet que ainda não veio também: a tela diz o que falta a elas.
+        for de in ["sumiu.png", "https://loja.com/a.jpg?x=1"] {
+            assert_eq!(linha_de_imagens(&format!("![x]({de})"), &album), Some(vec![(Achada::Falta(de.to_string(), None), "x".to_string())]));
+        }
+        // Com texto junto, com o que não é imagem e sem imagem, segue sendo texto.
+        for linha in ["Veja ![x](a.png)", "![x](a.png) ali", "![x](notas.md)", "![x](ftp://a/b.png)", "![x](a.png", "texto", ""] {
+            assert_eq!(linha_de_imagens(linha, &album), None, "{linha}");
         }
         assert_eq!(legenda("A tela nova", &a).as_deref(), Some("A tela nova"));
         assert!(legenda("a.png", &a).is_none() && legenda("A", &a).is_none() && legenda("Screenshot", &a).is_none() && legenda("", &a).is_none());
@@ -569,7 +769,7 @@ mod testes {
     fn a_imagem_no_meio_da_frase_sai_sem_deixar_buraco() {
         let pasta = std::env::temp_dir().join(format!("vitral-meio-{}", crate::modelo::novo_id()));
         std::fs::create_dir_all(&pasta).unwrap();
-        std::fs::write(pasta.join("a.png"), b"x").unwrap();
+        std::fs::write(pasta.join("a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         let base = Some(pasta.as_path());
         let casos = [
             ("e o ícone ![](a.png) foi para o canto.", "e o ícone foi para o canto."),
@@ -579,6 +779,9 @@ mod testes {
             // A linha só de imagens vira figura no ponto, e a que sumiu do disco fica como veio.
             ("![x](a.png)", "![x](a.png)"),
             ("veja ![](sumiu.png) aqui", "veja ![](sumiu.png) aqui"),
+            // A da internet que ainda não veio vira um link.
+            ("veja ![a mesa](https://loja.com/m.jpg) aqui", "veja [a mesa](<https://loja.com/m.jpg>) aqui"),
+            ("veja ![](https://loja.com/m.jpg).", "veja [loja.com](<https://loja.com/m.jpg>)."),
             // O que está em código fica.
             ("use `![](a.png)` no markdown", "use `![](a.png)` no markdown"),
             ("```md\nveja ![](a.png) aqui\n```", "```md\nveja ![](a.png) aqui\n```"),
@@ -588,6 +791,70 @@ mod testes {
             assert_eq!(sem_imagens_no_meio(texto, base), esperado, "{texto}");
         }
         let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn a_copia_guardada_vale_antes_do_arquivo_de_agora() {
+        let pasta = std::env::temp_dir().join(format!("vitral-album-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(pasta.join("copias")).unwrap();
+        for nome in ["tela.png", "copias/antes.png", "copias/web.jpg", "copias/i.png"] {
+            std::fs::write(pasta.join(nome), b"\x89PNG\r\n\x1a\n").unwrap();
+        }
+        let mut chat = Chat::novo("c".into(), "x", pasta.clone());
+        let foto = |onde: String, de: &str, arquivo: &str| Foto { onde, de: de.into(), arquivo: pasta.join(arquivo) };
+        chat.fotos = vec![
+            foto(fotos::da_resposta(5), "tela.png", "copias/antes.png"),
+            foto(fotos::da_resposta(5), "https://loja.com/a.jpg", "copias/web.jpg"),
+            foto(fotos::da_interface("s"), "tela.png", "copias/i.png"),
+        ];
+        // A resposta das 5 mostra a cópia dela, mesmo com o arquivo regravado; a de depois, o de agora.
+        assert_eq!(imagens_do_texto("![](tela.png)", Album::da_resposta(&chat, 5)), [pasta.join("copias/antes.png")]);
+        assert_eq!(imagens_do_texto("![](tela.png)", Album::da_resposta(&chat, 9)), [pasta.join("tela.png")]);
+        assert_eq!(imagens_do_texto("![](https://loja.com/a.jpg)", Album::da_resposta(&chat, 5)), [pasta.join("copias/web.jpg")]);
+        assert!(imagens_do_texto("![](https://loja.com/a.jpg)", Album::da_resposta(&chat, 9)).is_empty());
+        // A que está sendo copiada espera a cópia, na caixa do tamanho dela, e sai do meio da frase.
+        chat.fotos_vindo = vec![Vindo { onde: fotos::da_resposta(9), de: "tela.png".into(), medidas: Some((40, 20)) }];
+        let vindo = Album::da_resposta(&chat, 9);
+        assert_eq!(vindo.achar("tela.png"), None);
+        assert_eq!(linha_de_imagens("![x](tela.png)", &vindo), Some(vec![(Achada::Falta("tela.png".into(), Some((40, 20))), "x".to_string())]));
+        assert_eq!(sem_imagens_no_meio("veja ![a tela](tela.png) aqui", vindo), "veja a tela aqui");
+        assert_eq!(imagens_do_texto("![](tela.png)", Album::da_resposta(&chat, 5)), [pasta.join("copias/antes.png")]);
+        chat.fotos_vindo.clear();
+        // A cópia que a limpeza tirou: volta ao arquivo.
+        std::fs::remove_file(pasta.join("copias/antes.png")).unwrap();
+        assert_eq!(imagens_do_texto("![](tela.png)", Album::da_resposta(&chat, 5)), [pasta.join("tela.png")]);
+
+        // As da interface, na chamada que a mostrou, com a descrição.
+        let superficie = serde_json::json!({ "version": "1.0", "createSurface": { "surfaceId": "s", "components": [{ "id": "root", "component": "Image", "url": "tela.png", "description": "A tela" }] } });
+        chat.interfaces = vec![a2ui::Superficie { id: "s".into(), ancora: "t1".into(), mensagens: vec![superficie] }];
+        let mostrou = chamada(crate::motor::interfaces::NOME_DA_CHAMADA, None, false, &[]);
+        assert_eq!(da_interface(&chat, &mostrou), [(pasta.join("copias/i.png"), "A tela".to_string())]);
+        assert!(da_interface(&chat, &chamada("Read", Some("tela.png"), false, &[])).is_empty());
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn a_foto_que_falta_tem_nome() {
+        assert_eq!(nome_da_foto("/tmp/obr/cel%20antes.jpg", ""), "cel antes.jpg");
+        assert_eq!(nome_da_foto("/tmp/a.jpg", " A tela "), "A tela");
+        assert_eq!(nome_da_foto("https://loja.com/fotos/mesa.jpg?v=2", ""), "mesa.jpg");
+        assert_eq!(nome_da_foto("https://www.loja.com/", ""), "loja.com");
+        assert_eq!(nome_da_foto("https://loja.com/imagem/123", ""), "loja.com");
+    }
+
+    #[test]
+    fn o_texto_que_chega_nao_mostra_imagem_pela_metade() {
+        let casos = [
+            ("Olha:\n\n![a tela](/x/a.png)\n\nMudou.", "Olha:\n\n\n\nMudou."),
+            ("Olha ![a te", "Olha "),
+            ("Olha ![a tela](/x/a.p", "Olha "),
+            ("use `![](a.png)` aqui", "use `![](a.png)` aqui"),
+            ("um ![ solto\ne o resto", "um ![ solto\ne o resto"),
+            ("sem imagem", "sem imagem"),
+        ];
+        for (texto, esperado) in casos {
+            assert_eq!(sem_imagens_ao_vivo(texto), esperado, "{texto}");
+        }
     }
 
     #[test]
@@ -666,7 +933,36 @@ mod testes {
         assert!(lido.existe);
         assert_eq!(lido.medidas, Some((40, 20)));
         assert_eq!(lido.detalhe(), "40 × 20 · 24 B");
+        assert!(lido.abre);
         assert_eq!(ler(&pasta.join("nao-existe.png")), Anexo::default());
+        // O nome diz que é imagem, e o conteúdo não.
+        std::fs::write(pasta.join("falsa.png"), b"senha=123").unwrap();
+        assert!(!ler(&pasta.join("falsa.png")).abre);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn a_imagem_gravada_por_cima_e_lida_de_novo() {
+        let pasta = std::env::temp_dir().join(format!("vitral-img-{}", crate::modelo::novo_id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let imagem = pasta.join("grafico.png");
+        let gravar = |largura: u32| image::RgbImage::from_pixel(largura, 20, image::Rgb([9, 9, 9])).save(&imagem).unwrap();
+        gravar(40);
+        let antes = anexo(&imagem);
+        assert_eq!(antes.medidas, Some((40, 20)));
+        gravar(60);
+        // Dentro do segundo vale o que se leu; depois dele, o arquivo de agora.
+        assert_eq!(anexo(&imagem), antes);
+        LIDOS.with_borrow_mut(|lidos| lidos.get_mut(&imagem).unwrap().0 -= VALIDADE);
+        let depois = anexo(&imagem);
+        assert_eq!(depois.medidas, Some((60, 20)));
+        assert_ne!(depois.versao, antes.versao);
+        // A cópia que o Vitral guarda tem o nome do conteúdo: mostrada de novo, ela é a mesma.
+        let bytes = std::fs::read(&imagem).unwrap();
+        let copia = crate::imagens_recebidas::guardar(&pasta, &crate::imagens_recebidas::ImagemRecebida { extensao: "png", bytes }).unwrap();
+        let guardada = versao(&copia);
+        std::fs::File::options().write(true).open(&copia).unwrap().set_modified(std::time::UNIX_EPOCH + VALIDADE).unwrap();
+        assert_eq!((versao(&copia), guardada > 0), (guardada, true));
         let _ = std::fs::remove_dir_all(&pasta);
     }
 }

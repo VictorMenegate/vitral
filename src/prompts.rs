@@ -33,12 +33,20 @@ do Vitral.",
         "\n\nNão deixe comandos rodando em segundo plano: o seu processo termina no fim de cada vez. Responda em \
 português do Brasil, sem emojis.",
     );
+    texto.push_str("\n\n");
+    texto.push_str(IMAGENS);
     if memoria_da_equipe {
         texto.push_str("\n\n");
         texto.push_str(crate::memoria_equipe::DICA_DO_PROMPT);
     }
     texto
 }
+
+/// Como a IA mostra uma imagem na conversa. O Vitral já desenhava a do markdown, e nenhuma resposta a
+/// usou em meses: ninguém tinha contado às IAs (30/12/2026).
+const IMAGENS: &str = "Para o usuário ver uma imagem (uma captura de tela, uma foto, um gráfico que você fez), escreva na resposta, \
+numa linha só dela, `![legenda](/caminho/da/imagem.png)`: ela aparece na conversa, e um clique a abre grande. Vale também um \
+endereço https. Duas seguidas ficam lado a lado.";
 
 /// O que o chat que tem as ferramentas do navegador recebe no prompt (dono, 02/12/2026: as IAs usam
 /// o navegador embutido por padrão no que não precisa de login, e ele acompanha o que elas fazem).

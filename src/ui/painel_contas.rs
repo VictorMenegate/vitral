@@ -534,7 +534,7 @@ impl PainelContas {
                 explicacao,
                 botoes_do_navegador.map(IntoElement::into_any_element),
                 window,
-            ))
+            ).into_any_element())
             .linha(passo(
                 2,
                 segundo,
@@ -542,7 +542,7 @@ impl PainelContas {
                 tr!("Ao clicar em Autorizar, a conta entra aqui sozinha. Se a página mostrar um código, cole aqui."),
                 (segundo != EstadoPasso::Esperando).then(|| campo.into_any_element()),
                 window,
-            ))
+            ).into_any_element())
             .into_any_element()
     }
 }
@@ -671,10 +671,10 @@ impl Render for PainelContas {
                 .subtitulo(tr!("A de menor uso; troca sozinha se uma chegar ao limite"))
                 .acao_fixa(acoes_da_linha(None, automatica))
                 .on_click(cx.listener(|this, _, window, cx| this.escolher(contas::AUTOMATICA, window, cx)));
-            let mut grupo = GrupoDeOpcoes::new(Some(tr!("Conta padrão").into())).linha(linha_automatica);
+            let mut grupo = GrupoDeOpcoes::new(Some(tr!("Conta padrão").into())).linha(linha_automatica.into_any_element());
             for (ix, conta) in contas.iter().enumerate() {
                 let escolhida = marcada.as_deref() == Some(conta.id.as_str());
-                grupo = grupo.linha(self.linha_conta(ix, conta, escolhida, window, cx));
+                grupo = grupo.linha(self.linha_conta(ix, conta, escolhida, window, cx).into_any_element());
             }
             div()
                 .flex()

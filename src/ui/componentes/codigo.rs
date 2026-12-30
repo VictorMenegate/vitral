@@ -204,7 +204,10 @@ impl RenderOnce for CaixaDeCodigo {
                     .text_size(r(12.))
                     .line_height(r(19.))
                     .text_color(Cores::texto_da_fala())
-                    .child(div().flex_none().min_w_full().flex().flex_col().px(dentro_da_borda(12.)).py(esp::E8).whitespace_nowrap()
+                    // Com "Quebrar linhas", o miolo é da largura da caixa e nada rola de lado.
+                    .child(div()
+                    .map(|d| if crate::escolhas::na_tela().quebrar_codigo { d.w_full().min_w_0() } else { d.flex_none().min_w_full().whitespace_nowrap() })
+                    .flex().flex_col().px(dentro_da_borda(12.)).py(esp::E8)
                     .when(fora > 0, |d| {
                         d.child(
                             div()

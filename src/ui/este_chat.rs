@@ -242,7 +242,13 @@ impl Janela {
             linha_da_direita(id("modo"))
                 .child(simbolo_da_linha(Simbolo::Icone(icone, Some(cor)).desenhar(15., window)))
                 .child(div().min_w_0().truncate().child(super::composer::nome_do_modo(&modo)))
-                .dica_no_ponteiro(|window, cx| Tooltip::new(tr!("Modo de permissão\nShift+Tab na caixa troca")).build(window, cx))
+                .dica_no_ponteiro(|window, cx| {
+                    let dica = match super::atalhos::de_agora("AlternarModo") {
+                        Some(teclas) => tr!("Modo de permissão\n{teclas} na caixa troca", teclas = teclas),
+                        None => tr!("Modo de permissão"),
+                    };
+                    Tooltip::new(dica).build(window, cx)
+                })
                 .into_any_element(),
         );
         let (atual, padrao, usa) = super::composer::esforco_do_chat(motor, chat);

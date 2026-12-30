@@ -539,6 +539,7 @@ mod testes {
             mcp_da_equipe: None,
             eventos_de_hook: false,
             raciocinio_resumido: false,
+            agentes_por_vez: crate::claude::AGENTES_DO_ULTRACODE,
         }
     }
 

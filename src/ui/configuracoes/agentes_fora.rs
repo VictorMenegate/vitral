@@ -7,7 +7,7 @@ use gpui_kit::component::{Disableable as _, Size, Sizable as _, WindowExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::Configuracoes;
+use super::{Configuracoes, botao_cfg};
 use crate::{
     claude::{Atualizacao, Versao},
     cli_agentes::{self, ServidorFora},
@@ -16,8 +16,8 @@ use crate::{
     tema::{Cores, FONTE_MONO, Lucide, Tipo as _, esp, r, raio, tam},
     ui::{
         componentes::{
-            CabecalhoDialogo, Confirmacao, GrupoDeOpcoes, LinhaDeOpcao, RodapeDialogo, TamanhoBotao, TomConfirmacao, botao_fantasma,
-            botao_primario, confirmar, largura,
+            CabecalhoDialogo, Confirmacao, GrupoDeOpcoes, LinhaDeOpcao, RodapeDialogo, TamanhoBotao, TomConfirmacao, botao_primario,
+            confirmar, largura,
         },
         dialogos, uso_plano,
     },
@@ -210,7 +210,7 @@ impl Configuracoes {
     /// A parte do Codex ou do Gemini: no molde do cartão do Claude Code. Sem o programa só aparece
     /// a versão com o Instalar; com ele, a conta, a lista dos servidores MCP e o arquivo de
     /// configuração (quando existe).
-    pub(super) fn grupo_do_agente(&self, agente: Agente, estreito: bool, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
+    pub(super) fn grupo_do_agente(&self, agente: Agente, window: &Window, cx: &Context<Self>) -> GrupoDeOpcoes {
         let motor = self.motor.read(cx);
         let cli = motor.cli(agente);
         let instalado = agente.instalado();
@@ -233,22 +233,17 @@ impl Configuracoes {
             )
             .children(linha.nova.clone().map(|frase| div().text_color(Cores::texto()).child(frase)))
             .children(linha.resposta.iter().map(|t| div().when(falhou, |d| d.text_color(Cores::ambar())).child(t.clone())));
-        let com = |opcao: LinhaDeOpcao, controle: AnyElement| if estreito { opcao.campo(controle) } else { opcao.controle(controle) };
         let motor_e = self.motor.clone();
         let botao = if instalado {
-            botao_fantasma(format!("{id}-atualizar"), Some(Lucide::RefreshCw.into()), tr!("Atualizar"), TamanhoBotao::Barra, window, cx)
-                // Na caixa escura dos outros controles: solto, parecia texto.
-                .bg(Cores::recuo())
+            botao_cfg(format!("{id}-atualizar"), tr!("Atualizar"), window, cx)
                 .when_some(linha.espera.clone(), |b, motivo| b.disabled(true).opacity(0.45).tooltip(motivo))
                 .on_click(move |_, _, cx| motor_e.update(cx, |m, cx| m.atualizar_cli(agente, cx)))
         } else {
             // O instalador oficial e o login, no terminal (`uso_plano::instalar_*`).
-            botao_fantasma(format!("{id}-instalar"), Some(Lucide::Download.into()), tr!("Instalar…"), TamanhoBotao::Barra, window, cx)
-                .bg(Cores::recuo())
-                .on_click(move |_, _, _| match agente {
-                    Agente::Gemini => uso_plano::instalar_gemini(),
-                    _ => uso_plano::instalar_codex(),
-                })
+            botao_cfg(format!("{id}-instalar"), tr!("Instalar…"), window, cx).on_click(move |_, _, _| match agente {
+                Agente::Gemini => uso_plano::instalar_gemini(),
+                _ => uso_plano::instalar_codex(),
+            })
         };
         let info = match agente {
             Agente::Gemini => {
@@ -258,13 +253,13 @@ impl Configuracoes {
                 tr!("O agente de código da OpenAI. O Vitral usa o codex que encontra no PATH ou em ~/.local/bin. O Atualizar roda `codex update` e mostra a resposta; a versão nova vale na próxima resposta.")
             }
         };
-        let opcao = LinhaDeOpcao::new(id, tr!("Versão instalada")).info(info).descricao(descricao);
+        let opcao = LinhaDeOpcao::new(id, tr!("Versão")).info(info).descricao(descricao);
         // O motivo de o botão esperar também fica à vista, em âmbar, sem precisar da dica.
         let opcao = match linha.espera.filter(|_| !linha.andando) {
             Some(motivo) => opcao.aviso(motivo),
             None => opcao,
         };
-        let mut grupo = GrupoDeOpcoes::new(Some(agente.nome().into())).linha(com(opcao, botao.into_any_element()));
+        let mut grupo = GrupoDeOpcoes::new(Some(agente.nome().into())).linha(opcao.controle(botao));
         if !instalado {
             return grupo;
         }
@@ -278,47 +273,42 @@ impl Configuracoes {
             },
         };
         let motor_c = self.motor.clone();
-        let (rotulo, icone) = match (agente, entrou) {
-            (Agente::Codex, true) => (tr!("Sair"), Lucide::Unplug),
-            (Agente::Gemini, true) => (tr!("Entrar de novo…"), Lucide::KeyRound),
-            _ => (tr!("Entrar…"), Lucide::KeyRound),
+        let rotulo = match (agente, entrou) {
+            (Agente::Codex, true) => tr!("Sair"),
+            (Agente::Gemini, true) => tr!("Entrar de novo…"),
+            _ => tr!("Entrar…"),
         };
         let sair = agente == Agente::Codex && entrou;
-        let botao = botao_fantasma(format!("{id}-conta"), Some(icone.into()), rotulo, TamanhoBotao::Controle, window, cx)
-            .bg(Cores::recuo())
-            .on_click(move |_, window, cx| {
-                if sair {
-                    confirmar_sair(motor_c.clone(), window, cx);
-                } else {
-                    entrar(agente, &motor_c, cx);
-                }
-            });
+        let botao = botao_cfg(format!("{id}-conta"), rotulo, window, cx).on_click(move |_, window, cx| {
+            if sair {
+                confirmar_sair(motor_c.clone(), window, cx);
+            } else {
+                entrar(agente, &motor_c, cx);
+            }
+        });
         let info = match agente {
             Agente::Gemini => tr!("O login é o do agy, com a conta Google, e vale para as conversas do Gemini. “Entrar” abre o terminal com `agy acp --login`."),
             _ => tr!("O login é o do próprio Codex, com a conta do ChatGPT ou uma chave de API. “Entrar” abre o terminal com `codex login`; “Sair” roda `codex logout`."),
         };
-        grupo = grupo.linha(com(LinhaDeOpcao::new(format!("{id}-conta"), tr!("Conta")).info(info).descricao(frase), botao.into_any_element()));
+        grupo = grupo.linha(LinhaDeOpcao::new(format!("{id}-conta"), tr!("Conta")).info(info).descricao(frase).controle(botao));
 
         // Os servidores MCP.
-        let botao = botao_fantasma(format!("{id}-mcp-ver"), Some(Lucide::Container.into()), tr!("Ver…"), TamanhoBotao::Controle, window, cx)
-            .bg(Cores::recuo())
-            .on_click(move |_, window, cx| abrir_servidores(agente, window, cx));
-        grupo = grupo.linha(com(
+        let botao = botao_cfg(format!("{id}-mcp-ver"), tr!("Ver…"), window, cx).on_click(move |_, window, cx| abrir_servidores(agente, window, cx));
+        grupo = grupo.linha(
             LinhaDeOpcao::new(format!("{id}-mcp"), tr!("Lista dos servidores MCP"))
-                .descricao(tr!("Os servidores do {agente}, e se estão ligados. Só leitura.", agente = agente.nome())),
-            botao.into_any_element(),
-        ));
+                .descricao(tr!("Os servidores do {agente}, e se estão ligados. Só leitura.", agente = agente.nome()))
+                .controle(botao),
+        );
 
         // O arquivo de configuração, quando existe.
         if let Some(arquivo) = cli_agentes::arquivo_de_configuracao(agente) {
             let descricao = dialogos::com_til(&arquivo);
-            let botao = botao_fantasma(format!("{id}-config-abrir"), Some(Lucide::FilePen.into()), tr!("Abrir"), TamanhoBotao::Controle, window, cx)
-                .bg(Cores::recuo())
-                .on_click(move |_, _, cx| crate::sistema::abrir_fora(&arquivo, cx));
-            grupo = grupo.linha(com(
-                LinhaDeOpcao::new(format!("{id}-config"), tr!("Configuração do {agente}", agente = agente.nome())).descricao(descricao),
-                botao.into_any_element(),
-            ));
+            let botao = botao_cfg(format!("{id}-config-abrir"), tr!("Abrir"), window, cx).on_click(move |_, _, cx| crate::sistema::abrir_fora(&arquivo, cx));
+            grupo = grupo.linha(
+                LinhaDeOpcao::new(format!("{id}-config"), tr!("Configuração do {agente}", agente = agente.nome()))
+                    .descricao(descricao)
+                    .controle(botao),
+            );
         }
         grupo
     }

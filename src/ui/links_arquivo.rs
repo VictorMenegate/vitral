@@ -390,14 +390,15 @@ thread_local! {
 }
 
 /// O caminho como foi escrito, inteiro: `~/` é a pasta pessoal, o absoluto vale como está e o
-/// relativo parte da pasta do chat.
+/// relativo parte da pasta do chat. `None` para o de outro computador da rede (`sistema::na_rede`).
 fn inteiro(base: &Path, escrito: &str) -> Option<PathBuf> {
-    Some(if let Some(resto) = escrito.strip_prefix("~/") {
+    let caminho = if let Some(resto) = escrito.strip_prefix("~/") {
         dirs::home_dir()?.join(resto)
     } else {
         let bruto = PathBuf::from(escrito);
         if bruto.is_absolute() { bruto } else { base.join(bruto) }
-    })
+    };
+    (!crate::sistema::na_rede(&caminho, Some(base))).then_some(caminho)
 }
 
 /// O que há no disco nesse caminho. A resposta vale por alguns segundos (a conversa pergunta a
@@ -468,6 +469,28 @@ pub fn sem_links_do_vitral(markdown: &str) -> String {
 #[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui_kit::Action)]
 #[action(namespace = vitral, no_json)]
 pub struct AbrirLinkVitral(pub String);
+
+/// Um link da web clicado numa conversa, num arquivo ou numa página. Quem decide onde ele abre é a
+/// janela (`Janela::abrir_link_da_web`); num diálogo, fora dela, vai para o navegador do computador
+/// (`ligar`).
+#[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui_kit::Action)]
+#[action(namespace = vitral, no_json)]
+pub struct AbrirLinkDaWeb {
+    pub url: String,
+    /// Clicado com o Ctrl: abre no navegador do computador, também com "Abrir links no Vitral".
+    pub no_computador: bool,
+}
+
+/// O clique num link fora da janela que o trata (num diálogo) vai para o navegador do computador.
+pub(super) fn ligar(cx: &mut gpui_kit::App) {
+    cx.on_action(|link: &AbrirLinkDaWeb, cx| cx.open_url(&link.url));
+}
+
+/// O clique num link da web.
+pub fn abrir_da_web(url: &str, teclas: gpui_kit::Modifiers, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    let no_computador = teclas.secondary(cx);
+    window.dispatch_action(Box::new(AbrirLinkDaWeb { url: url.to_string(), no_computador }), cx);
+}
 
 /// O link pode abrir: `http(s)` sempre; `vitral:arquivo/…` e `vitral:comando/…` só no texto do
 /// assistente (é ele que `ligar_resposta` gera); o resto (`file://`, `javascript:`, caminhos

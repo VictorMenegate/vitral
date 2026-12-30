@@ -477,12 +477,7 @@ impl Janela {
                 // Ctrl+Enter (o "secundário" do kit) manda depois: com o turno rodando, a
                 // mensagem espera a vez na fila em vez de entrar nele.
                 InputEvent::PressEnter { shift: false, secondary } => {
-                    this.ativar_painel(id, cx);
-                    if this.enter_manda_depois(id, *secondary, cx) {
-                        this.enviar_depois(id, window, cx);
-                    } else {
-                        this.enviar_do_painel(id, window, cx);
-                    }
+                    this.enviar_pela_caixa(id, *secondary, window, cx);
                 }
                 InputEvent::Focus => this.ativar_painel(id, cx),
                 InputEvent::Change => {
@@ -757,6 +752,38 @@ impl Janela {
         if foi && let Some(p) = self.paineis.iter_mut().find(|p| p.id == id) {
             p.envios += 1;
         }
+    }
+
+    /// Manda o que está na caixa do painel, agora ou pela fila (`enter_manda_depois`). `no_outro`: do
+    /// jeito que não é o de "Enter durante resposta" (o Ctrl+Enter).
+    pub(super) fn enviar_pela_caixa(&mut self, painel: u64, no_outro: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.ativar_painel(painel, cx);
+        if self.enter_manda_depois(painel, no_outro, cx) {
+            self.enviar_depois(painel, window, cx);
+        } else {
+            self.enviar_do_painel(painel, window, cx);
+        }
+    }
+
+    /// Com "Enviar com: Ctrl+Enter", o Enter da caixa antes de chegar ao campo (que envia nele).
+    /// Devolve se foi tratado aqui.
+    pub(super) fn enter_da_caixa(&mut self, painel: u64, enter: &gpui_kit::component::input::Enter, menu: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::opcoes::EnterDaCaixa;
+        let Some(composer) = self.paineis.iter().find(|p| p.id == painel).map(|p| p.composer.clone()) else {
+            return false;
+        };
+        let vazia = composer.read(cx).value().trim().is_empty();
+        match crate::opcoes::enter_da_caixa(self.enviar_com(cx), enter.secondary, enter.shift, vazia, menu) {
+            EnterDaCaixa::DoCampo => return false,
+            EnterDaCaixa::QuebraALinha => composer.update(cx, |c, cx| c.insert("\n", window, cx)),
+            EnterDaCaixa::Envia => self.enviar_pela_caixa(painel, false, window, cx),
+        }
+        true
+    }
+
+    /// A tecla que envia, das Configurações.
+    pub(super) fn enviar_com(&self, cx: &App) -> crate::escolhas::EnviarCom {
+        self.motor.as_ref().map(|m| m.read(cx).config.enviar_com).unwrap_or_default()
     }
 
     /// Composer do painel ativo.

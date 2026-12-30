@@ -28,7 +28,7 @@ use super::{
     AbaLateral, Buscar, Filtro, Gaveta, Janela, NovaConversa,
     componentes::{
         BotaoRedondo, CabecalhoDeSecao, CartaoDeLista, SecaoDaLista, barra_de_rolagem, EstadoVazio,
-        ALTURA_DA_LINHA_DE_CHAT, PreviaArrasto, Sinal, TamanhoBotao, Tom,
+        PreviaArrasto, Sinal, TamanhoBotao, Tom, altura_da_linha_de_chat,
         Reflexo as _, VarianteRedonda, aviso, aviso_com_acao, botao_fantasma, botao_icone, campo_de_busca_de,
         campo_de_busca_pequeno,
         contagem, icone, motivo_curto, numero_painel, sinal_do_chat, variante_fantasma,
@@ -40,7 +40,9 @@ use super::{
     sem_arrastar, tempo_relativo,
 };
 use crate::{
-    modelo::{Chat, Execucao, Item, agora},
+    escolhas::{Agrupar, Ordem, TempoNaLista, na_tela},
+    i18n::traduzir,
+    modelo::{Agente, Chat, Execucao, Item, agora},
     motor::Motor,
     tema::{Cores, Lucide, Tipo as _, esp, linear, r, raio, tam},
 };
@@ -145,6 +147,85 @@ pub(super) fn meia_noite_local(instante: u64) -> u64 {
 /// A faixa de data de uma conversa parada, pela posição dela na lista (`Faixa::TODAS`).
 pub(super) fn faixa(instante: u64, hoje: u64) -> u64 {
     Faixa::de(instante, hoje) as u64
+}
+
+/// O que decide a seção de uma conversa parada: quando (a atividade ou a criação, pela ordem), a
+/// pasta (`None` na conversa sem pasta) e o agente.
+struct Parada<'a> {
+    quando: u64,
+    pasta: Option<&'a Path>,
+    agente: Agente,
+}
+
+/// Uma seção das conversas paradas: a chave (a dos recolhidos e da animação), o nome na tela e as
+/// posições das linhas dela, na ordem em que chegaram.
+#[derive(Debug, PartialEq)]
+struct Grupo {
+    chave: String,
+    nome: String,
+    linhas: Vec<usize>,
+}
+
+/// A chave da seção única de "Agrupar: Nada", que também é o nome dela.
+const TODAS_AS_CONVERSAS: &str = "Conversas";
+const CHAVE_SEM_PASTA: &str = "pasta:";
+
+fn chave_da_pasta(pasta: &Path) -> String {
+    format!("{CHAVE_SEM_PASTA}{}", pasta.display())
+}
+
+fn chave_do_agente(agente: Agente) -> String {
+    format!("agente:{}", agente.nome())
+}
+
+/// As conversas paradas (já na ordem da lista) nas seções da escolha "Agrupar". As datas e os
+/// agentes têm ordem fixa; as pastas vêm na da conversa que as pôs ali (a mexida por último em cima)
+/// ou, por nome, em ordem alfabética, com as sem pasta no fim.
+fn agrupadas(agrupar: Agrupar, ordem: Ordem, paradas: &[Parada], hoje: u64) -> Vec<Grupo> {
+    let mut grupos: Vec<(usize, Option<&Path>, Grupo)> = Vec::new();
+    for (i, p) in paradas.iter().enumerate() {
+        let (posicao, chave) = match agrupar {
+            Agrupar::Data => {
+                let faixa = Faixa::de(p.quando, hoje);
+                (faixa as usize, faixa.nome().to_string())
+            }
+            Agrupar::Pasta => p.pasta.map_or((1, CHAVE_SEM_PASTA.to_string()), |pasta| (0, chave_da_pasta(pasta))),
+            Agrupar::Agente => (Agente::TODOS.iter().position(|a| *a == p.agente).unwrap_or(usize::MAX), chave_do_agente(p.agente)),
+            Agrupar::Nada => (0, TODAS_AS_CONVERSAS.to_string()),
+        };
+        if let Some((.., grupo)) = grupos.iter_mut().find(|(.., g)| g.chave == chave) {
+            grupo.linhas.push(i);
+            continue;
+        }
+        let nome = match agrupar {
+            Agrupar::Data => traduzir(Faixa::de(p.quando, hoje).nome()).into_owned(),
+            Agrupar::Pasta => p.pasta.map_or_else(|| traduzir("Sem pasta").into_owned(), nome_da_pasta),
+            Agrupar::Agente => p.agente.nome().to_string(),
+            Agrupar::Nada => traduzir(TODAS_AS_CONVERSAS).into_owned(),
+        };
+        grupos.push((posicao, p.pasta.filter(|_| agrupar == Agrupar::Pasta), Grupo { chave, nome, linhas: vec![i] }));
+    }
+    // Duas pastas com o mesmo nome: a de cima diz qual é ("wt/loja").
+    let nomes: Vec<String> = grupos.iter().map(|(.., g)| g.nome.clone()).collect();
+    for (i, (_, pasta, grupo)) in grupos.iter_mut().enumerate() {
+        let repetido = nomes.iter().enumerate().any(|(j, nome)| j != i && *nome == nomes[i]);
+        if let Some(pai) = pasta.filter(|_| repetido).and_then(|p| p.parent()?.file_name()) {
+            grupo.nome = format!("{}/{}", pai.to_string_lossy(), grupo.nome);
+        }
+    }
+    let por_nome = agrupar == Agrupar::Pasta && ordem == Ordem::Nome;
+    grupos.sort_by_cached_key(|(posicao, _, g)| (*posicao, if por_nome { super::acentos::normalizar(&g.nome) } else { String::new() }));
+    grupos.into_iter().map(|(.., g)| g).collect()
+}
+
+/// O que a ordem da lista compara, depois do quanto a busca casou: a que mexeu por último (ou a mais
+/// nova) primeiro, ou o nome sem acento.
+fn chave_da_ordem(ordem: Ordem, c: &Chat) -> (String, std::cmp::Reverse<u64>) {
+    match ordem {
+        Ordem::Atividade => (String::new(), std::cmp::Reverse(c.atualizado_em)),
+        Ordem::Criacao => (String::new(), std::cmp::Reverse(c.criado_em)),
+        Ordem::Nome => (super::acentos::normalizar(&c.titulo), std::cmp::Reverse(c.atualizado_em)),
+    }
 }
 
 /// Uma conversa da lista e o que ela espera de você.
@@ -617,7 +698,7 @@ struct Contexto {
     motor: Entity<Motor>,
     janela: WeakEntity<Janela>,
     /// Quanto cada seção está aberta (0 a 1), andando quando ela abre ou fecha.
-    aberturas: HashMap<&'static str, f32>,
+    aberturas: HashMap<String, f32>,
     /// Onde o marcador desliza atrás das linhas neste desenho (o topo e a altura medidos no
     /// anterior): com ele, a linha escolhida fica sem fundo.
     marcador: Option<(f32, f32)>,
@@ -643,7 +724,7 @@ struct Montagem {
 
 /// Quanto uma seção da lista está aberta (0 a 1): anda em 280 ms quando ela abre ou fecha, como a
 /// altura das seções do protótipo (dono, 27/11/2026: "tá faltando um monte de animações").
-fn abertura_da_secao(nome: &'static str, aberta: bool, window: &mut Window, cx: &mut App) -> f32 {
+fn abertura_da_secao(nome: &str, aberta: bool, window: &mut Window, cx: &mut App) -> f32 {
     movimento::valor(SharedString::from(format!("abertura-secao-{nome}")), if aberta { 1f32 } else { 0f32 }, movimento::DESLIZAR, movimento::Curva::Mover, window, cx)
 }
 
@@ -677,7 +758,7 @@ impl Montagem {
         }
         for item in &mut self.itens[ini..] {
             let linha = std::mem::replace(item, div().into_any_element());
-            *item = div().flex_none().overflow_hidden().h(r(ALTURA_DA_LINHA_DE_CHAT * t)).opacity(t).child(linha).into_any_element();
+            *item = div().flex_none().overflow_hidden().h(r(altura_da_linha_de_chat() * t)).opacity(t).child(linha).into_any_element();
         }
     }
 
@@ -710,6 +791,32 @@ fn linha_meta(altura: f32) -> Div {
 fn hora_do_cartao() -> Div {
     // 12,5 no tênue da lista (protótipo Linear, 25/11/2026).
     linha_meta(20.).metadado().text_size(r(12.5))
+}
+
+/// A hora da última atividade, ou o dia quando não foi hoje: "14:32", "12/10".
+fn hora_ou_data(instante: u64, agora: u64) -> String {
+    if crate::modelo::dia_local(instante) == crate::modelo::dia_local(agora) {
+        crate::modelo::hora_local(instante)
+    } else {
+        crate::modelo::data_curta(instante)
+    }
+}
+
+/// As chaves de todas as seções que a lista pode mostrar agora: cada uma tem a animação dela, e
+/// a montagem da lista só lê.
+fn chaves_das_secoes(motor: &Motor) -> Vec<String> {
+    let mut chaves: Vec<String> = ["Rodando", "Esperando você", "Fixadas"].map(str::to_string).into();
+    match motor.config.lista_agrupar {
+        Agrupar::Data => chaves.extend(Faixa::TODAS.map(|f| f.nome().to_string())),
+        Agrupar::Pasta => {
+            let pastas: HashSet<&Path> = motor.chats_da_lista().filter(|c| c.bot.is_none() && !motor.sem_pasta(c)).map(|c| c.cwd.as_path()).collect();
+            chaves.extend(pastas.into_iter().map(chave_da_pasta));
+            chaves.push(CHAVE_SEM_PASTA.to_string());
+        }
+        Agrupar::Agente => chaves.extend(Agente::TODOS.map(chave_do_agente)),
+        Agrupar::Nada => chaves.push(TODAS_AS_CONVERSAS.to_string()),
+    }
+    chaves
 }
 
 /// A prévia: o motivo (o ponto do sinal e o rótulo em texto) e o texto tênue cortado, separados
@@ -781,13 +888,17 @@ fn botao_de_secao(
         .child(div().metadado().font_weight(FontWeight::MEDIUM).child(rotulo))
 }
 
-/// Recolhe ou mostra a seção `nome`.
-fn alternar_secao(janela: WeakEntity<Janela>, nome: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
+/// Onde as seções recolhidas ficam no `interface.json`: a lista volta como estava.
+pub(super) const CHAVE_DAS_RECOLHIDAS: &str = "secoes_recolhidas";
+
+/// Recolhe ou mostra a seção de chave `chave`.
+fn alternar_secao(janela: WeakEntity<Janela>, chave: String) -> impl Fn(&mut Window, &mut App) + 'static {
     move |_, cx| {
         let _ = janela.update(cx, |this, cx| {
-            if !this.secoes_recolhidas.remove(nome) {
-                this.secoes_recolhidas.insert(nome);
+            if !this.secoes_recolhidas.remove(&chave) {
+                this.secoes_recolhidas.insert(chave.clone());
             }
+            super::gravar_interface(CHAVE_DAS_RECOLHIDAS, serde_json::json!(this.secoes_recolhidas), cx);
             cx.notify();
         });
     }
@@ -817,7 +928,7 @@ fn menu_do_arquivo(
         .separator()
     })
     .item(
-        PopupMenuItem::new(tr!("Abrir no VS Code"))
+        PopupMenuItem::new(tr!("Abrir no {editor}", editor = crate::sistema::programas::editor().nome))
             .icon(Lucide::CodeXml)
             .external()
             .on_click(move |_, _, _| crate::sistema::abrir_no_editor(&completo, None)),
@@ -1081,9 +1192,13 @@ impl Janela {
         let teclado = (self.foco_lista.is_focused(window) && window.last_input_was_keyboard()) || busca_ativa;
         // Quanto cada seção da lista está aberta, andando quando ela abre ou fecha: calculado aqui,
         // onde há a janela para guardar o estado (a montagem da lista só lê).
-        let aberturas: HashMap<&'static str, f32> = ["Rodando", "Esperando você", "Fixadas", "Hoje", "Esta semana", "Mais antigas"]
+        let aberturas: HashMap<String, f32> = chaves_das_secoes(motor_entidade.read(cx))
             .into_iter()
-            .map(|nome| (nome, abertura_da_secao(nome, !(busca.is_empty() && self.secoes_recolhidas.contains(nome)), window, cx)))
+            .map(|chave| {
+                let aberta = !(busca.is_empty() && self.secoes_recolhidas.contains(&chave));
+                let t = abertura_da_secao(&chave, aberta, window, cx);
+                (chave, t)
+            })
             .collect();
         // O escolhido desliza (o `.marcador` do `#chats` do protótipo; dono, 27/11/2026: "tá
         // faltando um monte de animações"): a linha dele foi medida no desenho anterior, e o
@@ -1770,8 +1885,9 @@ impl Janela {
 
         let mostrar_arquivados = self.filtro == Filtro::Arquivados;
         let geral = !mostrar_arquivados;
+        let (agrupar, ordem) = (motor.config.lista_agrupar, motor.config.lista_ordem);
         // Na busca, os que casam no título antes dos que casam só no texto; dentro de cada grupo,
-        // por data (rodada de uso, item 4.3).
+        // na ordem escolhida (rodada de uso, item 4.3).
         let mut achados: Vec<(Casou, &Chat)> = motor
             .chats_da_lista()
             .filter(|c| c.arquivado == mostrar_arquivados)
@@ -1779,14 +1895,17 @@ impl Janela {
             .filter(|c| c.bot.is_none())
             .filter_map(|c| Some((combina(c)?, c)))
             .collect();
-        achados.sort_by_key(|(onde, c)| (*onde, std::cmp::Reverse(c.atualizado_em)));
+        achados.sort_by_cached_key(|(onde, c)| (*onde, chave_da_ordem(ordem, c)));
         let chats: Vec<&Chat> = achados.into_iter().map(|(_, c)| c).collect();
         let linhas: Vec<DaLista> = chats
             .into_iter()
             .map(|c| (c, pendencia_visivel(motor, c, self.selecionado.as_deref())))
             .collect();
+        // A resposta nova só sobe para "Esperando você" se a pessoa quer ("Respostas novas no alto");
+        // sem isso ela fica no lugar dela, com o ponto azul.
+        let novas_no_alto = motor.config.novas_no_alto;
         let secao_de = |(c, pendencia): &DaLista| {
-            if pendencia.is_some() {
+            if pendencia.as_ref().is_some_and(|m| novas_no_alto || *m != Motivo::Nova) {
                 Secao::EsperandoVoce
             } else if rodando(c) {
                 Secao::Rodando
@@ -1803,26 +1922,27 @@ impl Janela {
             let px_de = |rems: Rems| rems.to_pixels(window.rem_size()).as_f32();
             let rolado = -self.rolagem_lista.offset().y.as_f32();
             let visivel = self.rolagem_lista.bounds().size.height.as_f32();
-            m.a_vista = linhas_a_vista(rolado, visivel, px_de(r(ALTURA_DA_LINHA_DE_CHAT)), 0.);
+            m.a_vista = linhas_a_vista(rolado, visivel, px_de(r(altura_da_linha_de_chat())), 0.);
         }
 
         // Linear (25/11/2026): cada seção com o título à vista (nome, contagem e a seta de recolher
-        // à direita do nome), na ordem do protótipo: Rodando, Esperando você, Fixadas e as faixas
-        // de data (Hoje, Esta semana, Mais antigas). Na busca, nada recolhe. Recolhida, a seção
-        // ainda mostra as conversas abertas num painel (`linhas_da_secao`).
-        let secao = |nome: &'static str, n: usize| {
-            let sec = SecaoDaLista::new(crate::i18n::traduzir(nome).into_owned()).contagem(n);
+        // à direita do nome), na ordem do protótipo: Rodando, Esperando você, Fixadas e as paradas,
+        // de fábrica por data (Hoje, Esta semana, Mais antigas). Na busca, nada recolhe. Recolhida,
+        // a seção ainda mostra as conversas abertas num painel (`linhas_da_secao`).
+        let secao = |chave: &str, nome: String, n: usize| {
+            let sec = SecaoDaLista::new(nome).chave(chave.to_string()).contagem(n);
             if !busca.is_empty() {
                 return sec;
             }
-            sec.recolhivel(!self.secoes_recolhidas.contains(nome), alternar_secao(ctx.janela.clone(), nome))
+            sec.recolhivel(!self.secoes_recolhidas.contains(chave), alternar_secao(ctx.janela.clone(), chave.to_string()))
         };
+        let fixa = |nome: &'static str, n: usize| secao(nome, traduzir(nome).into_owned(), n);
         // Quanto cada seção está aberta neste desenho (`Contexto::aberturas`).
-        let t_de = |nome: &'static str| ctx.aberturas.get(nome).copied().unwrap_or(1.);
+        let t_de = |chave: &str| ctx.aberturas.get(chave).copied().unwrap_or(1.);
 
         let rodando_agora = da_secao(Secao::Rodando);
         if !rodando_agora.is_empty() {
-            m.secao(secao("Rodando", rodando_agora.len()));
+            m.secao(fixa("Rodando", rodando_agora.len()));
             self.linhas_da_secao(&mut m, motor, rodando_agora, t_de("Rodando"), ctx, window, cx);
         }
 
@@ -1833,7 +1953,7 @@ impl Janela {
         let de_ciclo = if geral && busca.is_empty() { super::resumo::esperas_de_ciclo(motor) } else { Vec::new() };
         if !esperando.is_empty() || !de_ciclo.is_empty() {
             let paradas: Vec<&&DaLista> = esperando.iter().filter(|f| f.1 == Some(Motivo::Parada)).collect();
-            let mut sec = secao("Esperando você", esperando.len() + de_ciclo.len());
+            let mut sec = fixa("Esperando você", esperando.len() + de_ciclo.len());
             if paradas.len() >= 2 {
                 let retomar: Vec<String> =
                     paradas.iter().map(|f| f.0).filter(|c| motor.precisa_retomar(&c.id)).map(|c| c.id.clone()).collect();
@@ -1862,20 +1982,24 @@ impl Janela {
 
         let fixadas = da_secao(Secao::Fixadas);
         if !fixadas.is_empty() {
-            m.secao(secao("Fixadas", fixadas.len()));
+            m.secao(fixa("Fixadas", fixadas.len()));
             self.linhas_da_secao(&mut m, motor, fixadas, t_de("Fixadas"), ctx, window, cx);
         }
 
-        // Os outros, do mais recente ao mais antigo, por faixa de data (também nas Arquivadas).
+        // Os outros, nas seções escolhidas em "Agrupar" (também nas Arquivadas).
         let paradas = da_secao(Secao::Conversas);
-        let hoje = meia_noite_local(agora());
-        for faixa in Faixa::TODAS {
-            let membros: Vec<&DaLista> = paradas.iter().copied().filter(|f| Faixa::de(f.0.atualizado_em, hoje) == faixa).collect();
-            if membros.is_empty() {
-                continue;
-            }
-            m.secao(secao(faixa.nome(), membros.len()));
-            self.linhas_da_secao(&mut m, motor, membros, t_de(faixa.nome()), ctx, window, cx);
+        let medidas: Vec<Parada> = paradas
+            .iter()
+            .map(|(c, _)| Parada {
+                quando: if ordem == Ordem::Criacao { c.criado_em } else { c.atualizado_em },
+                pasta: (!motor.sem_pasta(c)).then_some(c.cwd.as_path()),
+                agente: c.agente,
+            })
+            .collect();
+        for grupo in agrupadas(agrupar, ordem, &medidas, meia_noite_local(agora())) {
+            let membros: Vec<&DaLista> = grupo.linhas.iter().map(|i| paradas[*i]).collect();
+            m.secao(secao(&grupo.chave, grupo.nome, membros.len()));
+            self.linhas_da_secao(&mut m, motor, membros, t_de(&grupo.chave), ctx, window, cx);
         }
 
         // Na busca, as arquivadas que casam vêm no fim, tênues; fora dela, ficam em Arquivadas.
@@ -1960,7 +2084,7 @@ impl Janela {
         if let Some(faixa) = &m.a_vista
             && !faixa.contains(&m.itens.len())
         {
-            let espaco = div().flex_none().h(r(ALTURA_DA_LINHA_DE_CHAT)).into_any_element();
+            let espaco = div().flex_none().h(r(altura_da_linha_de_chat())).into_any_element();
             m.navegavel(espaco, &chat.id, pendencia.is_some());
             return;
         }
@@ -2110,6 +2234,9 @@ impl Janela {
                 .child(div().flex_none().child("·"))
                 .child(div().flex_1().min_w_0().child(onde))
         });
+        // Rodando, o tempo de agora aparece sempre; parada, é o que se escolheu ("Tempo").
+        let tempo = na_tela().tempo_na_lista;
+        let com_hora = tempo != TempoNaLista::Nada || motor.execucao(&chat.id).rodando();
         let (hora, dica_da_hora) = match motor.execucao(&chat.id) {
             Execucao::Rodando { desde } => (
                 hora_do_cartao()
@@ -2125,13 +2252,18 @@ impl Janela {
                 // papel de parede ficava entre 3,1 e 3,8:1; vai o texto a 70% (revisão de design,
                 // 23/11/2026).
                 let repouso = if crate::tema::transparencia() > 0 { Cores::texto().opacity(0.7) } else { Cores::tenue_da_lista() };
-                (hora_do_cartao().text_color(repouso).child(if quando == "agora" { tr!("agora").to_string() } else { quando }), dica)
+                let texto = match tempo {
+                    TempoNaLista::Hora => hora_ou_data(chat.atualizado_em, agora()),
+                    _ if quando == "agora" => tr!("agora").to_string(),
+                    _ => quando,
+                };
+                (hora_do_cartao().text_color(repouso).child(texto), dica)
             }
         };
         // Chat aberto num painel: só o número, e a hora vai para a dica. Com 3 painéis a lista fica
         // no mínimo, e número mais hora comiam uns 80 px do título ("Nova co…") (relatório de
         // design, 16/11/2026). Na lista mínima, a hora de todas vai para a dica.
-        let quando = (em_painel.is_none() && !ctx.aperto.minima).then_some(hora);
+        let quando = (em_painel.is_none() && !ctx.aperto.minima && com_hora).then_some(hora);
         let mut da_dica = rascunho.clone().into_iter().collect::<Vec<_>>();
         if quando.is_none() {
             da_dica.push(dica_da_hora);
@@ -2711,12 +2843,14 @@ pub(super) fn avisar_arquivadas(motor: Entity<Motor>, ids: Vec<String>, texto: S
 
 #[cfg(test)]
 mod testes {
+    use std::path::Path;
+
     use super::{
-        Aperto, Causa, Faixa, Motivo, MotivoDaPrevia, No, PendenciaDoMotor, achado_na_conversa, destino_do_resultado,
-        arquivadas_que_casam, meia_noite_local, milhar, montar_arvore,
+        Agrupar, Aperto, Causa, Faixa, Motivo, MotivoDaPrevia, No, Ordem, Parada, PendenciaDoMotor, achado_na_conversa, agrupadas,
+        arquivadas_que_casam, chave_da_ordem, destino_do_resultado, hora_ou_data, meia_noite_local, milhar, montar_arvore,
         motivo, partes_da_previa, posicao_do_realce, texto_agentes, trecho,
     };
-    use crate::modelo::{Chat, Execucao, Item};
+    use crate::modelo::{Agente, Chat, Execucao, Item};
 
     fn conversa(id: &str, titulo: &str, falas: &[&str]) -> Chat {
         let json = format!(
@@ -2727,6 +2861,79 @@ mod testes {
         let mut c: Chat = serde_json::from_str(&json).unwrap();
         c.itens = falas.iter().map(|t| Item::Assistente { texto: t.to_string(), em: 0 }).collect();
         c
+    }
+
+    /// As seções de uma lista, como "nome: posições".
+    fn secoes(agrupar: Agrupar, ordem: Ordem, paradas: &[Parada], hoje: u64) -> Vec<String> {
+        agrupadas(agrupar, ordem, paradas, hoje).into_iter().map(|g| format!("{}: {:?}", g.nome, g.linhas)).collect()
+    }
+
+    #[test]
+    fn a_lista_se_agrupa_por_data_pasta_agente_ou_nada() {
+        const DIA: u64 = 86_400;
+        let hoje = 100 * DIA;
+        let parada = |quando: u64, pasta: &'static str, agente: Agente| Parada {
+            quando,
+            pasta: Some(Path::new(pasta)).filter(|p| !p.as_os_str().is_empty()),
+            agente,
+        };
+        let paradas = [
+            parada(hoje + 50, "/c/blog", Agente::Codex),
+            parada(hoje + 10, "", Agente::Claude),
+            parada(hoje - DIA, "/c/api", Agente::Claude),
+            parada(hoje - 30 * DIA, "/c/blog", Agente::Gemini),
+        ];
+        let ver = |agrupar, ordem| secoes(agrupar, ordem, &paradas, hoje);
+        assert_eq!(ver(Agrupar::Data, Ordem::Atividade), ["Hoje: [0, 1]", "Esta semana: [2]", "Mais antigas: [3]"]);
+        // A pasta mexida por último em cima, e as conversas sem pasta no fim.
+        assert_eq!(ver(Agrupar::Pasta, Ordem::Atividade), ["blog: [0, 3]", "api: [2]", "Sem pasta: [1]"]);
+        assert_eq!(ver(Agrupar::Pasta, Ordem::Nome), ["api: [2]", "blog: [0, 3]", "Sem pasta: [1]"]);
+        // Os agentes sempre na mesma ordem, a das abas.
+        assert_eq!(ver(Agrupar::Agente, Ordem::Atividade), ["Claude: [1, 2]", "Codex: [0]", "Gemini: [3]"]);
+        assert_eq!(ver(Agrupar::Nada, Ordem::Atividade), ["Conversas: [0, 1, 2, 3]"]);
+        assert!(secoes(Agrupar::Pasta, Ordem::Atividade, &[], hoje).is_empty());
+    }
+
+    #[test]
+    fn as_datas_ficam_na_ordem_delas_mesmo_com_a_lista_por_nome() {
+        const DIA: u64 = 86_400;
+        let hoje = 100 * DIA;
+        let parada = |quando| Parada { quando, pasta: None, agente: Agente::Claude };
+        let ver = secoes(Agrupar::Data, Ordem::Nome, &[parada(5), parada(hoje), parada(hoje - DIA), parada(hoje + 1)], hoje);
+        assert_eq!(ver, ["Hoje: [1, 3]", "Esta semana: [2]", "Mais antigas: [0]"]);
+    }
+
+    #[test]
+    fn pastas_de_mesmo_nome_dizem_de_onde_sao() {
+        let parada = |pasta: &'static str| Parada { quando: 1, pasta: Some(Path::new(pasta)), agente: Agente::Claude };
+        let ver = secoes(Agrupar::Pasta, Ordem::Atividade, &[parada("/c/projetos/loja"), parada("/c/wt/loja"), parada("/c/blog")], 0);
+        assert_eq!(ver, ["projetos/loja: [0]", "wt/loja: [1]", "blog: [2]"]);
+    }
+
+    #[test]
+    fn a_ordem_da_lista_e_a_escolhida() {
+        let chat = |titulo: &str, criado: u64, mexido: u64| {
+            let mut c = conversa(titulo, titulo, &[]);
+            (c.criado_em, c.atualizado_em) = (criado, mexido);
+            c
+        };
+        let chats = [chat("zebra", 3, 10), chat("Água", 1, 30), chat("banco", 2, 20)];
+        let ver = |ordem| {
+            let mut lista: Vec<&Chat> = chats.iter().collect();
+            lista.sort_by_cached_key(|c| chave_da_ordem(ordem, c));
+            lista.iter().map(|c| c.titulo.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(ver(Ordem::Atividade), ["Água", "banco", "zebra"]);
+        assert_eq!(ver(Ordem::Criacao), ["zebra", "banco", "Água"]);
+        // O acento não joga a palavra para o fim.
+        assert_eq!(ver(Ordem::Nome), ["Água", "banco", "zebra"]);
+    }
+
+    #[test]
+    fn a_hora_na_lista_vira_o_dia_quando_nao_foi_hoje() {
+        let agora = meia_noite_local(1_790_000_000) + 12 * 3600;
+        assert_eq!(hora_ou_data(agora, agora), "12:00");
+        assert_eq!(hora_ou_data(agora - 3 * 86_400, agora), crate::modelo::data_curta(agora - 3 * 86_400));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use super::{
         CabecalhoDialogo, ChaveAviso as _, Confirmacao, GrupoDeOpcoes, LinhaDeOpcao, RodapeDialogo, TamanhoBotao, Tom,
         TomConfirmacao, aviso, botao_do_aviso, botao_fantasma, botao_primario, confirmar, largura,
     },
-    configuracoes::{Opcao, menu_escolha},
+    configuracoes::{Opcao, botao_cfg, menu_escolha},
     dialogos::{moldura, topo},
     fechar::{conversas_trabalhando, reiniciar_pela_janela},
     uso_plano,
@@ -212,9 +212,7 @@ fn modo_do_valor(valor: &str) -> Modo {
 
 /// O grupo Atualizações das Configurações, que vale para o app todo: o modo, a versão (com o que
 /// está acontecendo e o botão do momento) e, na versão instalada, a volta para a anterior.
-pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Window, cx: &App) -> GrupoDeOpcoes {
-    let ancora = if estreito { Anchor::TopLeft } else { Anchor::TopRight };
-    let com = |linha: LinhaDeOpcao, controle: AnyElement| if estreito { linha.campo(controle) } else { linha.controle(controle) };
+pub(super) fn grupo(v: &Vista, trabalhando: usize, window: &Window, cx: &App) -> GrupoDeOpcoes {
     // A cópia que não se atualiza sozinha (compilada no PC, aberta fora da pasta) não oferece o
     // automático: o menu dizia "Automáticas" em cima de "sem atualização automática".
     let sozinha = v.permissao == Permissao::Sozinha;
@@ -227,7 +225,7 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
     }
     let modo = menu_escolha(
         "cfg-atualizacoes",
-        ancora,
+        Anchor::TopRight,
         modos,
         valor_a_vista(v.modo, sozinha),
         if sozinha { "automaticas" } else { "so_avisar" },
@@ -235,14 +233,14 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
         window,
         cx,
     );
-    let mut grupo = GrupoDeOpcoes::new(None).linha(com(
+    let mut grupo = GrupoDeOpcoes::new(None).linha(
         LinhaDeOpcao::new("cfg-atualizacoes", tr!("Modo"))
             .info(
                 tr!("O Vitral procura no GitHub a cada 6 h, confere a assinatura antes de instalar e nunca reinicia \
                  sozinho: a versão nova vale quando você reiniciar."),
-            ),
-        modo,
-    ));
+            )
+            .controle(modo),
+    );
     let (procurada, proxima) = v.horas();
     let linha = linha_da_versao(v, procurada.as_deref(), proxima.as_deref());
     let descricao = div()
@@ -263,25 +261,19 @@ pub(super) fn grupo(v: &Vista, trabalhando: usize, estreito: bool, window: &Wind
         .when_some(linha.erro, |d, (texto, grave)| {
             d.child(div().text_color(if grave { Cores::vermelho() } else { Cores::ambar() }).child(texto))
         });
-    grupo = grupo.linha(com(LinhaDeOpcao::new("cfg-versao", tr!("Versão")).descricao(descricao), controles(v, window, cx)));
+    grupo = grupo.linha(LinhaDeOpcao::new("cfg-versao", tr!("Versão")).descricao(descricao).controle(controles(v, window, cx)));
     let mexendo = matches!(v.estado, Estado::Baixando { .. } | Estado::Instalando { .. } | Estado::Pronta(_));
     if let Some(volta) = v.volta.as_ref().filter(|_| !mexendo) {
         let rotulo = tr!("Voltar para a {versao}…", versao = volta.para);
-        let botao = botao_fantasma("cfg-voltar", None, rotulo, TamanhoBotao::Caixa, window, cx).h(r(26.));
+        let botao = botao_cfg("cfg-voltar", rotulo, window, cx);
         let linha = LinhaDeOpcao::new("cfg-voltar", tr!("Versão anterior"));
         grupo = grupo.linha(if volta.le_o_disco {
             let (de, para) = (v.versao.clone(), volta.para.clone());
-            com(
-                linha.descricao(tr!("A {para} continua instalada; voltar não instala a {de} de novo sozinho.", para = para, de = de)),
-                botao
-                    .on_click(move |_, window, cx| confirmar_volta(de.clone(), para.clone(), trabalhando, window, cx))
-                    .into_any_element(),
-            )
+            linha
+                .descricao(tr!("A {para} continua instalada; voltar não instala a {de} de novo sozinho.", para = para, de = de))
+                .controle(botao.on_click(move |_, window, cx| confirmar_volta(de.clone(), para.clone(), trabalhando, window, cx)))
         } else {
-            com(
-                linha.desabilitada(tr!("A {versao} não lê as conversas do formato novo.", versao = volta.para)),
-                botao.disabled(true).into_any_element(),
-            )
+            linha.desabilitada(tr!("A {versao} não lê as conversas do formato novo.", versao = volta.para)).controle(botao.disabled(true))
         });
     }
     grupo
@@ -295,15 +287,14 @@ fn controles(v: &Vista, window: &Window, cx: &App) -> AnyElement {
         _ => None,
     };
     let novidades = novidade.filter(|_| com_novidades).map(|n| {
-        botao_fantasma("cfg-novidades", None, tr!("Novidades"), TamanhoBotao::Caixa, window, cx).h(r(26.)).bg(Cores::preto()).on_click(move |_, window, cx| {
+        botao_cfg("cfg-novidades", tr!("Novidades"), window, cx).on_click(move |_, window, cx| {
             let (notas, pagina) = notas_e_pagina(&n, cx);
             abrir_novidades(&n.versao, notas, pagina, window, cx)
         })
     });
     let principal: Option<Button> = match botao {
         Botao::Procurar { ocupado } => Some(
-            botao_fantasma("cfg-procurar", None, tr!("Procurar agora"), TamanhoBotao::Caixa, window, cx).h(r(26.))
-                .bg(Cores::preto())
+            botao_cfg("cfg-procurar", tr!("Procurar agora"), window, cx)
                 .when(ocupado, |b| b.disabled(true))
                 .on_click(|_, _, cx| atualizacao::procurar_agora(cx)),
         ),
@@ -320,7 +311,7 @@ fn controles(v: &Vista, window: &Window, cx: &App) -> AnyElement {
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         ),
         Botao::Pagina(url) => Some(
-            botao_fantasma("cfg-pagina", None, tr!("Abrir a página"), TamanhoBotao::Caixa, window, cx).h(r(26.))
+            botao_cfg("cfg-pagina", tr!("Abrir a página"), window, cx)
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         ),
         Botao::Reiniciar => Some(

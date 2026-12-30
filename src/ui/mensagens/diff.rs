@@ -152,15 +152,16 @@ fn linhas_do_diff(diff: &[LinhaDoDiff], cores: Option<&(Vec<Faixas>, Vec<Faixas>
 }
 
 fn linha(sinal: &'static str, cor_do_sinal: Hsla, fundo: Option<Hsla>, texto: &str, cor: Hsla, estilos: Faixas) -> Div {
+    let quebra = crate::escolhas::na_tela().quebrar_codigo;
     div()
         .flex()
         .px(esp::E12)
-        .whitespace_nowrap()
+        .when(!quebra, |s| s.whitespace_nowrap())
         .text_color(cor)
         .when_some(fundo, |s, fundo| s.bg(fundo))
         .child(div().flex_none().w(r(16.)).text_color(cor_do_sinal).child(sinal))
         // A linha vazia mantém a altura.
-        .child(div().flex_none().child(StyledText::new(if texto.is_empty() { SharedString::from(" ") } else { SharedString::from(texto.to_string()) }).with_highlights(estilos)))
+        .child(div().map(|s| if quebra { s.flex_1().min_w_0() } else { s.flex_none() }).child(StyledText::new(if texto.is_empty() { SharedString::from(" ") } else { SharedString::from(texto.to_string()) }).with_highlights(estilos)))
 }
 
 /// O que não é diff (o comando, o que o Write gravou numa conversa antiga) sai linha a linha, como
@@ -175,7 +176,7 @@ fn pedido_como_veio(pedido: &str) -> impl IntoElement + use<> {
         };
         div()
             .px(esp::E12)
-            .whitespace_nowrap()
+            .when(!crate::escolhas::na_tela().quebrar_codigo, |s| s.whitespace_nowrap())
             .text_color(cor)
             .when_some(fundo, |s, fundo| s.bg(fundo))
             .child(if texto.is_empty() { SharedString::from(" ") } else { SharedString::from(texto.to_string()) })
@@ -188,7 +189,9 @@ fn caixa_que_rola(linhas: Vec<Div>, total: usize) -> impl IntoElement + use<> {
     // O miolo tem a largura da linha mais longa (e ao menos a da caixa), e o fundo verde ou
     // vermelho de cada linha vai até o fim dele: antes a linha era cortada na beirada, sem como
     // ver o resto (dono, 17/11/2026: "tá bem zuado essas partes").
-    let miolo = div().flex_none().min_w_full().flex().flex_col().py(esp::E8).children(linhas).when(total > LINHAS_DO_PEDIDO, |s| {
+    // Com "Quebrar linhas", o miolo é da largura da caixa.
+    let quebra = crate::escolhas::na_tela().quebrar_codigo;
+    let miolo = div().map(|s| if quebra { s.w_full().min_w_0() } else { s.flex_none().min_w_full() }).flex().flex_col().py(esp::E8).children(linhas).when(total > LINHAS_DO_PEDIDO, |s| {
         s.child(div().px(esp::E12).text_color(Cores::apagado()).child(crate::tr!("… mais {n} linhas", n = total - LINHAS_DO_PEDIDO)))
     });
     // Sem fundo nem raio próprios: quem desenha a caixa é o cartão em volta (era uma caixa cinza

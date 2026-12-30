@@ -10,13 +10,13 @@
 //! ponteiro em cima, Copiar e Mostrar na pasta; o botão direito tem o resto.
 
 use std::{
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui_kit::component::{
-    WindowExt as _,
+    Icon, WindowExt as _,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
@@ -25,10 +25,16 @@ use gpui_kit::*;
 
 use super::{
     Janela,
-    componentes::{ChaveAviso as _, TamanhoBotao, Tom, aviso, botao_icone, imagem_na_moldura},
-    imagens, movimento,
+    componentes::{ChaveAviso as _, TamanhoBotao, Tom, aviso, botao_fantasma, botao_icone, imagem_na_moldura, na_moldura},
+    imagens::{self, Achada},
+    movimento,
 };
-use crate::tema::{Cores, Lucide, Tipo as _, esp, r, raio};
+use crate::{
+    escolhas::Imagens,
+    fotos,
+    motor::{Motor, fotos::Falta},
+    tema::{Cores, Lucide, Tipo as _, esp, r, raio},
+};
 
 /// Onde a figura aparece: cada lugar tem a altura dela, e uma imagem sozinha ganha mais que várias.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,24 +45,41 @@ pub(super) enum Lugar {
     Chamada,
     /// As que você mandou, no balão.
     Balao,
+    /// As de uma interface da IA, no tamanho que ela pediu: a grande e a comum.
+    InterfaceGrande,
+    Interface,
 }
 
 impl Lugar {
-    /// A altura e a largura máxima de cada figura (a 100%), com `quantas` no mesmo lugar.
+    /// A altura e a largura máxima de cada figura (a 100%), com `quantas` no mesmo lugar, no
+    /// tamanho escolhido em "Imagens".
     fn medidas(self, quantas: usize) -> (f32, f32) {
-        match (self, quantas) {
+        self.medidas_em(quantas, crate::escolhas::na_tela().imagens)
+    }
+
+    fn medidas_em(self, quantas: usize, tamanho: Imagens) -> (f32, f32) {
+        let (altura, largura) = match (self, quantas) {
             (Lugar::Resposta, 1) => (320., 520.),
             (Lugar::Resposta, _) => (160., 300.),
             (Lugar::Chamada, 1) => (150., 270.),
             (Lugar::Chamada, _) => (112., 200.),
             (Lugar::Balao, _) => (72., 160.),
-        }
+            (Lugar::InterfaceGrande, _) => (440., 720.),
+            (Lugar::Interface, _) => (200., 320.),
+        };
+        let vezes = match tamanho {
+            Imagens::Pequenas => 0.6,
+            Imagens::Normais => 1.,
+            Imagens::Grandes => 1.5,
+        };
+        // Menor que isto, a imagem não se reconhece.
+        ((altura * vezes as f32).round().max(imagens::LADO_MINIMO_MINIATURA), (largura * vezes as f32).round())
     }
 
     /// Quantas cabem antes do "+N".
     fn maximo(self) -> usize {
         match self {
-            Lugar::Resposta | Lugar::Chamada => 6,
+            Lugar::Resposta | Lugar::Chamada | Lugar::InterfaceGrande | Lugar::Interface => 6,
             Lugar::Balao => 12,
         }
     }
@@ -105,19 +128,14 @@ fn recorte((largura, altura): (u32, u32), caixa: (u32, u32)) -> (u32, u32, u32, 
     }
 }
 
-/// Uma miniatura no tamanho exato da tela, feita uma vez e guardada pelo GPUI.
-#[derive(Clone, PartialEq, Eq)]
+/// Uma miniatura no tamanho exato da tela, feita uma vez e guardada pelo GPUI. A versão do arquivo
+/// (`Anexo::versao`) entra na conta: a imagem gravada por cima é outra.
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Pedido {
     caminho: Arc<Path>,
+    versao: u64,
     largura: u32,
     altura: u32,
-}
-
-impl Hash for Pedido {
-    fn hash<H: Hasher>(&self, h: &mut H) {
-        self.caminho.hash(h);
-        (self.largura, self.altura).hash(h);
-    }
 }
 
 enum Miniaturas {}
@@ -131,10 +149,31 @@ impl Asset for Miniaturas {
     }
 }
 
+/// A imagem inteira de um arquivo, na versão que está no disco: o GPUI guarda a de cada caminho para
+/// sempre, e a gravada por cima continuava a de antes.
+enum Inteiras {}
+
+impl Asset for Inteiras {
+    type Source = (Arc<Path>, u64);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load((caminho, _): Self::Source, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        <ImageAssetLoader as Asset>::load(Resource::Path(caminho), cx)
+    }
+}
+
+/// A imagem inteira de um arquivo. A animação anda (o GPUI só mexe a imagem que tem `id`), menos com
+/// as animações reduzidas ou com a janela atrás de outra.
+pub(super) fn do_disco(caminho: &Path) -> Stateful<Img> {
+    let fonte: (Arc<Path>, u64) = (caminho.into(), imagens::anexo(caminho).versao);
+    let id = SharedString::from(caminho.to_string_lossy().into_owned());
+    img(ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Inteiras>(&fonte, cx)))).id(id)
+}
+
 /// A imagem recortada e reduzida à caixa, em BGRA. `None` se o arquivo sumiu ou não abre.
 fn reduzir(caminho: &Path, largura: u32, altura: u32) -> Option<Arc<RenderImage>> {
     let bytes = std::fs::read(caminho).ok()?;
-    let inteira = image::load_from_memory(&bytes).ok()?;
+    let inteira = crate::imagens_recebidas::abrir(&bytes, 512 * 1024 * 1024).ok()?;
     let (x, y, l, a) = recorte((inteira.width(), inteira.height()), (largura, altura));
     let (largura, altura) = (largura.clamp(1, l.max(1)), altura.clamp(1, a.max(1)));
     // `thumbnail_exact` soma os pixels da origem: é rápido e não serrilha o texto de um print.
@@ -145,35 +184,66 @@ fn reduzir(caminho: &Path, largura: u32, altura: u32) -> Option<Arc<RenderImage>
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(pronta)])))
 }
 
-/// A imagem desenhada dentro da caixa de `largura` por `altura` (a 100%) que a contém. O GIF e o
-/// SVG vão pelo caminho do GPUI: um se mexe, o outro se desenha no tamanho que for.
+/// A imagem desenhada dentro da caixa de `largura` por `altura` (a 100%) que a contém. A animação e o
+/// SVG vão pelo caminho do GPUI: uma se mexe, o outro se desenha no tamanho que for.
 pub(super) fn imagem(caminho: &Path, largura: f32, altura: f32, canto: impl Into<AbsoluteLength>) -> AnyElement {
     let canto: AbsoluteLength = canto.into();
-    let como_vem = caminho.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("gif") || e.eq_ignore_ascii_case("svg"));
+    let lido = imagens::anexo(caminho);
+    let como_vem = lido.animada || caminho.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"));
     let quebrada = || div().size_full().flex().items_center().justify_center().text_color(Cores::apagado()).child(super::mensagens::icone_de(Lucide::ImageOff, 16.)).into_any_element();
     if como_vem {
-        return imagem_na_moldura(caminho.to_path_buf()).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element();
+        return na_moldura(do_disco(caminho)).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element();
     }
-    let caminho: Arc<Path> = caminho.into();
+    let (caminho, versao): (Arc<Path>, u64) = (caminho.into(), lido.versao);
     let fonte = ImageSource::Custom(Arc::new(move |window, cx| {
         let real = |lado: f32| (r(lado).to_pixels(window.rem_size()).as_f32() * window.scale_factor()).round().max(1.) as u32;
-        let pedido = Pedido { caminho: caminho.clone(), largura: real(largura), altura: real(altura) };
+        let pedido = Pedido { caminho: caminho.clone(), versao, largura: real(largura), altura: real(altura) };
         window.use_asset::<Miniaturas>(&pedido, cx).map(|feita| feita.ok_or_else(|| ImageCacheError::Other(Arc::new(anyhow::anyhow!("a imagem não abriu")))))
     }));
     imagem_na_moldura(fonte).rounded(canto).object_fit(ObjectFit::Cover).with_fallback(quebrada).into_any_element()
 }
 
-/// Uma figura da conversa, na caixa de `largura` por `altura`: a borda fina da casa, o clique no
-/// visor, as ações com o ponteiro em cima (na que tem lugar para elas) e o menu do botão direito.
-/// `sobra` é o "+3" por cima da última, quando há mais do que as mostradas.
-pub(super) fn figura(id: impl Into<SharedString>, caminho: &Path, (largura, altura): (f32, f32), chat: &str, sobra: usize, cx: &Context<Janela>) -> AnyElement {
+/// Uma figura da conversa, que abre no visor.
+pub(super) fn figura(id: impl Into<SharedString>, caminho: &Path, caixa: (f32, f32), chat: &str, sobra: usize, cx: &Context<Janela>) -> AnyElement {
+    figura_que_abre(id, caminho, caixa, sobra, no_visor(cx.weak_entity(), chat, caminho))
+}
+
+/// O clique que abre a imagem no visor da janela.
+pub(super) fn no_visor(janela: WeakEntity<Janela>, chat: &str, caminho: &Path) -> impl Fn(&mut Window, &mut App) + 'static {
+    let (chat, caminho) = (chat.to_string(), caminho.to_path_buf());
+    move |window, cx| {
+        let _ = janela.update(cx, |janela, cx| janela.abrir_visor(&chat, &caminho, window, cx));
+    }
+}
+
+/// A altura e a largura máxima da foto de uma interface da IA.
+pub(super) fn medidas_na_interface(grande: bool) -> (f32, f32) {
+    if grande { Lugar::InterfaceGrande } else { Lugar::Interface }.medidas(1)
+}
+
+/// A foto de uma interface da IA, inteira e no tamanho que ela pediu, como as da conversa.
+pub(super) fn da_interface(id: impl Into<SharedString>, caminho: &Path, grande: bool, abrir: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    let (altura, largura) = medidas_na_interface(grande);
+    figura_que_abre(id, caminho, caixa_da_figura(imagens::anexo(caminho).medidas, altura, largura), 0, abrir)
+}
+
+/// Uma figura na caixa de `largura` por `altura`: a borda fina da casa, o clique, as ações com o
+/// ponteiro em cima (na que tem lugar para elas) e o menu do botão direito. `sobra` é o "+3" por
+/// cima da última, quando há mais do que as mostradas.
+pub(super) fn figura_que_abre(
+    id: impl Into<SharedString>,
+    caminho: &Path,
+    (largura, altura): (f32, f32),
+    sobra: usize,
+    abrir: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let id: SharedString = id.into();
     let lido = imagens::anexo(caminho);
     let (nome, detalhe) = (imagens::nome_do_arquivo(caminho), lido.detalhe());
     let dica = SharedString::from(if detalhe.is_empty() { nome } else { format!("{nome}\n{detalhe}") });
     let grupo = SharedString::from(format!("figura-{id}"));
     let canto = if altura >= 100. { raio::CARTAO } else { raio::CONTROLE };
-    let (chat, alvo) = (chat.to_string(), caminho.to_path_buf());
+    let alvo = caminho.to_path_buf();
     let para_o_menu = alvo.clone();
     let com_acoes = sobra == 0 && largura >= 110. && altura >= 60.;
     // A imagem menor que a caixa fica no tamanho dela, no meio.
@@ -181,14 +251,16 @@ pub(super) fn figura(id: impl Into<SharedString>, caminho: &Path, (largura, altu
         Some((l, a)) if (l as f32) < largura && (a as f32) < altura => (l as f32, a as f32),
         _ => (largura, altura),
     };
-    div()
+    let figura = div()
         .id(id.clone())
         .group(grupo.clone())
         .relative()
         .flex_none()
         .w(r(largura))
-        .h(r(altura))
         .max_w_full()
+        // Numa coluna mais estreita que ela, a figura encolhe inteira: com a altura fixa, os lados
+        // do print saíam cortados (é o caso de três painéis com zoom).
+        .aspect_ratio(largura / altura)
         .flex()
         .items_center()
         .justify_center()
@@ -196,7 +268,11 @@ pub(super) fn figura(id: impl Into<SharedString>, caminho: &Path, (largura, altu
         .bg(imagens::fundo_da_imagem(caminho))
         .overflow_hidden()
         .cursor_pointer()
-        .child(div().relative().flex_none().w(r(w)).h(r(h)).max_w_full().child(imagem(caminho, w, h, canto)))
+        .child(if (w, h) == (largura, altura) {
+            imagem(caminho, w, h, canto)
+        } else {
+            div().relative().flex_none().w(r(w)).h(r(h)).max_w_full().child(imagem(caminho, w, h, canto)).into_any_element()
+        })
         // O fio por cima da imagem: por baixo, a imagem o cobria nos cantos.
         .child(
             div()
@@ -240,9 +316,81 @@ pub(super) fn figura(id: impl Into<SharedString>, caminho: &Path, (largura, altu
                     .child(acao(format!("pasta-{id}"), Lucide::FolderOpen, tr!("Mostrar na pasta"), move |_, cx| abrir_a_pasta(&pasta, cx))),
             )
         })
-        .on_click(cx.listener(move |this, _, window, cx| this.abrir_visor(&chat, &alvo, window, cx)))
+        .on_click(move |_, window, cx| abrir(window, cx))
         .dica_no_ponteiro(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
-        .context_menu(move |menu, _, _| menu_da_imagem(menu, para_o_menu.clone()))
+        .context_menu(move |menu, _, _| menu_da_imagem(menu, para_o_menu.clone()));
+    numa_linha(figura)
+}
+
+/// A figura numa linha dela: solta numa coluna mais estreita, a coluna guardava a altura da largura
+/// cheia, e a foto que encolhia deixava um vão embaixo.
+fn numa_linha(figura: impl IntoElement) -> AnyElement {
+    div().flex().flex_none().max_w_full().child(figura).into_any_element()
+}
+
+/// O clique que busca uma foto da internet: o "Mostrar" e o "Tentar de novo".
+pub(super) type Buscar = Box<dyn Fn(&mut App)>;
+
+/// O clique que busca a foto `de` que uma resposta ou interface (`onde`) mostra. Nenhum na do
+/// computador, que vem sozinha, nem na conversa de um subagente, que é só para ler.
+pub(super) fn buscar(entidade: &Entity<Motor>, motor: &Motor, chat: &str, onde: &str, de: &str) -> Option<Buscar> {
+    let da_web = matches!(fotos::origem(de, None), Some(fotos::Origem::Web { .. }));
+    (da_web && motor.chat_gravado(chat).is_some()).then(|| {
+        let (motor, chat, onde, de) = (entidade.clone(), chat.to_string(), onde.to_string(), de.to_string());
+        Box::new(move |cx: &mut App| motor.update(cx, |m, cx| m.mostrar_foto(&chat, &onde, &de, cx))) as Buscar
+    })
+}
+
+/// O lugar da foto que está sendo copiada: a caixa dela, vazia, com o fundo e o fio que ela vai ter.
+fn a_caminho((largura, altura): (f32, f32)) -> AnyElement {
+    let canto = if altura >= 100. { raio::CARTAO } else { raio::CONTROLE };
+    numa_linha(div().flex_none().w(r(largura)).max_w_full().aspect_ratio(largura / altura).rounded(canto).bg(Cores::preto()).border_1().border_color(Cores::borda()))
+}
+
+/// A foto que a IA mandou e que não está aqui: a que vem a caminho, a de um site que a conversa não
+/// liberou (o "Mostrar" busca as desse site que a mesma resposta mostra) e a que não veio, com o
+/// motivo. Antes ficava um ícone de imagem quebrada, sem dizer nada (dono, 30/12/2026).
+pub(super) fn foto_que_falta(id: String, nome: String, falta: Falta, caixa: Option<(f32, f32)>, buscar: Option<Buscar>) -> AnyElement {
+    if let (Falta::ACaminho(Some(medidas)), Some((altura, largura))) = (&falta, caixa) {
+        return a_caminho(caixa_da_figura(Some(*medidas), altura, largura));
+    }
+    let (icone, linha, botao) = match falta {
+        Falta::ACaminho(_) => (Lucide::Image, tr!("Carregando…"), None),
+        Falta::Espera(site) => (Lucide::Image, tr!("Imagem de {site}", site = site), Some((None, tr!("Mostrar")))),
+        Falta::Falhou(falha) => (Lucide::ImageOff, falha.na_tela(), Some((Some(Lucide::RotateCw), tr!("Tentar de novo")))),
+    };
+    div()
+        .id(SharedString::from(id.clone()))
+        .flex()
+        .items_center()
+        .gap(esp::E12)
+        .w(r(380.))
+        .max_w_full()
+        .min_h(r(52.))
+        .px(esp::E12)
+        .py(esp::E6)
+        .rounded(raio::CARTAO)
+        .bg(Cores::preto())
+        .child(div().flex_none().text_color(Cores::apagado()).child(super::mensagens::icone_de(icone, 18.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().rotulo().text_color(Cores::texto()).truncate().child(nome))
+                .child(div().metadado().text_color(Cores::tenue()).truncate().child(linha)),
+        )
+        .children(botao.zip(buscar).map(|((icone, rotulo), buscar)| {
+            let buscar = Rc::new(buscar);
+            movimento::com_estado(move |window, cx| {
+                let buscar = buscar.clone();
+                botao_fantasma(SharedString::from(format!("{id}-pedir")), icone.map(Icon::from), rotulo, TamanhoBotao::Linha, window, cx)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        buscar(cx);
+                    })
+                    .into_any_element()
+            })
+        }))
         .into_any_element()
 }
 
@@ -308,26 +456,50 @@ pub(super) fn figuras(id: &str, lista: &[PathBuf], lugar: Lugar, chat: &str, cx:
 }
 
 /// As figuras no ponto da resposta em que o texto as cita, cada uma com a legenda dela embaixo (o
-/// texto alternativo do markdown, quando diz algo).
-pub(super) fn figuras_com_legenda(id: &str, lista: &[(PathBuf, String)], chat: &str, cx: &Context<Janela>) -> AnyElement {
+/// texto alternativo do markdown, quando diz algo). `falta` desenha a que não está aqui, pelo
+/// endereço e pelo texto alternativo dela, na caixa (altura e largura) de uma figura.
+pub(super) fn figuras_com_legenda(
+    id: &str,
+    lista: &[(Achada, String)],
+    chat: &str,
+    falta: &dyn Fn(String, &str, &str, (f32, f32)) -> AnyElement,
+    cx: &Context<Janela>,
+) -> AnyElement {
     let (altura, largura_max) = Lugar::Resposta.medidas(lista.len());
-    let legendas = imagens::legendas_da_fileira(lista);
+    let caminhos: Vec<(PathBuf, String)> = lista.iter().map(|(achada, alt)| (achada.pronta().cloned().unwrap_or_default(), alt.clone())).collect();
+    let legendas = imagens::legendas_da_fileira(&caminhos);
     div()
         .flex()
         .flex_wrap()
         .gap(esp::E8)
         .max_w_full()
-        .children(lista.iter().zip(legendas).enumerate().map(|(i, ((caminho, _), legenda))| {
-            let caixa = caixa_da_figura(imagens::anexo(caminho).medidas, altura, largura_max);
+        .children(lista.iter().zip(legendas).enumerate().map(|(i, ((achada, alt), legenda))| {
+            let caixa_de = |medidas| caixa_da_figura(medidas, altura, largura_max);
+            let (caixa, desenho) = match achada {
+                Achada::Pronta(caminho) => {
+                    let caixa = caixa_de(imagens::anexo(caminho).medidas);
+                    (caixa, figura(format!("{id}:{i}"), caminho, caixa, chat, 0, cx))
+                }
+                // A que está sendo copiada já tem a caixa e a legenda no lugar.
+                Achada::Falta(_, Some(medidas)) => {
+                    let caixa = caixa_de(Some(*medidas));
+                    (caixa, a_caminho(caixa))
+                }
+                Achada::Falta(de, None) => return falta(format!("{id}:{i}"), de, alt, (altura, largura_max)),
+            };
             div()
                 .flex()
                 .flex_col()
                 .gap(esp::E4)
                 .max_w_full()
-                .child(figura(format!("{id}:{i}"), caminho, caixa, chat, 0, cx))
+                .child(desenho)
                 .children(legenda.map(|legenda| {
-                    div().w(r(caixa.0.max(160.))).max_w_full().metadado().text_color(Cores::tenue()).line_clamp(2).child(legenda)
+                    // Na largura da foto, para as vizinhas ficarem juntas; só a legenda que não cabe
+                    // em duas linhas dela pede mais.
+                    let cabe = legenda.chars().count() as f32 * 6.2 <= caixa.0 * 1.8;
+                    div().w(r(if cabe { caixa.0 } else { caixa.0.max(160.) })).max_w_full().metadado().text_color(Cores::tenue()).line_clamp(2).child(legenda)
                 }))
+                .into_any_element()
         }))
         .into_any_element()
 }
@@ -393,7 +565,20 @@ pub(super) fn copiar_imagem(caminho: &Path, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod testes {
-    use super::{caixa_da_figura, recorte, reduzir};
+    use super::{Imagens, Lugar, caixa_da_figura, recorte, reduzir};
+
+    #[test]
+    fn as_imagens_seguem_o_tamanho_escolhido() {
+        assert_eq!(Lugar::Resposta.medidas_em(1, Imagens::Normais), (320., 520.));
+        assert_eq!(Lugar::Resposta.medidas_em(1, Imagens::Grandes), (480., 780.));
+        assert_eq!(Lugar::Resposta.medidas_em(1, Imagens::Pequenas), (192., 312.));
+        // A do balão já é pequena: não some.
+        assert_eq!(Lugar::Balao.medidas_em(3, Imagens::Pequenas).0, crate::ui::imagens::LADO_MINIMO_MINIATURA);
+        // A foto que a IA pede grande numa interface cabe um print de celular que dá para ler.
+        let (altura, largura) = Lugar::InterfaceGrande.medidas_em(1, Imagens::Normais);
+        assert_eq!(caixa_da_figura(Some((780, 1688)), altura, largura), (264., 440.));
+        assert_eq!(caixa_da_figura(Some((1600, 1000)), altura, largura), (704., 440.));
+    }
 
     #[test]
     fn a_caixa_segue_a_imagem_sem_esticar_nem_virar_tira() {

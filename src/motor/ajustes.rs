@@ -50,7 +50,11 @@ impl Motor {
 
     fn avisar_que_continua(&self) {
         let titulo = tr!("O Vitral continua aberto");
-        let corpo = tr!("O celular segue achando este computador.");
+        let corpo = if self.config.celular && self.config.celular_sem_janela {
+            tr!("O celular segue achando este computador.")
+        } else {
+            tr!("As conversas seguem trabalhando.")
+        };
         #[cfg(windows)]
         {
             let aviso = gpui_kit::SystemNotification {
@@ -123,7 +127,7 @@ mod testes {
         let args = argumentos_do_teste();
         // O nome, o ícone e a entrada do app, como nas de verdade: é o que o sistema usa para
         // decidir se mostra (as notificações do Vitral desligadas calam o teste também).
-        let de_verdade = argumentos_do_aviso("t", "c", None, false);
+        let de_verdade = argumentos_do_aviso("t", "c", None, false, None);
         for par in [["-a", "Vitral"], ["-i", "vitral"], ["-h", "string:desktop-entry:vitral"]] {
             assert!(args.windows(2).any(|w| w == par), "{par:?}");
             assert!(de_verdade.windows(2).any(|w| w == par), "{par:?}");

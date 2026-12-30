@@ -470,7 +470,7 @@ impl Janela {
                     // O link abre, como na leitura do markdown.
                     if let Some(link) = pedacos.iter().find(|(f, e)| f.contains(&indice) && e.link.is_some()).and_then(|(_, e)| e.link.clone()) {
                         match super::previa_markdown::destino_do_link(&link) {
-                            super::previa_markdown::Destino::Web => cx.open_url(&link),
+                            super::previa_markdown::Destino::Web => super::links_arquivo::abrir_da_web(&link, evento.modifiers, window, cx),
                             super::previa_markdown::Destino::Arquivo => {
                                 window.dispatch_action(Box::new(super::links_arquivo::AbrirLinkVitral(link.clone())), cx)
                             }

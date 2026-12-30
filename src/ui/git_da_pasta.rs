@@ -166,9 +166,10 @@ impl Janela {
             return;
         }
         let sem_espaco = self.diff_sem_espaco;
+        let contexto = self.motor.as_ref().map_or(3, |m| m.read(cx).config.contexto_do_diff);
         cx.spawn_in(window, async move |this, cx| {
             let (r, c) = (raiz.clone(), caminho.clone());
-            let diff = cx.background_spawn(async move { crate::git::diff_do_arquivo(&r, &c, sem_espaco) }).await;
+            let diff = cx.background_spawn(async move { crate::git::diff_do_arquivo(&r, &c, contexto, sem_espaco) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let trechos = super::edicao::trechos(&diff);
                 let (entram, saem) = super::edicao::contar(&trechos);

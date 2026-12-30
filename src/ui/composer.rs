@@ -12,7 +12,7 @@ use gpui_kit::component::{
     Selectable,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{InlineToken, InputContent, Textarea, TextareaState},
+    input::{Enter as EnterDoCampo, InlineToken, InputContent, Textarea, TextareaState},
     tooltip::{ManagedTooltipExt as _, Tooltip},
     v_flex,
 };
@@ -27,6 +27,7 @@ use super::componentes::{
 use super::fileira::{self, Pecas, largura_do_texto};
 use super::movimento::{self, Curva, com_estado};
 use crate::{
+    escolhas::EnviarCom,
     modelo::Chat,
     motor::{self, Motor},
     tema::{Cores, Lucide, Tipo as _, esp, gradiente_quente, linear, r, raio, tam},
@@ -209,6 +210,9 @@ actions!(vitral, [AbrirModelo, AbrirEsforco, AlternarUltrathink, AlternarUltraco
 actions!(vitral, [MenuAcima, MenuAbaixo, MenuEscolher, AbrirSkill]);
 // Tab na caixa vazia com a sugestão da próxima mensagem à vista: ela vira o texto da caixa.
 actions!(vitral, [AceitarSugestao]);
+// Manda do jeito que não é o de "Enter durante resposta" (o Alt+Enter; com "Enviar com: Enter", o
+// Ctrl+Enter também).
+actions!(vitral, [MandarNoOutro]);
 
 /// Popover da caixa (um por vez em toda a janela, guardado em `Janela.pop_caixa`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,7 +221,8 @@ pub enum PopCaixa {
     Esforco,
 }
 
-/// Linhas da caixa antes de ela rolar por dentro, com a janela alta.
+/// Linhas da caixa antes de ela rolar por dentro, com a janela alta: o de fábrica ("Altura da
+/// caixa" escolhe outro).
 pub const LINHAS_CAIXA: usize = 12;
 
 /// No máximo tantas sugestões no menu da caixa.
@@ -796,6 +801,15 @@ fn dica_do_enviar(enter: Enter, reforco: bool) -> SharedString {
     }
 }
 
+/// Um texto que cita o Ctrl+Enter como o "do outro jeito", na tecla que vale: com "Enviar com:
+/// Ctrl+Enter" ele envia, e o outro jeito é o Alt+Enter.
+pub(super) fn na_tecla_do_outro(texto: SharedString, enviar_com: EnviarCom) -> SharedString {
+    match enviar_com {
+        EnviarCom::Enter => texto,
+        EnviarCom::CtrlEnter => texto.replace("Ctrl+Enter", "Alt+Enter").into(),
+    }
+}
+
 /// A dica do Enviar com "Enter vai para a fila": o Enter espera a vez, o Ctrl+Enter entra no turno.
 fn dica_do_enviar_na_fila(enter: Enter) -> Option<SharedString> {
     matches!(enter, Enter::Dirige).then_some(
@@ -869,6 +883,7 @@ impl Janela {
     ) -> impl IntoElement + use<> {
         let painel = &self.paineis[ix];
         let (painel_id, faixa, linhas) = (painel.id, painel.medida.faixa, painel.linhas_caixa);
+        let maximo_de_linhas = motor.config.linhas_da_caixa as usize;
         let composer = painel.composer.clone();
         let estreita = faixa == FaixaCaixa::Estreita;
         // A borda acende na caixa com foco (é para ela que vão Enter, Ctrl+V e @) ou com um
@@ -948,6 +963,16 @@ impl Janela {
                     } else {
                         "Composer"
                     })
+                    // "Enviar com: Ctrl+Enter": o campo do kit envia no Enter, e o Enter é tratado
+                    // aqui, na captura, antes dele (como o editor da fila).
+                    .when(self.enviar_com(cx) == EnviarCom::CtrlEnter, |s| {
+                        let janela = janela.clone();
+                        s.capture_action(move |acao: &EnterDoCampo, window, cx| {
+                            if janela.update(cx, |this, cx| this.enter_da_caixa(painel_id, acao, com_menu, window, cx)).unwrap_or(false) {
+                                cx.stop_propagation();
+                            }
+                        })
+                    })
                     .child(super::vista_mensagens::na_letra(
                         fator_da_caixa,
                         Textarea::new(&composer)
@@ -982,9 +1007,13 @@ impl Janela {
                             // Colar imagem ou arquivos copiados no gerenciador vira anexo.
                             .on_paste(move |item, window, cx| {
                                 let caminhos = anexos_da_area_de_transferencia(item, &pasta_anexos);
+                                let formatado = colar
+                                    .read_with(cx, |this, cx| this.motor.as_ref().is_none_or(|m| m.read(cx).config.colar_formatado))
+                                    .unwrap_or(true);
                                 // HTML copiado (navegador, documento): vira Markdown, com o texto
-                                // puro por baixo, para o Ctrl+Z voltar a ele.
-                                if caminhos.is_empty()
+                                // puro por baixo, para o Ctrl+Z voltar a ele ("Colar com formatação").
+                                if formatado
+                                    && caminhos.is_empty()
                                     && let (Some(plano), Some(html)) = (item.text(), item.metadata())
                                     && let Some(markdown) = super::colar_html::markdown_da_colagem(&plano, html)
                                 {
@@ -1112,7 +1141,7 @@ impl Janela {
         div()
             .map(|s| super::mensagens::coluna(s, estreita))
             .pb(esp::E6)
-            .on_prepaint(ajustar_linhas(janela.clone(), painel_id, linhas))
+            .on_prepaint(ajustar_linhas(janela.clone(), painel_id, linhas, maximo_de_linhas))
             .key_context("Caixa")
             .on_action(cx.listener({
                 let chat = chat.id.clone();
@@ -1122,6 +1151,7 @@ impl Janela {
                 let chat = chat.id.clone();
                 move |this, _: &AlternarModo, window, cx| this.alternar_modo(&chat, painel_id, window, cx)
             }))
+            .on_action(cx.listener(move |this, _: &MandarNoOutro, window, cx| this.enviar_pela_caixa(painel_id, true, window, cx)))
             .on_action(cx.listener(move |this, _: &MenuAcima, _, cx| this.andar_no_menu(painel_id, -1, cx)))
             .on_action(cx.listener(move |this, _: &MenuAbaixo, _, cx| this.andar_no_menu(painel_id, 1, cx)))
             .on_action(cx.listener(move |this, _: &MenuEscolher, window, cx| {
@@ -1350,14 +1380,7 @@ impl Janela {
         };
         let enviar = |dica: SharedString| {
             principal(Some(Lucide::ArrowUp), dica)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.ativar_painel(painel, cx);
-                    if this.enter_manda_depois(painel, false, cx) {
-                        this.enviar_depois(painel, window, cx);
-                    } else {
-                        this.enviar_do_painel(painel, window, cx);
-                    }
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.enviar_pela_caixa(painel, false, window, cx)))
                 .into_any_element()
         };
         // Com o turno rodando, a mensagem entra nele sem pará-lo (o steering do Claude Code); com
@@ -1369,6 +1392,7 @@ impl Janela {
             Some(dica) => dica,
             None => dica_do_enviar(enter, reforco),
         };
+        let dica_dirigir = na_tecla_do_outro(dica_dirigir, self.enviar_com(cx));
         match envio(b.rodando, vazio) {
             Envio::Vazio => vec![principal(Some(Lucide::ArrowUp), tr!("Escreva uma mensagem")).vazio(true).into_any_element()],
             Envio::Enviar => vec![enviar(tr!("Enviar"))],
@@ -2419,9 +2443,10 @@ fn ajustar_linhas(
     janela: WeakEntity<Janela>,
     painel: u64,
     linhas: usize,
+    maximo: usize,
 ) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
     move |_, window, _| {
-        let agora = linhas_da_caixa(window.viewport_size().height / window.rem_size());
+        let agora = linhas_da_caixa(window.viewport_size().height / window.rem_size(), maximo);
         if agora == linhas {
             return;
         }
@@ -2437,10 +2462,10 @@ fn ajustar_linhas(
     }
 }
 
-/// Quantas linhas a caixa pode ter com a janela desta altura (em rem): o resto do cartão, o
-/// plano e umas linhas de mensagem levam uns 26 rem (420 px); cada linha, 1,5 rem.
-fn linhas_da_caixa(altura: f32) -> usize {
-    ((altura - 26.25) / 1.5).floor().clamp(4., LINHAS_CAIXA as f32) as usize
+/// Quantas linhas a caixa pode ter com a janela desta altura (em rem), até o `maximo` escolhido: o
+/// resto do cartão, o plano e umas linhas de mensagem levam uns 26 rem (420 px); cada linha, 1,5 rem.
+fn linhas_da_caixa(altura: f32, maximo: usize) -> usize {
+    ((altura - 26.25) / 1.5).floor().clamp(4., maximo.max(4) as f32) as usize
 }
 
 /// O modo seguinte na ordem do menu, voltando ao primeiro depois do último.
@@ -2702,11 +2727,24 @@ mod testes_caixa {
     #[test]
     fn caixa_cresce_menos_em_janela_baixa() {
         // Altura da janela em rem (16 px): 920 px, 750, 700, 600 e uma de 400.
-        assert_eq!(linhas_da_caixa(57.5), LINHAS_CAIXA);
-        assert_eq!(linhas_da_caixa(46.875), LINHAS_CAIXA);
-        assert_eq!(linhas_da_caixa(43.75), 11);
-        assert_eq!(linhas_da_caixa(37.5), 7);
-        assert_eq!(linhas_da_caixa(25.), 4);
+        let linhas = |altura| linhas_da_caixa(altura, LINHAS_CAIXA);
+        assert_eq!(linhas(57.5), LINHAS_CAIXA);
+        assert_eq!(linhas(46.875), LINHAS_CAIXA);
+        assert_eq!(linhas(43.75), 11);
+        assert_eq!(linhas(37.5), 7);
+        assert_eq!(linhas(25.), 4);
+        // A escolhida é o teto; a janela continua mandando.
+        assert_eq!(linhas_da_caixa(57.5, 6), 6);
+        assert_eq!(linhas_da_caixa(57.5, 30), 20);
+        assert_eq!(linhas_da_caixa(100., 30), 30);
+    }
+
+    #[test]
+    fn a_dica_do_enviar_fala_na_tecla_que_vale() {
+        use super::{EnviarCom, na_tecla_do_outro};
+        let dica = dica_do_enviar(Enter::Dirige, false);
+        assert_eq!(na_tecla_do_outro(dica.clone(), EnviarCom::Enter), dica);
+        assert_eq!(na_tecla_do_outro(dica, EnviarCom::CtrlEnter), "Enviar\nEntra na resposta em andamento, sem interromper\nAlt+Enter manda depois, na fila");
     }
 
     #[test]

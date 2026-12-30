@@ -2,19 +2,18 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_static_image,
-    decode_static_image_from_decoder, px,
+    SharedString, SharedUri, StyleRefinement, Styled, TETO_DA_ANIMACAO, Task, Window,
+    decode_static_image, decode_static_image_from_decoder, px, quadros_da_animacao,
 };
 use anyhow::Result;
 
 use futures::Future;
 use gpui_util::ResultExt;
 use image::{
-    AnimationDecoder, ImageError, ImageFormat, Rgba,
+    ImageError, ImageFormat, Rgba,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 use scheduler::Instant;
-use smallvec::SmallVec;
 use std::{
     fs,
     io::{self, Cursor},
@@ -254,6 +253,27 @@ struct ImgState {
     frame_index: usize,
     last_frame_time: Option<Instant>,
     started_loading: Option<(Instant, Task<()>)>,
+    /// Vitral: wakes the view up when the next frame is due.
+    next_frame: Option<Task<()>>,
+}
+
+/// Vitral: o passo de uma animação. O quadro de agora está na tela há `mostrado` e fica `demora`.
+/// Na vez do seguinte, devolve há quanto tempo ele já devia ter entrado: quem ficou muito tempo sem
+/// se desenhar (a janela coberta) segue dali, sem correr atrás dos quadros perdidos.
+pub fn passo_da_animacao(mostrado: Duration, demora: Duration) -> Option<Duration> {
+    let sobra = mostrado.checked_sub(demora)?;
+    Some(if sobra < demora { sobra } else { Duration::ZERO })
+}
+
+/// Vitral: quanto um quadro fica na tela. A animação que não diz (o GIF com 0 ou 10 ms) anda a dez
+/// quadros por segundo, como nos navegadores.
+pub fn demora_do_quadro(imagem: &RenderImage, quadro: usize) -> Duration {
+    let demora = Duration::from(imagem.delay(quadro));
+    if demora <= Duration::from_millis(10) {
+        Duration::from_millis(100)
+    } else {
+        demora
+    }
 }
 
 /// The image layout state between frames
@@ -292,6 +312,7 @@ impl Element for Img {
                     frame_index: 0,
                     last_frame_time: None,
                     started_loading: None,
+                    next_frame: None,
                 })
             });
 
@@ -318,28 +339,37 @@ impl Element for Img {
 
                             if let Some(state) = &mut state {
                                 state.frame_index = state.frame_index.min(max_frame_index);
-                                if frame_count > 1 && !cx.reduce_motion() {
-                                    if window.is_window_active() {
-                                        let current_time = Instant::now();
-                                        if let Some(last_frame_time) = state.last_frame_time {
-                                            let elapsed = current_time - last_frame_time;
-                                            let frame_duration =
-                                                Duration::from(data.delay(state.frame_index));
-
-                                            if elapsed >= frame_duration {
-                                                state.frame_index =
-                                                    (state.frame_index + 1) % frame_count;
-                                                state.last_frame_time =
-                                                    Some(current_time - (elapsed - frame_duration));
-                                            }
-                                        } else {
-                                            state.last_frame_time = Some(current_time);
-                                        }
-                                    } else {
-                                        state.last_frame_time = None;
+                                state.next_frame = None;
+                                let last_frame_time = state.last_frame_time.take();
+                                if frame_count > 1
+                                    && !cx.reduce_motion()
+                                    && window.is_window_active()
+                                {
+                                    let current_time = Instant::now();
+                                    let mut shown_at = last_frame_time.unwrap_or(current_time);
+                                    let late = passo_da_animacao(
+                                        current_time - shown_at,
+                                        demora_do_quadro(&data, state.frame_index),
+                                    );
+                                    if let Some(late) = late {
+                                        state.frame_index = (state.frame_index + 1) % frame_count;
+                                        shown_at = current_time - late;
                                     }
-                                } else {
-                                    state.last_frame_time = None;
+                                    state.last_frame_time = Some(shown_at);
+                                    // Vitral: a vista se refaz só na hora do quadro seguinte. O
+                                    // original pedia um desenho a cada volta do monitor (60 a 144
+                                    // por segundo) para um GIF que troca dez vezes.
+                                    let wait = demora_do_quadro(&data, state.frame_index)
+                                        .saturating_sub(current_time - shown_at);
+                                    let current_view = window.current_view();
+                                    state.next_frame =
+                                        Some(window.spawn(cx, async move |cx| {
+                                            cx.background_executor().timer(wait).await;
+                                            cx.update(move |_, cx| {
+                                                cx.notify(current_view);
+                                            })
+                                            .ok();
+                                        }));
                                 }
                                 state.started_loading = None;
                                 frame_index = state.frame_index;
@@ -379,13 +409,6 @@ impl Element for Img {
                                 };
                             }
 
-                            if global_id.is_some()
-                                && data.frame_count() > 1
-                                && window.is_window_active()
-                                && !cx.reduce_motion()
-                            {
-                                window.request_animation_frame();
-                            }
                         }
                         Some(_err) => {
                             if let Some(fallback) = self.style.fallback.as_ref() {
@@ -669,65 +692,14 @@ impl Asset for ImageAssetLoader {
             if let Ok(format) = image::guess_format(&bytes) {
                 let data = match format {
                     ImageFormat::Gif => {
-                        let decoder = GifDecoder::new(Cursor::new(&bytes))?;
-                        let mut frames = SmallVec::new();
-
-                        for frame in decoder.into_frames() {
-                            match frame {
-                                Ok(mut frame) => {
-                                    // Convert from RGBA to BGRA.
-                                    for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                                        pixel.swap(0, 2);
-                                    }
-                                    frames.push(frame);
-                                }
-                                Err(err) => {
-                                    log::debug!(
-                                        "Skipping GIF frame in {source:?} due to decode error: {err}"
-                                    );
-                                }
-                            }
-                        }
-
-                        if frames.is_empty() {
-                            return Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!(
-                                "GIF could not be decoded: all frames failed ({source:?})"
-                            ))));
-                        }
-
-                        frames
+                        quadros_da_animacao(GifDecoder::new(Cursor::new(&bytes))?, TETO_DA_ANIMACAO)?
                     }
                     ImageFormat::WebP => {
                         let mut decoder = WebPDecoder::new(Cursor::new(&bytes))?;
 
                         if decoder.has_animation() {
                             let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
-                            let mut frames = SmallVec::new();
-
-                            for frame in decoder.into_frames() {
-                                match frame {
-                                    Ok(mut frame) => {
-                                        // Convert from RGBA to BGRA.
-                                        for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                                            pixel.swap(0, 2);
-                                        }
-                                        frames.push(frame);
-                                    }
-                                    Err(err) => {
-                                        log::debug!(
-                                            "Skipping WebP frame in {source:?} due to decode error: {err}"
-                                        );
-                                    }
-                                }
-                            }
-
-                            if frames.is_empty() {
-                                return Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!(
-                                    "WebP could not be decoded: all frames failed ({source:?})"
-                                ))));
-                            }
-
-                            frames
+                            quadros_da_animacao(decoder, TETO_DA_ANIMACAO)?
                         } else {
                             decode_static_image_from_decoder(decoder)?
                         }

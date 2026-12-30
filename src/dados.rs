@@ -24,7 +24,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::modelo::{
     Chat, Config, Estado, EstadoRef, FORMATO_DADOS, Forma, ID_MESTRE, Item, MAX_OCORRENCIAS, PapelAntigo, VERSAO_ESTADO,
@@ -344,23 +344,23 @@ impl Dados {
 
     fn ler_config(&self, avisos: &mut Vec<String>) -> Config {
         let arquivo = self.arquivo_config();
-        match ler_json_r::<Value>(&arquivo) {
-            Ok(None) => Config::default(),
-            Ok(Some(valor)) => serde_json::from_value(config_sem_legado(valor)).unwrap_or_else(|erro| {
-                let copia = arquivo.with_extension(format!("ilegivel-{}.json", agora()));
-                let _ = copiar_com_fsync(&arquivo, &copia);
-                avisos.push(format!(
-                    "a configuração em {} não serve ({erro}); ficou a padrão, e a antiga está em {}",
-                    arquivo.display(),
-                    copia.display()
-                ));
-                Config::default()
-            }),
+        let valor = match ler_json_r::<Value>(&arquivo) {
+            Ok(None) => return Config::default(),
+            Ok(Some(valor)) => config_sem_legado(valor),
             Err(erro) => {
                 avisos.push(format!("{erro:#}; a configuração ficou a padrão"));
-                Config::default()
+                return Config::default();
             }
-        }
+        };
+        let (config, problema) = match valor.as_object().map(|campos| config_com(&Config::default(), campos)) {
+            Some((config, fora)) if fora.is_empty() => return config,
+            Some((config, fora)) => (config, format!("tem valor que não serve ({}); só ele voltou ao padrão", fora.join(", "))),
+            None => (Config::default(), "não serve; ficou a padrão".to_string()),
+        };
+        let copia = arquivo.with_extension(format!("ilegivel-{}.json", agora()));
+        let _ = copiar_com_fsync(&arquivo, &copia);
+        avisos.push(format!("a configuração em {} {problema}, e a antiga está em {}", arquivo.display(), copia.display()));
+        config
     }
 
     /// As mensagens de um chat, e o aviso quando o arquivo não serve. O item que esta versão não
@@ -834,6 +834,36 @@ pub fn config_sem_legado(mut valor: Value) -> Value {
         }
     }
     valor
+}
+
+/// Os campos da configuração, pelo nome.
+pub fn campos_da_config(config: &Config) -> Map<String, Value> {
+    match serde_json::to_value(config) {
+        Ok(Value::Object(campos)) => campos,
+        _ => Map::new(),
+    }
+}
+
+/// `base` com os `campos` por cima, e os nomes dos que não servem. O valor de outro tipo (escrito à
+/// mão, ou de outra versão) fica de fora sozinho: um só levava a configuração inteira ao padrão, com
+/// as contas, a pasta de trabalho e as instruções (revisão de 30/12/2026).
+pub fn config_com(base: &Config, campos: &Map<String, Value>) -> (Config, Vec<String>) {
+    let com = |base: &Config, novos: Map<String, Value>| -> Option<Config> {
+        let mut tudo = campos_da_config(base);
+        tudo.extend(novos);
+        serde_json::from_value(Value::Object(tudo)).ok()
+    };
+    if let Some(config) = com(base, campos.clone()) {
+        return (config, Vec::new());
+    }
+    let (mut config, mut fora) = (base.clone(), Vec::new());
+    for (campo, valor) in campos {
+        match com(&config, Map::from_iter([(campo.clone(), valor.clone())])) {
+            Some(nova) => config = nova,
+            None => fora.push(campo.clone()),
+        }
+    }
+    (config, fora)
 }
 
 /// Minúsculas sem acento, com um hífen no lugar de cada trecho que não é letra ou número.
@@ -1324,6 +1354,33 @@ mod testes {
         assert_eq!(copias.len(), 1, "{copias:?}");
         fs::write(&arquivo, r#"{"ok": true}"#).unwrap();
         assert_eq!(ler_json_r::<Value>(&arquivo).unwrap().unwrap()["ok"], true);
+        let _ = fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn um_valor_que_nao_serve_nao_leva_a_configuracao_inteira() {
+        let pasta = pasta_de_teste("config-estragada");
+        let dados = Dados::em(&pasta);
+        fs::create_dir_all(&dados.config).unwrap();
+        let ler = |texto: &str| {
+            fs::write(dados.arquivo_config(), texto).unwrap();
+            let mut avisos = Vec::new();
+            (dados.ler_config(&mut avisos), avisos)
+        };
+        let copias = || fs::read_dir(&dados.config).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("ilegivel-")).count();
+        // O nome antigo do modelo continua valendo, e o que esta versão não conhece passa em branco.
+        let (config, avisos) = ler(r#"{"conta":"c1","modelo_trabalhador":"opus","opcao_do_futuro":[1],"linhas_da_caixa":20}"#);
+        assert_eq!((config.conta.as_str(), config.modelo_chats.as_str(), config.linhas_da_caixa), ("c1", "opus", 20));
+        assert!(avisos.is_empty() && copias() == 0, "{avisos:?}");
+        // Um valor de outro tipo volta ao padrão sozinho, com o aviso de qual e a cópia do que havia.
+        let (config, avisos) = ler(r#"{"conta":"c1","linhas_da_caixa":"muitas","instrucoes":"responda curto","hora_sempre":true}"#);
+        assert_eq!((config.conta.as_str(), config.instrucoes.as_str(), config.hora_sempre), ("c1", "responda curto", true));
+        assert_eq!(config.linhas_da_caixa, Config::default().linhas_da_caixa);
+        assert!(avisos.len() == 1 && avisos[0].contains("(linhas_da_caixa)"), "{avisos:?}");
+        assert_eq!(copias(), 1);
+        // Nem um objeto é: aí sim, a padrão.
+        let (config, avisos) = ler("[1, 2]");
+        assert!(config.conta.is_empty() && avisos.len() == 1);
         let _ = fs::remove_dir_all(&pasta);
     }
 

@@ -18,6 +18,7 @@ use smol::channel::{Sender, unbounded};
 mod importacao;
 mod conversas;
 pub mod interfaces;
+pub mod fotos;
 mod ideias;
 mod bots;
 pub use bots::VOLTA_DA_RESERVA;
@@ -50,6 +51,7 @@ use crate::{
     },
     dados::{self, Carregado, Dados, ErroCarga, slug},
     git,
+    opcoes::Assunto,
     mcp::{self, Chamada, Resposta},
     modelo::{
         Agente, Chat, Config, Entrada, Estado, EstadoRef, Execucao, Filas, Item, Ocorrencia, Parceiro, Reforco, agora,
@@ -389,6 +391,8 @@ pub struct Motor {
     desviados: HashMap<String, String>,
     /// Os avisos de "outro chat também editou" já dados nesta sessão: (chat, arquivo, outro chat).
     avisos_de_arquivo: HashSet<(String, PathBuf, String)>,
+    /// As fotos que a IA mandou e que ainda não estão aqui (`motor/fotos.rs`).
+    fotos: fotos::Fotos,
     /// As chamadas que esperaram uma permissão sua, por (chat, id da chamada): quando você
     /// permitiu. A duração da chamada conta daí, não do pedido (`duracao_da_chamada`).
     liberadas: HashMap<(String, String), u64>,
@@ -826,6 +830,7 @@ impl Motor {
             ultimo_sinal: HashMap::new(),
             desviados: HashMap::new(),
             avisos_de_arquivo: HashSet::new(),
+            fotos: Default::default(),
             passos: HashMap::new(),
             comandos_no_fundo: HashMap::new(),
             sugerindo: HashMap::new(),
@@ -998,7 +1003,9 @@ impl Motor {
         self.execucao.get(chat).cloned().unwrap_or(Execucao::Parado)
     }
 
-    /// Há quanto tempo o turno andando deste chat não manda nada, a partir de `SILENCIO_SUSPEITO`.
+    /// Há quanto tempo o turno andando deste chat não manda nada, a partir dos minutos escolhidos
+    /// em Configurações › Agentes ("Avisar sem sinal", 10 de fábrica). O MCP_TOOL_TIMEOUT é de 24 h,
+    /// por causa dos pedidos de permissão: nada mais corta um turno calado.
     /// Um comando longo (um build, um `sleep`) também fica calado: a tela só avisa, não decide.
     /// Com subagentes no fundo o processo principal espera por eles, e o silêncio é o normal.
     pub fn silencio(&self, chat: &str) -> Option<std::time::Duration> {
@@ -1006,7 +1013,8 @@ impl Motor {
             return None;
         }
         let calado = self.ultimo_sinal.get(chat)?.elapsed();
-        (calado >= SILENCIO_SUSPEITO).then_some(calado)
+        let minutos = u64::from(self.config.aviso_sem_sinal_min);
+        (minutos > 0 && calado >= std::time::Duration::from_secs(minutos * 60)).then_some(calado)
     }
 
     /// O chat está revendo a memória agora (a linha de estado diz, discreta).
@@ -1210,6 +1218,7 @@ impl Motor {
         let mut chat = Chat::novo(id.clone(), "Nova conversa", cwd);
         chat.criado_por = criado_por.to_string();
         chat.agente = Agente::para_novo(self.config.agente_padrao);
+        (chat.modelo, chat.esforco) = padrao_das_novas(&self.config, chat.agente);
         chat.economia = self.config.economia_nos_novos;
         self.chats.push(chat);
         self.salvar();
@@ -1554,6 +1563,15 @@ impl Motor {
             self.execucao.insert(chat.to_string(), Execucao::Rodando { desde });
         }
         cx.notify();
+    }
+
+    /// Há quantos segundos o turno deste chat começou, também com ele à espera da sua resposta.
+    fn ha_quanto_roda(&self, chat: &str) -> Option<u64> {
+        let desde = match self.execucao.get(chat)? {
+            Execucao::Rodando { desde } => *desde,
+            _ => *self.turno_desde.get(chat)?,
+        };
+        Some(agora().saturating_sub(desde))
     }
 
     /// O turno passa a esperar uma resposta sua. O começo dele fica guardado: depois dela, o relógio
@@ -2563,7 +2581,7 @@ impl Motor {
         };
         self.registrar("falhou", &chat.id, &chat.id, &format!("{}: o processo do Claude caiu", chat.titulo));
         if !self.janela_ativa {
-            self.notificar(&chat, "Parou com erro: o processo do Claude caiu", true);
+            self.notificar(&chat, "Parou com erro: o processo do Claude caiu", Assunto::Erro);
         }
     }
 
@@ -2946,11 +2964,6 @@ impl Motor {
     }
 
     /// A pasta vazia, só do Vitral, onde rodam as perguntas ao Claude Code e ao Codex.
-    /// A pasta de cache do Vitral (as imagens das interfaces, os pedidos ao Claude Code).
-    pub fn pasta_do_cache(&self) -> PathBuf {
-        self.dados.cache.clone()
-    }
-
     pub fn pasta_das_perguntas(&self) -> PathBuf {
         self.dados.cache.join("perguntas")
     }
@@ -3044,6 +3057,7 @@ impl Motor {
             // do instalador nativo.
             eventos_de_hook: versao.is_some_and(|v| v >= claude::VERSAO_EVENTOS_DE_HOOK),
             raciocinio_resumido: versao.is_some_and(|v| v >= claude::VERSAO_RACIOCINIO_RESUMIDO),
+            agentes_por_vez: self.config.agentes_do_ultracode,
         }
     }
 
@@ -3160,8 +3174,10 @@ impl Motor {
             return Err(format!("o {} não está instalado neste computador", outro.nome()));
         }
         let id = self.novo_chat(Some(&pasta), &format!("raia:{de}"), cx)?;
+        let padrao = padrao_das_novas(&self.config, outro);
         if let Some(c) = self.chat_mut(&id) {
-            (c.agente, c.modelo) = (outro, None);
+            c.agente = outro;
+            (c.modelo, c.esforco) = padrao;
             c.permissao = Some("plan".into());
             // O mesmo pedido dá o mesmo título: o nome de quem responde na frente separa os dois.
             c.titulo = format!("{} · {}", nome_curto_do_agente(outro), titulo_de(pedido));
@@ -3872,13 +3888,13 @@ impl Motor {
             Evento::Texto(texto) => {
                 self.parcial.remove(chat_id);
                 self.chats_sujos.insert(chat_id.to_string());
+                let em = agora();
                 if let Some(c) = self.chat_mut(chat_id)
                     && !texto.trim().is_empty()
                 {
-                    c.itens.push(Item::Assistente {
-                        texto: texto.trim().to_string(),
-                        em: agora(),
-                    });
+                    c.itens.push(Item::Assistente { texto: texto.trim().to_string(), em });
+                    // As imagens que ela aponta ficam com a conversa, mesmo que o arquivo mude.
+                    self.guardar_as_da_resposta(chat_id, em, &texto, cx);
                 }
             }
             Evento::Pensando => {
@@ -4217,7 +4233,7 @@ impl Motor {
                 if !self.janela_ativa
                     && let Some(chat) = self.chat(chat_id)
                 {
-                    self.notificar(chat, &pedido, true);
+                    self.notificar(chat, &pedido, Assunto::Pedido);
                 }
                 cx.notify();
             }
@@ -4234,6 +4250,7 @@ impl Motor {
                 custo_usd,
                 janela,
             } => {
+                let durou = self.ha_quanto_roda(chat_id);
                 // O turno acabou: nada mais compacta (uma compactação que falhou não manda marco).
                 self.compactando.remove(chat_id);
                 let interrompido = self.interrompidos.iter().any(|c| c == chat_id);
@@ -4417,9 +4434,10 @@ impl Motor {
                     })
                 };
                 let texto = if adiado && !erro { dito_por_ultimo().unwrap_or(texto) } else { texto };
-                self.fim_de_turno(chat_id, erro, texto, cx);
+                self.fim_de_turno(chat_id, erro, texto, durou, cx);
             }
             Evento::Saiu { stderr, codigo } => {
+                let durou = self.ha_quanto_roda(chat_id);
                 self.motivos_de_hook.esquecer(chat_id);
                 self.compactando.remove(chat_id);
                 self.planos_sem_chamada.retain(|_, (chat, _)| chat != chat_id);
@@ -4453,11 +4471,11 @@ impl Motor {
                             self.avisar(chat_id, &aviso, true);
                             self.execucao
                                 .insert(chat_id.to_string(), Execucao::Erro(aviso.clone()));
-                            self.fim_de_turno(chat_id, true, format!("{texto}\n\n{aviso}"), cx);
+                            self.fim_de_turno(chat_id, true, format!("{texto}\n\n{aviso}"), durou, cx);
                         }
                         None => {
                             self.execucao.insert(chat_id.to_string(), Execucao::Parado);
-                            self.fim_de_turno(chat_id, false, texto, cx);
+                            self.fim_de_turno(chat_id, false, texto, durou, cx);
                         }
                     }
                     return;
@@ -4638,7 +4656,8 @@ impl Motor {
         cx.notify();
     }
 
-    fn fim_de_turno(&mut self, chat_id: &str, erro: bool, texto: String, cx: &mut Context<Self>) {
+    /// `durou`: os segundos do turno, para o "Terminou" que só avisa das respostas demoradas.
+    fn fim_de_turno(&mut self, chat_id: &str, erro: bool, texto: String, durou: Option<u64>, cx: &mut Context<Self>) {
         self.parcial.remove(chat_id);
         // O fim da revisão pelo outro agente: o resultado entra na conversa e o chat volta a quem
         // era. Não é um "Terminou" novo (o do turno revisto já saiu).
@@ -4698,20 +4717,20 @@ impl Motor {
             // O outro agente revê o turno por baixo, só lendo; o "Terminou" do turno de trabalho
             // sai agora, e a revisão da memória fica para depois dele.
             if !self.janela_ativa {
-                self.notificar(&chat, &texto_do_fim(&texto), false);
+                self.notificar(&chat, &texto_do_fim(&texto), Assunto::Fim(durou));
             }
         } else if !erro && !do_time && self.pedir_revisao_da_memoria(chat_id, cx) {
             // O turno da memória abriu por baixo; o "Terminou" do turno de trabalho sai agora, sem
             // esperar a revisão (item 6.1).
             if !self.janela_ativa {
-                self.notificar(&chat, &texto_do_fim(&texto), false);
+                self.notificar(&chat, &texto_do_fim(&texto), Assunto::Fim(durou));
             }
         } else if !self.janela_ativa && !erro {
-            self.notificar(&chat, &texto_do_fim(&texto), false);
+            self.notificar(&chat, &texto_do_fim(&texto), Assunto::Fim(durou));
         } else if !self.janela_ativa && erro {
             // O turno com erro avisa em segundo plano como o Terminou, e com urgência: travou
             // trabalho (rodada de uso, item 3.2; o LEIA-ME já prometia).
-            self.notificar(&chat, &texto_do_erro(&texto), true);
+            self.notificar(&chat, &texto_do_erro(&texto), Assunto::Erro);
         }
         self.salvar();
     }
@@ -4782,8 +4801,7 @@ impl Motor {
         };
         // Uma interface (A2UI) na conversa (`motor/interfaces.rs`).
         if chamada.ferramenta == "mostrar_interface" {
-            let resposta = self.mostrar_interface(&chat, &chamada.argumentos, cx);
-            let _ = chamada.resposta.try_send(resposta);
+            self.mostrar_interface(&chat, chamada.argumentos, chamada.resposta, cx);
             return;
         }
         // O navegador embutido: por site, com a sua licença (`motor/licenca.rs`).
@@ -4845,7 +4863,7 @@ impl Motor {
                 // Como os outros avisos, só com a janela sem foco: com ela à frente, o pedido já
                 // aparece no app (e se responde lá, nunca na notificação).
                 if !self.janela_ativa {
-                    self.notificar(&chat, &texto_do_pedido(a["tool_name"].as_str().unwrap_or("?"), &a["input"]), true);
+                    self.notificar(&chat, &texto_do_pedido(a["tool_name"].as_str().unwrap_or("?"), &a["input"]), Assunto::Pedido);
                 }
                 return;
             }
@@ -4955,8 +4973,18 @@ impl Motor {
 
     /// Notificação do sistema, numa thread que espera o clique: a primeira linha do
     /// `notify-send` é o id (para a próxima do mesmo chat substituir esta), a seguinte é a ação.
-    /// `urgente`: o pedido de permissão e a queda com erro, que travam trabalho (item 3.1).
-    fn notificar(&self, chat: &Chat, texto: &str, urgente: bool) {
+    /// O que sai, com que urgência e com que som é das Configurações › Notificações, pelo `assunto`
+    /// (`opcoes::avisa`): o pedido de permissão e a queda com erro, que travam trabalho, saem com
+    /// urgência alta (item 3.1).
+    fn notificar(&self, chat: &Chat, texto: &str, assunto: Assunto) {
+        let hora = {
+            use chrono::Timelike as _;
+            crate::modelo::no_fuso_local(agora() as i64).hour()
+        };
+        if !crate::opcoes::avisa(&self.config, assunto, hora) {
+            return;
+        }
+        let (urgente, som) = (assunto.urgente(), crate::opcoes::som_do_aviso(&self.config, assunto, hora));
         let titulo = chat.titulo.clone();
         let corpo = texto.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
         // No Windows, o aviso do sistema (toast) com o AppUserModelID do Vitral: o do mesmo chat
@@ -4964,7 +4992,7 @@ impl Motor {
         #[cfg(windows)]
         {
             // O toast do GPUI não tem o cenário de lembrete: lá o urgente sai como os outros.
-            let _ = urgente;
+            let _ = (urgente, som);
             let aviso = gpui_kit::SystemNotification {
                 tag: chat.id.clone().into(),
                 title: titulo.into(),
@@ -4987,7 +5015,7 @@ impl Motor {
                     let _ = velho.wait();
                 }
                 let filho = crate::processos::novo_comando("notify-send")
-                    .args(argumentos_do_aviso(&titulo, &corpo, aviso.id, urgente))
+                    .args(argumentos_do_aviso(&titulo, &corpo, aviso.id, urgente, som))
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::null())
@@ -5210,10 +5238,6 @@ fn chats_que_editaram(chats: &[Chat], este: &str, caminho: &Path, desde: u64) ->
         .collect()
 }
 
-/// A partir de quanto tempo sem evento o turno andando ganha o aviso "sem sinal" na linha de
-/// estado (o MCP_TOOL_TIMEOUT é de 24 h, por causa dos pedidos de permissão: nada mais corta).
-const SILENCIO_SUSPEITO: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 /// Quanto o processo que acabou o turno fica com a entrada aberta à espera da sugestão da próxima
 /// mensagem. Ela costuma vir em 2 a 5 s (é uma chamada curta, com o cache da conversa).
 const ESPERA_DA_SUGESTAO: std::time::Duration = std::time::Duration::from_secs(20);
@@ -5225,6 +5249,17 @@ pub fn falha_de_login(erro: &str) -> bool {
     ["failed to authenticate", "oauth token revoked", "oauth session expired", "please run /login", "invalid api key"]
         .iter()
         .any(|trecho| erro.contains(trecho))
+}
+
+/// O modelo e o esforço com que uma conversa nova deste agente nasce (Configurações › Agentes ›
+/// Novas conversas). O modelo do Claude fica vazio: o dele é o `modelo_chats`, que vale na hora em
+/// toda conversa que não escolheu outro.
+pub(crate) fn padrao_das_novas(config: &Config, agente: Agente) -> (Option<String>, Option<String>) {
+    let escolhido = |texto: &str| (!texto.is_empty()).then(|| texto.to_string());
+    let modelo = (agente != Agente::Claude).then(|| config.modelos_padrao.get(&agente.nome().to_lowercase())).flatten();
+    // Um esforço que não existe (escrito à mão, ou de outra versão) faria o agente recusar a resposta.
+    let esforco = escolhido(&config.esforco_padrao).filter(|e| crate::ui::esforco_existe(e));
+    (modelo.and_then(|m| escolhido(m)), esforco)
 }
 
 /// "Claude", "Codex" ou "Gemini", para títulos e rótulos curtos.
@@ -6717,7 +6752,7 @@ fn segurar_a_suspensao(segurar: bool) {
 /// Os argumentos do `notify-send`: o clique (a ação padrão) abre a conversa, e a notificação
 /// anterior do mesmo chat é substituída em vez de empilhar.
 #[cfg_attr(windows, allow(dead_code))]
-fn argumentos_do_aviso(titulo: &str, corpo: &str, substitui: Option<u32>, urgente: bool) -> Vec<String> {
+fn argumentos_do_aviso(titulo: &str, corpo: &str, substitui: Option<u32>, urgente: bool, som: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = ["-a", "Vitral", "-i", "vitral", "-h", "string:desktop-entry:vitral"]
         .into_iter()
         .chain(["-A", "default=Abrir", "-p"])
@@ -6727,6 +6762,9 @@ fn argumentos_do_aviso(titulo: &str, corpo: &str, substitui: Option<u32>, urgent
     // até o clique, e o "Terminou" continua sumindo sozinho (rodada de uso, item 3.1).
     if urgente {
         args.extend(["-u".to_string(), "critical".to_string()]);
+    }
+    if let Some(som) = som {
+        args.extend(["-h".to_string(), format!("string:sound-name:{som}")]);
     }
     if let Some(id) = substitui {
         args.extend(["--replace-id".to_string(), id.to_string()]);
@@ -7648,18 +7686,35 @@ mod testes {
 
     #[test]
     fn notificacao_abre_a_conversa_e_substitui_a_anterior() {
-        let args = argumentos_do_aviso("loja · Preços", "Terminou", None, false);
+        let args = argumentos_do_aviso("loja · Preços", "Terminou", None, false, None);
         assert_eq!(
             args.join(" "),
             "-a Vitral -i vitral -h string:desktop-entry:vitral -A default=Abrir -p loja · Preços Terminou"
         );
-        let args = argumentos_do_aviso("t", "c", Some(42), false);
+        let args = argumentos_do_aviso("t", "c", Some(42), false, Some("complete"));
         assert!(args.windows(2).any(|w| w == ["--replace-id", "42"]));
         assert!(!args.iter().any(|a| a == "critical"));
+        assert!(args.windows(2).any(|w| w == ["-h", "string:sound-name:complete"]));
         // O pedido de permissão fica na tela até o clique.
-        let args = argumentos_do_aviso("t", "c", None, true);
+        let args = argumentos_do_aviso("t", "c", None, true, None);
         assert!(args.windows(2).any(|w| w == ["-u", "critical"]));
         assert_eq!(&args[args.len() - 2..], ["t", "c"]);
+    }
+
+    #[test]
+    fn a_conversa_nova_nasce_com_o_modelo_do_agente_e_o_esforco_escolhidos() {
+        let de_fabrica = Config::default();
+        for agente in [Agente::Claude, Agente::Codex, Agente::Gemini] {
+            assert_eq!(padrao_das_novas(&de_fabrica, agente), (None, None));
+        }
+        let mut c = Config { esforco_padrao: "high".into(), modelo_chats: "opus".into(), ..Config::default() };
+        c.modelos_padrao.insert("codex".into(), "gpt-5.5-codex".into());
+        assert_eq!(padrao_das_novas(&c, Agente::Codex), (Some("gpt-5.5-codex".into()), Some("high".into())));
+        // O do Claude continua vindo do `modelo_chats`, sem se prender na conversa.
+        assert_eq!(padrao_das_novas(&c, Agente::Claude), (None, Some("high".into())));
+        assert_eq!(padrao_das_novas(&c, Agente::Gemini), (None, Some("high".into())));
+        c.esforco_padrao = "infinito".into();
+        assert_eq!(padrao_das_novas(&c, Agente::Claude), (None, None), "um esforço que não existe não vai ao agente");
     }
 
     #[test]

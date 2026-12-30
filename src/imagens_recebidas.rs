@@ -108,7 +108,7 @@ fn marca_do_teto(nome: &str, bytes: usize) -> String {
 }
 
 /// O formato pela assinatura do arquivo: os quatro que a conversa mostra (`claude::tipo_imagem`).
-fn extensao_do_conteudo(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn extensao_do_conteudo(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -120,6 +120,46 @@ fn extensao_do_conteudo(bytes: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// O formato de um arquivo do disco, pelo começo dele.
+pub(crate) fn extensao_do_arquivo(caminho: &Path) -> Option<&'static str> {
+    use io::Read as _;
+    let mut comeco = Vec::new();
+    fs::File::open(caminho).ok()?.take(16).read_to_end(&mut comeco).ok()?;
+    extensao_do_conteudo(&comeco)
+}
+
+/// Abre uma imagem já de pé: a foto de um celular costuma vir deitada no arquivo, com a posição
+/// certa anotada ao lado (EXIF). `teto`: quanto ela pode ocupar na memória, aberta.
+pub(crate) fn abrir(bytes: &[u8], teto: u64) -> image::ImageResult<image::DynamicImage> {
+    use image::ImageDecoder as _;
+    let mut limites = image::Limits::default();
+    limites.max_alloc = Some(teto);
+    let mut leitor = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
+    leitor.limits(limites.clone());
+    let mut decodificador = leitor.into_decoder()?;
+    limites.reserve(decodificador.total_bytes())?;
+    let posicao = decodificador.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut imagem = image::DynamicImage::from_decoder(decodificador)?;
+    imagem.apply_orientation(posicao);
+    Ok(imagem)
+}
+
+/// A imagem num arquivo leve: em JPEG, ou em PNG se tem partes transparentes (ou um lado que não
+/// cabe num JPEG).
+pub(crate) fn codificar(imagem: &image::DynamicImage) -> Option<ImagemRecebida> {
+    let mut bytes = io::Cursor::new(Vec::new());
+    let transparente = imagem.color().has_alpha() && imagem.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let extensao = if transparente || imagem.width().max(imagem.height()) > u32::from(u16::MAX) {
+        imagem.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+        "png"
+    } else {
+        let codificador = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 86);
+        imagem.to_rgb8().write_with_encoder(codificador).ok()?;
+        "jpg"
+    };
+    Some(ImagemRecebida { extensao, bytes: bytes.into_inner() })
 }
 
 fn extensao_do_tipo(tipo: &str) -> Option<&'static str> {
@@ -192,6 +232,12 @@ fn nome_do_arquivo(imagem: &ImagemRecebida) -> String {
     format!("imagem-{hex}.{}", imagem.extensao)
 }
 
+/// O arquivo é uma das cópias daqui, com o nome do conteúdo dela (`nome_do_arquivo`).
+pub fn e_copia(caminho: &Path) -> bool {
+    let nome = caminho.file_stem().and_then(|nome| nome.to_str()).and_then(|nome| nome.strip_prefix("imagem-"));
+    nome.is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Grava a imagem em `pasta` (a do chat) e devolve o caminho. O nome é o hash do conteúdo: a
 /// mesma imagem de novo não grava outro arquivo, só renova a data do que já está lá.
 pub fn guardar(pasta: &Path, imagem: &ImagemRecebida) -> io::Result<PathBuf> {
@@ -211,6 +257,18 @@ pub fn guardar(pasta: &Path, imagem: &ImagemRecebida) -> io::Result<PathBuf> {
         let _ = fs::remove_file(&parcial);
     }
     gravado.map(|()| caminho)
+}
+
+/// Leva uma imagem da pasta de um chat (`de`) para a de outro (`para`) e diz onde ela ficou. É o
+/// mesmo arquivo com dois nomes, que não ocupa espaço de novo; no disco que não faz isso, uma cópia.
+/// A que mora em outro lugar, ou já saiu do disco, segue com o caminho que tinha.
+pub fn levar(caminho: &Path, de: &Path, para: &Path) -> PathBuf {
+    let Some(nome) = caminho.strip_prefix(de).ok().filter(|_| caminho.is_file()) else {
+        return caminho.to_path_buf();
+    };
+    let novo = para.join(nome);
+    let levou = novo.is_file() || criar_pasta(para).is_ok() && (fs::hard_link(caminho, &novo).is_ok() || fs::copy(caminho, &novo).is_ok());
+    if levou { novo } else { caminho.to_path_buf() }
 }
 
 /// A pasta das imagens de um chat, só do dono: um print de tela pode mostrar o que estava aberto

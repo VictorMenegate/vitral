@@ -8730,6 +8730,7 @@ dependencies = [
  "tar",
  "tiny_http",
  "ureq 3.5.0",
+ "url",
  "uuid",
  "vitral-ponte",
  "windows-sys 0.61.2",

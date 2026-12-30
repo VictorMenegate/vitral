@@ -124,7 +124,7 @@ fn primeira_da_trilha(itens: &[Item], indice: usize, foco: bool) -> usize {
         .filter(|i| match &itens[*i] {
             Item::Ferramenta { nome, .. } => ferramenta_visivel(nome, foco),
             Item::Assistente { .. } => !super::mensagens::resposta_repete_o_erro(itens, *i),
-            _ => true,
+            item => !super::mensagens::pensamento_escondido(item),
         })
         .collect();
     let Some(mut p) = visiveis.iter().position(|i| *i == indice) else {

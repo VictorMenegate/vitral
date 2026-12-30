@@ -290,10 +290,13 @@ fn linhas_do_numstat(numstat: &str) -> Vec<(String, u32, u32)> {
     saida
 }
 
-/// O diff unificado de um arquivo desde o último commit (vazio se não há o que mostrar). Com
-/// `sem_espaco`, o `-w` do git: a linha que só mudou de recuo ou de espaço no fim fica de fora.
-pub fn diff_do_arquivo(raiz: &Path, caminho: &str, sem_espaco: bool) -> String {
-    let mut args = vec!["diff", "HEAD", "-U3", "--no-color"];
+/// O diff unificado de um arquivo desde o último commit (vazio se não há o que mostrar), com
+/// `contexto` linhas em volta de cada mudança (0: o arquivo inteiro). Com `sem_espaco`, o `-w` do
+/// git: a linha que só mudou de recuo ou de espaço no fim fica de fora.
+pub fn diff_do_arquivo(raiz: &Path, caminho: &str, contexto: u32, sem_espaco: bool) -> String {
+    // Um arquivo tem menos de um milhão de linhas: com esse tanto em volta, ele vem inteiro.
+    let contexto = format!("-U{}", if contexto == 0 { 1_000_000 } else { contexto });
+    let mut args = vec!["diff", "HEAD", contexto.as_str(), "--no-color"];
     if sem_espaco {
         args.push("-w");
     }
@@ -468,7 +471,7 @@ mod testes {
         let a = retrato.mudancas.iter().find(|m| m.caminho == "a.txt").unwrap();
         assert_eq!((a.estado, a.entram, a.saem), (EstadoNoGit::Mudado, 2, 1));
         assert!(retrato.mudancas.iter().any(|m| m.caminho == "b.txt" && m.estado == EstadoNoGit::Novo));
-        assert!(diff_do_arquivo(&retrato.raiz, "a.txt", false).contains("+tres"));
+        assert!(diff_do_arquivo(&retrato.raiz, "a.txt", 3, false).contains("+tres"));
         desfazer_arquivo(&retrato.raiz, "a.txt").unwrap();
         assert_eq!(std::fs::read_to_string(pasta.join("a.txt")).unwrap(), "um\ndois\n");
         let _ = std::fs::remove_dir_all(&pasta);
@@ -625,12 +628,15 @@ mod testes {
         std::fs::write(pasta.join("a.txt"), format!("    um\n{longe}tres\n")).unwrap();
         std::fs::write(pasta.join("b.txt"), "se x {\n\tfaz  \n}\n").unwrap();
         let raiz = retrato_da_pasta(&pasta).unwrap().raiz;
-        let inteiro = diff_do_arquivo(&raiz, "a.txt", false);
+        // As linhas em volta de cada mudança: as pedidas, ou o arquivo inteiro.
+        let em_volta = |contexto| diff_do_arquivo(&raiz, "a.txt", contexto, false).lines().filter(|l| l.starts_with(' ')).count();
+        assert_eq!((em_volta(1), em_volta(3), em_volta(0)), (2, 6, 20));
+        let inteiro = diff_do_arquivo(&raiz, "a.txt", 3, false);
         assert!(inteiro.contains("+    um") && inteiro.contains("+tres"), "{inteiro}");
-        let enxuto = diff_do_arquivo(&raiz, "a.txt", true);
+        let enxuto = diff_do_arquivo(&raiz, "a.txt", 3, true);
         assert!(!enxuto.contains("+    um") && enxuto.contains("+tres"), "{enxuto}");
-        assert!(!diff_do_arquivo(&raiz, "b.txt", false).is_empty());
-        assert_eq!(diff_do_arquivo(&raiz, "b.txt", true), "");
+        assert!(!diff_do_arquivo(&raiz, "b.txt", 3, false).is_empty());
+        assert_eq!(diff_do_arquivo(&raiz, "b.txt", 3, true), "");
         let _ = std::fs::remove_dir_all(&pasta);
     }
 }

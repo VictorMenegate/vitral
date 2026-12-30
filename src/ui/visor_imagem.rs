@@ -24,7 +24,7 @@ use super::{
     imagens,
 };
 use crate::{
-    modelo::Item,
+    modelo::{Chat, Item},
     tema::{Cores, Lucide, Tipo as _, esp, r, raio, tam},
 };
 
@@ -336,7 +336,7 @@ impl Render for VisorImagem {
                 .cursor(if self.arrasto.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
                 // Só para saber onde a área está na tela (o zoom em volta do ponteiro).
                 .child(canvas(move |limites, _, _| onde.set(limites), |_, _, _, _| {}).absolute().size_full())
-                .child(img(caminho).absolute().left(px(esquerda)).top(px(topo)).w(px(largura)).h(px(altura)))
+                .child(super::figuras::do_disco(&caminho).absolute().left(px(esquerda)).top(px(topo)).w(px(largura)).h(px(altura)))
                 .on_scroll(cx.listener(|this, evento: &ScrollEvent, window, cx| {
                     let passo = evento.delta.pixel_delta(window.line_height()).y.as_f32();
                     if passo != 0. {
@@ -444,7 +444,7 @@ impl Janela {
         let lista = self
             .motor
             .as_ref()
-            .and_then(|m| m.read(cx).chat(chat).map(|c| imagens_dos_itens(&c.itens, &c.cwd)))
+            .and_then(|m| m.read(cx).chat(chat).map(imagens_da_conversa))
             .unwrap_or_default();
         let (lista, atual) = match lista.iter().position(|(c, _)| c == caminho) {
             Some(i) => (lista, i),
@@ -499,7 +499,7 @@ impl Janela {
             cx.background_executor().timer(std::time::Duration::from_secs(segundos)).await;
             let _ = this.update_in(cx, |janela, window, cx| {
                 let Some(chat) = janela.selecionado.clone() else { return };
-                let ultima = janela.motor.as_ref().and_then(|m| m.read(cx).chat(&chat).and_then(|c| imagens_dos_itens(&c.itens, &c.cwd).pop()));
+                let ultima = janela.motor.as_ref().and_then(|m| m.read(cx).chat(&chat).and_then(|c| imagens_da_conversa(c).pop()));
                 if let Some((caminho, _)) = ultima {
                     janela.abrir_visor(&chat, &caminho, window, cx);
                 }
@@ -513,14 +513,15 @@ impl Janela {
 /// anexos das suas mensagens, as que a resposta aponta em `![](…)` e as das chamadas (as lidas ou
 /// gravadas e as que o resultado devolveu), as mesmas que ganham miniatura na conversa. O que saiu
 /// do disco fica de fora: na conversa ele é um chip, e a seta não deve parar num aviso.
-fn imagens_dos_itens(itens: &[Item], base: &Path) -> Vec<(PathBuf, String)> {
+fn imagens_da_conversa(chat: &Chat) -> Vec<(PathBuf, String)> {
+    let base = chat.cwd.as_path();
     let mut lista: Vec<(PathBuf, String)> = Vec::new();
     let mut juntar = |caminho: PathBuf, legenda: String| {
         if !lista.iter().any(|(c, _)| *c == caminho) && imagens::anexo(&caminho).existe {
             lista.push((caminho, legenda));
         }
     };
-    for item in itens {
+    for item in &chat.itens {
         match item {
             Item::Usuario { anexos, .. } => {
                 for caminho in anexos {
@@ -529,18 +530,23 @@ fn imagens_dos_itens(itens: &[Item], base: &Path) -> Vec<(PathBuf, String)> {
                     }
                 }
             }
-            Item::Assistente { texto, .. } => {
-                for (caminho, alt) in texto.lines().filter_map(|l| imagens::linha_de_imagens(l, Some(base))).flatten().collect::<Vec<_>>() {
-                    let legenda = imagens::legenda(&alt, &caminho).unwrap_or_default();
-                    juntar(caminho, legenda);
+            Item::Assistente { texto, em } if texto.contains("![") => {
+                let album = imagens::Album::da_resposta(chat, *em);
+                for (achada, alt) in texto.lines().filter_map(|l| imagens::linha_de_imagens(l, &album)).flatten() {
+                    let Some(caminho) = achada.pronta() else { continue };
+                    juntar(caminho.clone(), imagens::legenda(&alt, caminho).unwrap_or_default());
                 }
-                for caminho in imagens::imagens_do_texto(texto, Some(base)) {
+                for caminho in imagens::imagens_do_texto(texto, album) {
                     juntar(caminho, String::new());
                 }
             }
             // As que uma chamada leu ou gravou (a captura de tela que o chat foi olhar) e as que
             // o resultado dela trouxe (o print do navegador por MCP).
             Item::Ferramenta { nome, resumo, .. } => {
+                // As fotos da interface que a chamada mostrou, com a descrição delas.
+                for (caminho, descricao) in imagens::da_interface(chat, item) {
+                    juntar(caminho, descricao);
+                }
                 // Num navegador, o passo que deixou a página assim.
                 let legenda = if crate::navegacao::passo(nome).is_some() { super::mensagens::frase_da_chamada(nome, resumo, false) } else { String::new() };
                 for caminho in imagens::da_chamada(item, base) {
@@ -585,12 +591,18 @@ mod testes_do_zoom {
 
 #[cfg(test)]
 mod testes {
-    use super::{imagens_dos_itens, vizinhas};
-    use crate::modelo::Item;
+    use super::{imagens_da_conversa, vizinhas};
+    use crate::modelo::{Chat, Item};
     use std::path::{Path, PathBuf};
 
+    fn conversa(itens: &[Item], base: &Path) -> Chat {
+        let mut chat = Chat::novo("c".into(), "x", base.to_path_buf());
+        chat.itens = itens.to_vec();
+        chat
+    }
+
     fn caminhos(itens: &[Item], base: &Path) -> Vec<PathBuf> {
-        imagens_dos_itens(itens, base).into_iter().map(|(caminho, _)| caminho).collect()
+        imagens_da_conversa(&conversa(itens, base)).into_iter().map(|(caminho, _)| caminho).collect()
     }
 
     #[test]
@@ -607,7 +619,7 @@ mod testes {
         let pasta = std::env::temp_dir().join(format!("vitral-visor-{}", crate::modelo::novo_id()));
         std::fs::create_dir_all(&pasta).unwrap();
         for nome in ["clique.jpg", "tela.png", "solta.png"] {
-            std::fs::write(pasta.join(nome), b"x").unwrap();
+            std::fs::write(pasta.join(nome), b"\x89PNG\r\n\x1a\n").unwrap();
         }
         let itens = vec![
             Item::Ferramenta {
@@ -626,7 +638,7 @@ mod testes {
             },
             Item::Assistente { texto: "Pronto:\n\n![A tela nova](tela.png)\n\ne ![x](solta.png) no meio".into(), em: 0 },
         ];
-        let legendas: Vec<String> = imagens_dos_itens(&itens, &pasta).into_iter().map(|(_, l)| l).collect();
+        let legendas: Vec<String> = imagens_da_conversa(&conversa(&itens, &pasta)).into_iter().map(|(_, l)| l).collect();
         assert_eq!(legendas, ["Clicou em Comprar", "A tela nova", ""]);
         let _ = std::fs::remove_dir_all(&pasta);
     }
