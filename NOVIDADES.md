@@ -3,6 +3,25 @@
 Cada versão tem a sua seção (`## 0.2.0`); o texto dela vira as notas do Release no GitHub e o que
 o app mostra em **Novidades**. Os pré-lançamentos (`0.2.0-rc.1`) usam a seção da versão.
 
+## 0.18.0
+
+O Vitral orquestra: uma conversa segue sozinha até acabar, ou divide o trabalho com outras.
+
+- **Até terminar.** Ligue no “…” da caixa, ou peça para não parar. A conversa mantém uma lista do que
+  falta e continua sozinha até fechar tudo, mesmo com a aba fechada ou depois de o plano voltar.
+- **Pronto com prova.** Cada item fecha com uma prova: o Vitral confere se o comando passou ou se o
+  arquivo existe, e outro agente confere tudo antes do fim. O que faltou volta para quem fez.
+- **Frentes.** Peça para dividir, e a conversa abre outras com um combinado para cada. Trabalham duas
+  por vez, nunca duas na mesma pasta, e o resultado volta numa mensagem só.
+- **À vista.** O andamento aparece na linha de estado da caixa e nos Detalhes. Quando para, a conversa
+  diz por quê.
+- **Fechar a janela.** Com uma conversa por terminar, o Vitral pergunta antes e diz como ela segue com
+  a janela fechada.
+- **Memória entre conversas.** Os agentes procuram no que já foi conversado quando precisam. O Codex, o
+  Gemini e os outros também sabem onde está a memória do projeto.
+- **Memória em dia.** Os Detalhes avisam quando a memória do projeto está cheia ou com notas soltas, e
+  **Arrumar** propõe o que juntar e tirar, com uma cópia guardada antes.
+
 ## 0.17.0
 
 As Configurações foram refeitas, com busca e muito mais opções, e a IA agora manda foto na conversa.

@@ -6,8 +6,9 @@
 É um app de desktop feito em volta dos agentes de IA que programam, e não em volta de um editor de
 texto: os agentes escrevem o código, e você dirige, revisa e aprova. Rode vários agentes ao mesmo
 tempo, lado a lado, cada um trabalhando direto numa pasta do seu computador. Veja cada comando e
-cada edição que eles fazem. Monte um time de bots que passam trabalho um para o outro, rode fluxos
-de várias etapas, deixe os agentes usarem um navegador embutido e fale em vez de digitar.
+cada edição que eles fazem. Deixe uma conversa seguir sozinha até acabar, ou dividir o trabalho com
+outras. Monte um time de bots que passam trabalho um para o outro, rode fluxos de várias etapas,
+deixe os agentes usarem um navegador embutido e fale em vez de digitar.
 
 Gratuito e de código aberto (MIT). Linux e Windows, com um
 [app para Android](#as-suas-conversas-no-celular) para continuar as conversas de qualquer lugar.
@@ -59,6 +60,22 @@ isso que o Vitral é.
   tenha liberado o site.
 - **O limite do plano não para o trabalho.** No limite de uma conta, a conversa segue em
   outra conta, ou repete o pedido sozinha quando o limite renova.
+
+### Trabalho que vai até o fim
+
+Nada disto começa sozinho: você liga no "…" da caixa, ou pede na mensagem.
+
+- **Até terminar.** A conversa mantém uma lista do que falta e segue sozinha até fechar tudo, mesmo
+  com a aba fechada, depois de o plano renovar ou de o Vitral reabrir. Quando para, diz por quê.
+- **Pronto com prova.** Cada item fecha com uma prova: o Vitral confere se o comando rodou e passou,
+  ou se o arquivo existe, e outro agente confere a lista toda antes do fim. O que faltou volta para
+  quem fez.
+- **Frentes.** Peça para dividir, e a conversa abre outras, cada uma com o pedido dela e o que conta
+  como pronto. Trabalham duas por vez (você escolhe de 1 a 4), nunca duas escrevendo na mesma pasta,
+  e o resultado volta numa mensagem só.
+- **Memória entre conversas.** Os agentes procuram no que já foi conversado quando precisam, e o
+  Codex, o Gemini e os outros também sabem onde está a memória do projeto. Quando ela enche ou fica
+  com notas soltas, **Arrumar** propõe o que juntar e tirar, com uma cópia guardada antes.
 
 ### Bots, canais e fluxos
 
@@ -260,9 +277,9 @@ app do celular ligado, as conversas também vão para o seu celular, cifradas de
 - **Não é um modelo.** Ele não tem IA própria: usa os planos dos seus agentes, e vários ao mesmo
   tempo gastam mais deles.
 - **Não é um servidor.** Não há serviço em segundo plano: fechar a janela deixa parado o que
-  trabalhava, com **Retomar** na próxima abertura, e os fluxos com hora rodam com o Vitral aberto.
-  Com o celular ligado, ou com **Seguir com a janela fechada** nas Configurações, ele segue sem a
-  janela até você escolher **Encerrar**.
+  trabalhava, com **Retomar** na próxima abertura (em **Até terminar**, a conversa continua sozinha), e
+  os fluxos com hora rodam com o Vitral aberto. Com o celular ligado, ou com **Seguir com a janela
+  fechada** nas Configurações, ele segue sem a janela até você escolher **Encerrar**.
 - **Um por usuário.** Abrir de novo passa o pedido para a janela que já está aberta.
 
 ## Para desenvolver

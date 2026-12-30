@@ -5,9 +5,9 @@
 **Vitral is an ADE, an Agentic Development Environment.** It is a desktop app built around AI
 coding agents instead of around a text editor: the agents write the code, and you direct, review
 and approve. Run many agents at the same time, side by side, each one working directly in a folder
-on your computer. See every command and every edit they make. Put together a team of bots that hand
-work to each other, run multi-step workflows, let agents use a built-in browser, and talk instead of
-typing.
+on your computer. See every command and every edit they make. Let a chat go on by itself until the
+work is done, or split it with others. Put together a team of bots that hand work to each other, run
+multi-step workflows, let agents use a built-in browser, and talk instead of typing.
 
 Free and open source (MIT). Linux and Windows, with an [Android app](#your-chats-on-your-phone) to
 continue your chats from anywhere. Interface in English, Portuguese and Spanish.
@@ -57,6 +57,24 @@ stop the work, and agents that can work together. That is what Vitral is.
   already allowed the site.
 - **Plan limits do not stop the work.** At an account's limit, the chat continues on another
   account, or repeats the request by itself when the limit resets.
+
+### Work that runs to the end
+
+None of this starts by itself: you turn it on in the "…" of the message box, or ask for it in the
+message.
+
+- **Until done.** The chat keeps a list of what is left and goes on by itself until everything is
+  closed, even with its tab closed, after the plan resets or after Vitral reopens. When it stops, it
+  says why.
+- **Done means proven.** Each item closes with a proof: Vitral checks that the command ran and passed,
+  or that the file exists, and another agent checks the whole list before the end. What is missing
+  goes back to the one that did it.
+- **Workstreams.** Ask to split the work, and the chat opens others, each with its own request and what
+  counts as done. They work two at a time (you choose from 1 to 4), never two writing in the same
+  folder, and the results come back in a single message.
+- **Memory across chats.** Agents search what was already discussed when they need it, and Codex,
+  Gemini and the others also know where the project's memory is. When it fills up or has loose notes,
+  **Tidy** proposes what to merge and remove, with a copy kept first.
 
 ### Bots, channels and workflows
 
@@ -258,9 +276,9 @@ turn on the phone app, the chats also go to your phone, encrypted end to end.
 - **Not a model.** It has no AI of its own: it uses your agents' plans, and several chats at once
   spend more of them.
 - **Not a server.** There is no background service: closing the window leaves what was working
-  paused, with **Resume** on the next launch, and workflows on a schedule run while Vitral is open.
-  With the phone app on, or with **Keep running when closed** in the settings, it goes on without the
-  window until you choose **Quit**.
+  paused, with **Resume** on the next launch (in **Until done**, the chat goes on by itself), and
+  workflows on a schedule run while Vitral is open. With the phone app on, or with **Keep running when
+  closed** in the settings, it goes on without the window until you choose **Quit**.
 - **One per user.** Opening it again hands the request to the window that is already open.
 
 ## Building from source

@@ -6,9 +6,9 @@
 app de escritorio hecha alrededor de los agentes de IA que programan, y no alrededor de un editor de
 texto: los agentes escriben el código, y tú diriges, revisas y apruebas. Ejecuta varios agentes al
 mismo tiempo, lado a lado, cada uno trabajando directamente en una carpeta de tu computadora. Mira
-cada comando y cada edición que hacen. Arma un equipo de bots que se pasan el trabajo entre ellos,
-ejecuta flujos de varias etapas, deja que los agentes usen un navegador integrado y habla en vez de
-escribir.
+cada comando y cada edición que hacen. Deja que una conversación siga sola hasta terminar, o que
+divida el trabajo con otras. Arma un equipo de bots que se pasan el trabajo entre ellos, ejecuta
+flujos de varias etapas, deja que los agentes usen un navegador integrado y habla en vez de escribir.
 
 Gratuito y de código abierto (MIT). Linux y Windows, con una
 [app para Android](#tus-conversaciones-en-el-móvil) para continuar tus conversaciones desde cualquier
@@ -61,6 +61,23 @@ Vitral.
   que ya hayas permitido el sitio.
 - **Los límites del plan no detienen el trabajo.** En el límite de una cuenta, la conversación
   sigue en otra cuenta, o repite el pedido sola cuando el límite se renueva.
+
+### Trabajo que llega hasta el final
+
+Nada de esto empieza solo: lo activas en el "…" de la caja, o lo pides en el mensaje.
+
+- **Hasta terminar.** La conversación mantiene una lista de lo que falta y sigue sola hasta cerrar
+  todo, incluso con la pestaña cerrada, después de que el plan se renueve o de que Vitral vuelva a
+  abrirse. Cuando se detiene, dice por qué.
+- **Listo con prueba.** Cada punto se cierra con una prueba: Vitral revisa si el comando se ejecutó y
+  pasó, o si el archivo existe, y otro agente revisa toda la lista antes del final. Lo que faltó
+  vuelve a quien lo hizo.
+- **Frentes.** Pide dividir el trabajo, y la conversación abre otras, cada una con su pedido y lo que
+  cuenta como listo. Trabajan de a dos (eliges de 1 a 4), nunca dos escribiendo en la misma carpeta,
+  y el resultado vuelve en un solo mensaje.
+- **Memoria entre conversaciones.** Los agentes buscan en lo que ya se conversó cuando lo necesitan, y
+  Codex, Gemini y los demás también saben dónde está la memoria del proyecto. Cuando se llena o le
+  quedan notas sueltas, **Ordenar** propone qué juntar y qué quitar, con una copia guardada antes.
 
 ### Bots, canales y flujos
 
@@ -271,9 +288,10 @@ activas la app del móvil, las conversaciones también van a tu móvil, cifradas
 - **No es un modelo.** No tiene IA propia: usa los planes de tus agentes, y varios a la vez
   gastan más de ellos.
 - **No es un servidor.** No hay servicio en segundo plano: cerrar la ventana deja en pausa lo que
-  trabajaba, con **Reanudar** en la siguiente apertura, y los flujos con horario corren mientras
-  Vitral está abierto. Con el móvil activado, o con **Seguir con la ventana cerrada** en la
-  configuración, sigue sin la ventana hasta que eliges **Salir**.
+  trabajaba, con **Reanudar** en la siguiente apertura (en **Hasta terminar**, la conversación sigue
+  sola), y los flujos con horario corren mientras Vitral está abierto. Con el móvil activado, o con
+  **Seguir con la ventana cerrada** en la configuración, sigue sin la ventana hasta que eliges
+  **Salir**.
 - **Uno por usuario.** Abrirlo de nuevo le pasa el pedido a la ventana que ya está abierta.
 
 ## Compilar desde el código
